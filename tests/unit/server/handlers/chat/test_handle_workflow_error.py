@@ -558,7 +558,6 @@ async def test_a_refused_resend_of_a_steered_send_reconnects_to_its_turn(
         patch(
             "src.server.database.runs.steers.get_steer_job",
             AsyncMock(return_value=job),
-            create=True,
         ),
         patch(_FIND_KEY, AsyncMock(return_value=None)),
         patch(

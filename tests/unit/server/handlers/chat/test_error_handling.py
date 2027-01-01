@@ -8,6 +8,7 @@ Covers:
   error but never finalizes the run
 """
 
+import json
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import psycopg
@@ -32,52 +33,38 @@ class TestClassifyError:
 
         return classify_error(e)
 
-    def test_non_recoverable_attribute_error(self):
-        result = self._classify(AttributeError("no attribute 'x'"))
+    @pytest.mark.parametrize(
+        "error",
+        [
+            AttributeError("no attribute 'x'"),
+            TypeError("expected int"),
+            KeyError("missing"),
+            NameError("undefined"),
+            SyntaxError("bad syntax"),
+            ImportError("no module"),
+        ],
+        ids=lambda e: type(e).__name__,
+    )
+    def test_non_recoverable_types(self, error):
+        result = self._classify(error)
         assert result["is_non_recoverable"] is True
         assert result["is_recoverable"] is False
         assert result["error_type"] is None
 
-    def test_non_recoverable_type_error(self):
-        result = self._classify(TypeError("expected int"))
-        assert result["is_non_recoverable"] is True
-        assert result["is_recoverable"] is False
-
-    def test_non_recoverable_key_error(self):
-        result = self._classify(KeyError("missing"))
-        assert result["is_non_recoverable"] is True
-
-    def test_non_recoverable_name_error(self):
-        result = self._classify(NameError("undefined"))
-        assert result["is_non_recoverable"] is True
-
-    def test_non_recoverable_syntax_error(self):
-        result = self._classify(SyntaxError("bad syntax"))
-        assert result["is_non_recoverable"] is True
-
-    def test_non_recoverable_import_error(self):
-        result = self._classify(ImportError("no module"))
-        assert result["is_non_recoverable"] is True
-
-    def test_recoverable_timeout_error(self):
-        result = self._classify(TimeoutError("timed out"))
+    @pytest.mark.parametrize(
+        ("error", "error_type"),
+        [
+            (TimeoutError("timed out"), "timeout_error"),
+            (ConnectionError("refused"), "connection_error"),
+            (RuntimeError("request timed out"), "timeout_error"),
+            (RuntimeError("connection refused"), "connection_error"),
+        ],
+        ids=["TimeoutError", "ConnectionError", "timeout_in_message", "connection_in_message"],
+    )
+    def test_recoverable_timeouts_and_connections(self, error, error_type):
+        result = self._classify(error)
         assert result["is_recoverable"] is True
-        assert result["error_type"] == "timeout_error"
-
-    def test_recoverable_connection_error(self):
-        result = self._classify(ConnectionError("refused"))
-        assert result["is_recoverable"] is True
-        assert result["error_type"] == "connection_error"
-
-    def test_recoverable_timeout_in_message(self):
-        result = self._classify(RuntimeError("request timed out"))
-        assert result["is_recoverable"] is True
-        assert result["error_type"] == "timeout_error"
-
-    def test_recoverable_connection_in_message(self):
-        result = self._classify(RuntimeError("connection refused"))
-        assert result["is_recoverable"] is True
-        assert result["error_type"] == "connection_error"
+        assert result["error_type"] == error_type
 
     @pytest.mark.parametrize("sdk", ["openai", "anthropic"])
     @pytest.mark.parametrize(
@@ -218,37 +205,32 @@ class TestClassifyNonRecoverableErrorType:
         )
         return _classify_non_recoverable_error_type(e)
 
-    def test_workspace_not_found_value_error(self):
-        result = self._classify(ValueError("Workspace abc123 not found"))
-        assert result == "workspace_not_found"
-
-    def test_workspace_deleted_runtime_error(self):
-        result = self._classify(
-            RuntimeError("Workspace abc123 has been deleted"),
-        )
-        assert result == "workspace_deleted"
-
-    def test_workspace_error_state_runtime_error(self):
-        result = self._classify(
-            RuntimeError(
-                "Workspace abc123 is in error state. Please delete and recreate."
+    @pytest.mark.parametrize(
+        ("error", "label"),
+        [
+            (ValueError("Workspace abc123 not found"), "workspace_not_found"),
+            (RuntimeError("Workspace abc123 has been deleted"), "workspace_deleted"),
+            (
+                RuntimeError("Workspace abc123 is in error state. Please delete and recreate."),
+                "workspace_error_state",
             ),
-        )
-        assert result == "workspace_error_state"
-
-    def test_workspace_generic_runtime_error_falls_to_unavailable(self):
-        """Unknown workspace error wording still gets the workspace bucket
-        so consumers can show a workspace-shaped notice."""
-        result = self._classify(RuntimeError("Workspace abc123 went sideways"))
-        assert result == "workspace_unavailable"
-
-    def test_non_workspace_error_defaults_to_workflow_error(self):
-        result = self._classify(RuntimeError("LLM provider quota exceeded"))
-        assert result == "workflow_error"
-
-    def test_unrelated_value_error_defaults_to_workflow_error(self):
-        result = self._classify(ValueError("invalid reasoning_effort"))
-        assert result == "workflow_error"
+            # Unknown workspace wording still gets the workspace bucket, so
+            # consumers can show a workspace-shaped notice.
+            (RuntimeError("Workspace abc123 went sideways"), "workspace_unavailable"),
+            (RuntimeError("LLM provider quota exceeded"), "workflow_error"),
+            (ValueError("invalid reasoning_effort"), "workflow_error"),
+        ],
+        ids=[
+            "not_found",
+            "deleted",
+            "error_state",
+            "unknown_workspace_wording",
+            "non_workspace_error",
+            "unrelated_value_error",
+        ],
+    )
+    def test_error_type_label(self, error, label):
+        assert self._classify(error) == label
 
 
 # ---------------------------------------------------------------------------
@@ -276,7 +258,7 @@ class TestHandleWorkflowErrorHTTPException:
         handler = MagicMock()
         handler.get_tool_usage = MagicMock(return_value=None)
         handler._format_sse_event = MagicMock(
-            side_effect=lambda ev, data: f"event: {ev}\ndata: {data}\n\n"
+            side_effect=lambda ev, data: f"event: {ev}\ndata: {json.dumps(data, default=str)}\n\n"
         )
         return handler
 
@@ -298,14 +280,24 @@ class TestHandleWorkflowErrorHTTPException:
         return scope
 
     @pytest.mark.asyncio
-    async def test_http_exception_surfaces_error_but_skips_finalize(self):
+    @pytest.mark.parametrize(
+        ("code", "message"),
+        [
+            ("compacting", "compacting; retry shortly"),
+            # The steer_only probe on an idle thread; pins the code's
+            # membership in ADMISSION_CONFLICT_CODES.
+            ("not_running", "no workflow to steer"),
+        ],
+        ids=["compacting", "not_running"],
+    )
+    async def test_http_exception_surfaces_error_but_skips_finalize(self, code, message):
         from fastapi import HTTPException
 
         from src.server.handlers.chat.error_handling import handle_workflow_error
 
         exc = HTTPException(
             status_code=409,
-            detail={"code": "compacting", "message": "compacting; retry shortly"},
+            detail={"code": code, "message": message},
         )
 
         coordinator = AsyncMock()
@@ -335,105 +327,12 @@ class TestHandleWorkflowErrorHTTPException:
             ]
 
         # The client still sees a clean error event...
-        assert any("event: error" in ev for ev in events)
-        assert any("compacting" in ev for ev in events)
+        errors = [json.loads(ev.split("data: ", 1)[1]) for ev in events if "event: error" in ev]
+        assert [(e["error_type"], e["code"], e["error"]) for e in errors] == [("admission_conflict", code, message)]
         # ...but the conflict is never finalized as a turn failure — the
         # (possibly peer-owned) open run is untouched.
         coordinator.finalize_run.assert_not_awaited()
         coordinator.fail_open_run.assert_not_awaited()
-
-    @pytest.mark.asyncio
-    async def test_not_running_conflict_skips_finalize(self):
-        """not_running (steer_only probe on an idle thread) is an admission
-        outcome: it must reach the client as an SSE error but never be
-        finalized as an error on a (possibly peer-owned) turn. Pins the
-        ADMISSION_CONFLICT_CODES membership added for steer_only."""
-        from fastapi import HTTPException
-
-        from src.server.handlers.chat.error_handling import handle_workflow_error
-
-        exc = HTTPException(
-            status_code=409,
-            detail={"code": "not_running", "message": "no workflow to steer"},
-        )
-
-        coordinator = AsyncMock()
-
-        with (
-            patch(
-                "src.server.dependencies.usage_limits.release_burst_slot",
-                new_callable=AsyncMock,
-            ),
-            patch(self.TC) as mock_coord_cls,
-        ):
-            mock_coord_cls.get_instance.return_value = coordinator
-            events = [
-                ev
-                async for ev in handle_workflow_error(
-                    exc,
-                    thread_id="t-1",
-                    user_id="u-1",
-                    workspace_id="w-1",
-                    handler=self._handler(),
-                    token_callback=None,
-                    scope=self._scope(),
-                    start_time=0.0,
-                    request=self._request(),
-                    is_byok=False,
-                )
-            ]
-
-        assert any("event: error" in ev for ev in events)
-        assert any("not_running" in ev for ev in events)
-        coordinator.finalize_run.assert_not_awaited()
-        coordinator.fail_open_run.assert_not_awaited()
-
-    @pytest.mark.asyncio
-    async def test_non_409_http_exception_is_finalized_as_error(self):
-        """The skip path is scoped to the 409 admission/cancellation contract.
-        A non-409 HTTPException (e.g. a 503 raised because the agent isn't
-        initialized) is a genuine failure: it must flow through the normal
-        failure path — finalize the run as error and be labeled as a real
-        workflow error, NOT mislabeled as an admission conflict."""
-        from fastapi import HTTPException
-
-        from src.server.handlers.chat.error_handling import handle_workflow_error
-
-        exc = HTTPException(status_code=503, detail="backend not ready")
-
-        coordinator = AsyncMock()
-        run_handle = MagicMock(
-            finalized=False, run_id="r-1", workspace_id="w-1", user_id="u-1"
-        )
-
-        with (
-            patch(
-                "src.server.dependencies.usage_limits.release_burst_slot",
-                new_callable=AsyncMock,
-            ),
-            patch(self.TC) as mock_coord_cls,
-        ):
-            mock_coord_cls.get_instance.return_value = coordinator
-            events = [
-                ev
-                async for ev in handle_workflow_error(
-                    exc,
-                    thread_id="t-1",
-                    user_id="u-1",
-                    workspace_id="w-1",
-                    handler=self._handler(),
-                    token_callback=None,
-                    scope=self._scope(run_handle),
-                    start_time=0.0,
-                    request=self._request(),
-                    is_byok=False,
-                )
-            ]
-
-        # A genuine 503 is finalized as error (real failure path)...
-        coordinator.finalize_run.assert_awaited()
-        # ...and is never mislabeled as a transient admission conflict.
-        assert not any("admission_conflict" in ev for ev in events)
 
     @pytest.mark.asyncio
     async def test_a_plan_limit_is_told_in_the_quota_services_words(self):
@@ -483,19 +382,26 @@ class TestHandleWorkflowErrorHTTPException:
         assert told.items() <= replayed["data"].items()
 
     @pytest.mark.asyncio
-    async def test_409_without_admission_code_is_finalized_as_error(self):
-        """The skip path is keyed on the admission-conflict CODE, not the bare
-        409 status. A 409 raised elsewhere in the generator (no structured
-        admission code) is a genuine failure: it must finalize as error, not
-        silently skip it — otherwise a future non-admission 409 would clobber a
-        peer turn the same way the original bug #2 did."""
+    @pytest.mark.parametrize(
+        ("status", "detail"),
+        [
+            # A real failure, such as an agent that is not initialized.
+            (503, "backend not ready"),
+            # The skip is keyed on the admission code, not the bare 409:
+            # skipping any other 409 would leave its failed run unfinalized.
+            (409, "some unrelated conflict"),
+        ],
+        ids=["not_a_409", "409_without_admission_code"],
+    )
+    async def test_non_admission_http_exception_is_finalized_as_error(self, status, detail):
+        """The skip path covers only the 409 admission/cancellation contract.
+        Any other HTTPException goes through the failure path: the run is
+        finalized as error and never labeled an admission conflict."""
         from fastapi import HTTPException
 
         from src.server.handlers.chat.error_handling import handle_workflow_error
 
-        # A plain-string 409 (no {"code": ...}) — e.g. a future conflict raised
-        # by middleware — must NOT be treated as an admission conflict.
-        exc = HTTPException(status_code=409, detail="some unrelated conflict")
+        exc = HTTPException(status_code=status, detail=detail)
 
         coordinator = AsyncMock()
         run_handle = MagicMock(
@@ -526,5 +432,6 @@ class TestHandleWorkflowErrorHTTPException:
                 )
             ]
 
-        coordinator.finalize_run.assert_awaited()
+        handle, outcome = coordinator.finalize_run.await_args.args
+        assert (handle, outcome.status) == (run_handle, "error")
         assert not any("admission_conflict" in ev for ev in events)

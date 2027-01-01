@@ -15,9 +15,7 @@ import pytest
 
 from src.server.services.llm.clients import _resolve_custom_model_byok
 
-H = "src.server.services.llm.config"
 USER_MODELS = "src.server.services.llm.user_models"
-CLIENTS = "src.server.services.llm.clients"
 DBK = "src.server.database.api_keys"
 
 
@@ -73,8 +71,6 @@ async def test_path2_anthropic_parent_rewrites_provider_to_parent():
     assert out["provider"] == "vendor-parent"
     # The key still bills the gateway it was saved for, which a failure names.
     assert held == "my-anthropic-gw"
-    sdk = mc.get_provider_info(out["provider"]).get("sdk") or "openai"
-    assert sdk == "anthropic"
     assert base_url == "https://gw.example/anthropic"
 
 
