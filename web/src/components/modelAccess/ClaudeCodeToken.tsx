@@ -14,14 +14,13 @@ import { apiErrorStatus } from '@/api/errors';
 import { readOAuthError } from '@/api/oauth';
 import { useClaudeCodeComputers, useClaudeCodeStatus } from '@/hooks/useClaudeCode';
 import { CLAUDE_CODE, CLAUDE_CODE_CONNECTION, CLAUDE_CODE_DOCS, CLAUDE_CODE_UNRUNNABLE } from '@/lib/claudeCode';
-import { checkComputerErrorKey } from '@/lib/claudeCodePlan';
 import { cn } from '@/lib/utils';
 import { countdown } from './countdown';
 import { ProviderTitle } from './KeyProviderPicker';
 import { CopyButton, OpenProviderLink, ROW_BUTTON } from './parts';
 import { ConsentForm } from './ClaudeCodeConsentDialog';
 import { TOKEN_ACTIONS, type TokenAction } from './tokenLine';
-import { SAVED_TOKEN, tokenCopy, tokenSheetTitle, useTokenRoutes, type SheetAction, type TokenRoutes, type TokenTarget } from './tokenTarget';
+import { SAVED_TOKEN, checkComputerErrorKey, tokenCopy, tokenSheetTitle, useTokenRoutes, type SheetAction, type TokenRoutes, type TokenTarget } from './tokenTarget';
 import { useTokenConsent } from './useTokenConsent';
 
 /** Claude Code's install page for anyone who wants to make a token by hand. */

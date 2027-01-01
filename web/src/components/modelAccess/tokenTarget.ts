@@ -16,6 +16,14 @@ export { SAVED_TOKEN, computerTokenTarget, type TokenTarget } from '@/lib/claude
 /** What a token sheet does: add a token, or replace the one there. */
 export type SheetAction = 'add' | 'replace';
 
+/** Sign-in, pasted tokens and usage checks all need the same computer. */
+export function checkComputerErrorKey(code?: string): string | null {
+  if (code === 'check_busy') return 'models:modelAccess.claudeCode.checkBusy';
+  if (code === 'no_check_computer') return 'models:modelAccess.claudeCode.noCheckComputer';
+  if (code === 'no_own_check_computer') return 'models:modelAccess.claudeCode.noOwnCheckComputer';
+  return null;
+}
+
 const SAVED_COPY = {
   separate: 'models:modelAccess.claudeCode.separate',
   signInIntro: 'models:modelAccess.claudeCode.signIn.intro',

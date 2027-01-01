@@ -7,8 +7,9 @@ import { readOAuthError } from '@/api/oauth';
 import { useToast } from '@/components/ui/use-toast';
 import { updateComputers } from '@/hooks/useClaudeCode';
 import { useNow } from '@/hooks/useNow';
-import { checkComputerErrorKey, credentialKey, planCredentialOf } from '@/lib/claudeCodePlan';
+import { credentialKey, planCredentialOf } from '@/lib/claudeCodePlan';
 import { queryKeys } from '@/lib/queryKeys';
+import { checkComputerErrorKey } from './tokenTarget';
 
 /** A credential Check now can read, and until when a check made in the last
  *  5 minutes holds it, by this browser's clock (epoch ms); null while none
