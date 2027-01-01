@@ -24,7 +24,6 @@ from tests.integration.test_141_shared_workspaces_migration import scratch  # no
 from tests.integration.test_workspace_bot_chats_db import (  # noqa: F401
     BO,
     CY,
-    DEE,
     DESK_HOLDER,
     ORG,
     _call,

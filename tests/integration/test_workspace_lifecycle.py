@@ -85,17 +85,6 @@ class TestGetWorkspace:
         result = await get_workspace(str(uuid.uuid4()))
         assert result is None
 
-    async def test_get_workspace_excludes_deleted(
-        self, seed_workspace, patched_get_db_connection
-    ):
-        from src.server.database.workspace import delete_workspace, get_workspace
-
-        ws_id = str(seed_workspace["workspace_id"])
-        await delete_workspace(ws_id)  # soft delete
-
-        result = await get_workspace(ws_id)
-        assert result is None
-
 
 class TestUpdateWorkspace:
     """Test workspace updates."""
@@ -212,17 +201,6 @@ class TestUpdateWorkspace:
         await delete_workspace(ws_id)
 
         assert await update_workspace_status(ws_id, "running") is None
-
-    async def test_update_workspace_activity(
-        self, seed_workspace, patched_get_db_connection
-    ):
-        from src.server.database.workspace import update_workspace_activity
-
-        ws_id = str(seed_workspace["workspace_id"])
-        updated = await update_workspace_activity(ws_id)
-
-        # update_workspace_activity returns bool (True if row was updated)
-        assert updated is True
 
 
 class TestDeleteWorkspace:

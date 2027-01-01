@@ -9,7 +9,7 @@ from .conftest import (
     US_STOCK,
     US_STOCK_2,
     assert_bar_shape,
-    assert_bars_monotonic,
+    assert_bars_ascending,
 )
 
 pytestmark = pytest.mark.regression
@@ -29,7 +29,7 @@ def assert_batch_response(payload: dict, *, symbols: list[str], interval: str) -
         assert len(bars) > 0, f"{sym}: empty bar list in results"
         for bar in bars:
             assert_bar_shape(bar, context=f"batch:{sym}")
-        assert_bars_monotonic(bars, context=f"batch:{sym}")
+        assert_bars_ascending(bars, context=f"batch:{sym}")
 
 
 def test_batch_stocks_shape(http):

@@ -3,9 +3,6 @@
 The protocol's guarantees are about lock ordering between a writer and the
 reap, which no mocked cursor can express. Object storage is a dict here: the
 race is in the database, and the store only has to be observable.
-
-Every interleaving below was first run live against a bucket
-(``gcprobe.py`` in the session scratchpad); these pin the decision table.
 """
 
 from __future__ import annotations
