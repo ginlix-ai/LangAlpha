@@ -417,7 +417,7 @@ class _Hub:
                 self._spawn(self._attach(tab))
                 if tab.opening:
                     self._spawn(self._give_up_opening(tab))
-                if self._front() is tab:
+                if self.source.front(self.tabs) is tab:
                     # Shown before DevTools told of it, as the app may name it.
                     self._reshow()
         elif method == "Target.targetDestroyed":
@@ -541,11 +541,8 @@ class _Hub:
             tab.opening = False
             self._reshow()
 
-    def _front(self) -> Tab | None:
-        return self.source.front(self.tabs)
-
     def _reshow(self) -> None:
-        front = self._front()
+        front = self.source.front(self.tabs)
         self.shown = front.target if front else None
         self._say_tabs()
         self._spawn(self._place())

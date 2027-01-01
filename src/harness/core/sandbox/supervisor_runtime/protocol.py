@@ -105,7 +105,6 @@ ERR_BAD_REQUEST = "bad_request"
 ERR_UNKNOWN_SERVER = "unknown_server"
 ERR_NOT_ENABLED = "not_enabled"
 ERR_CONFIG_MISMATCH = "config_mismatch"
-ERR_STALE_DAEMON = "stale_daemon"
 ERR_TRANSPORT = "transport"
 ERR_INTERNAL = "internal"
 
@@ -134,35 +133,6 @@ def decode(line: bytes | str) -> dict[str, Any]:
         msg = "frame is not a JSON object"
         raise ValueError(msg)
     return parsed
-
-
-def call_request(
-    request_id: int,
-    *,
-    server: str,
-    tool: str,
-    args: dict[str, Any],
-    workspace_id: str = "",
-    config_path: str = "",
-    config_version: int = 0,
-) -> dict[str, Any]:
-    """A ``call`` request.
-
-    ``config_path`` names the caller's ``mcp_client_config.json`` rather than
-    shipping its contents: the daemon reads the file itself, so what it
-    enforces is the same view the workspace's own wrappers were built from.
-    """
-    return {
-        "v": VERSION,
-        "id": request_id,
-        "op": OP_CALL,
-        "server": server,
-        "tool": tool,
-        "args": args,
-        "workspace_id": workspace_id,
-        "config_path": config_path,
-        "config_version": config_version,
-    }
 
 
 def simple_request(request_id: int, op: str) -> dict[str, Any]:

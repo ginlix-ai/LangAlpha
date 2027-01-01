@@ -128,9 +128,6 @@ class Notices:
                 self._write([])
         return notes
 
-    def __len__(self) -> int:
-        return len(self.peek())
-
 
 def _under_body_cap(notes: list[dict]) -> list[dict]:
     """The first notes whose request body stays under the server's cap on

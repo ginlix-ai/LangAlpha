@@ -371,8 +371,7 @@ class Remote:
             self._give_back(conn)
             if resp.status == 401 and tries < attempts - 1 and not late():
                 tries += 1
-                with self._lock:
-                    self._mtime = None
+                self.reload()
                 continue
             # Refused before any handler runs, so a retried save cannot land twice.
             # A 429 carrying a code is a handler's refusal (too many uploads):

@@ -187,10 +187,9 @@ def tab_count(url: str) -> Optional[int]:
     does not answer."""
     try:
         with DevTools(url, _CALL_S) as gate:
-            infos = gate.call("Target.getTargets").get("targetInfos")
+            return len(_pages(gate))
     except (OSError, DevToolsError, ValueError):
         return None
-    return sum(1 for _ in filter(None, map(page_id, infos if isinstance(infos, list) else [])))
 
 
 def close_tabs(url: str) -> bool:

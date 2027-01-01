@@ -17,6 +17,8 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Final
 
+from harness.core.sandbox.livefs_runtime.lifecycle import version_of
+
 STALE_CODE: Final = "stale_code"
 # Making the folder the package is shipped into.
 SHIP_TIMEOUT_S: Final = 30
@@ -54,7 +56,7 @@ class RootPackage:
     @property
     def code(self) -> str:
         """The version root's copy is kept under."""
-        return _code(self.files)
+        return version_of(self.files)
 
     @property
     def manifest(self) -> str:
@@ -83,7 +85,7 @@ class RootPackage:
             script,
             private or self.private,
             self.shipped_dir(internal_src),
-            _code(files),
+            version_of(files),
             _manifest(files),
             *keep,
             *args,
@@ -119,13 +121,6 @@ class RootPackage:
         self, runtime: Any, internal_src: str, args: tuple[str, ...], timeout: float
     ) -> dict[str, Any] | None:
         return parse(await runtime.exec_as_root(self.command(internal_src, *args), timeout))
-
-
-def _code(files: tuple[tuple[str, bytes], ...]) -> str:
-    digest = hashlib.sha256()
-    for name, data in files:
-        digest.update(name.encode() + b"\0" + data)
-    return digest.hexdigest()[:16]
 
 
 def _manifest(files: tuple[tuple[str, bytes], ...]) -> str:

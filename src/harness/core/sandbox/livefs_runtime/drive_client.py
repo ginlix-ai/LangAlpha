@@ -106,6 +106,14 @@ class DriveClient:
             raise fail(errno.EIO)  # no answer of the Drive's (a proxy's, say)
         return answer
 
+    def _saved(
+        self, status: int, resp: http.client.HTTPResponse, data: bytes, ok: tuple[int, ...] = (200,)
+    ) -> dict:
+        """A save's answer; a busy server's 503 says when to send it again."""
+        if status == 503:
+            raise Refused(status, data, retry_after(resp))
+        return self._answer(status, data, ok)
+
     def _get(self, action: str, params: dict, *, remote: Remote | None = None) -> dict:
         status, _, data = (remote or self.quick).request("GET", f"{ACTION_PREFIX}/{action}", params)
         return self._answer(status, data)
@@ -221,9 +229,7 @@ class DriveClient:
         status, resp, data = self.bulk.request(
             "PUT", f"{ACTION_PREFIX}/write", {"space": space, "path": path}, body=body, headers=headers, call=call
         )
-        if status == 503:
-            raise Refused(status, data, retry_after(resp))
-        return self._answer(status, data)
+        return self._saved(status, resp, data)
 
     # --- saves in parts -------------------------------------------------
 
@@ -240,18 +246,14 @@ class DriveClient:
             "POST", f"{ACTION_PREFIX}/uploads", {"space": space, "path": path},
             body=body, headers=headers, call=call,
         )
-        if status == 503:
-            raise Refused(status, data, retry_after(resp))
-        return self._answer(status, data)
+        return self._saved(status, resp, data)
 
     def upload_sign(self, space: str, upload_id: str, parts: list[dict]) -> dict:
         status, resp, data = self.quick.request(
             "POST", f"{ACTION_PREFIX}/uploads/{upload_id}/parts", {"space": space},
             body=json.dumps({"parts": parts}).encode(), headers=_JSON,
         )
-        if status == 503:
-            raise Refused(status, data, retry_after(resp))
-        return self._answer(status, data)
+        return self._saved(status, resp, data)
 
     def upload_part(self, space: str, upload_id: str, number: int, body: bytes, md5: str) -> dict:
         """One part through the server (relay), checked against its MD5."""
@@ -259,17 +261,13 @@ class DriveClient:
             "PUT", f"{ACTION_PREFIX}/uploads/{upload_id}/parts/{number}", {"space": space},
             body=body, headers={"Content-MD5": md5, "Content-Type": "application/octet-stream"},
         )
-        if status == 503:
-            raise Refused(status, data, retry_after(resp))
-        return self._answer(status, data)
+        return self._saved(status, resp, data)
 
     def upload_complete(self, space: str, upload_id: str) -> dict:
         status, resp, data = self.quick.request(
             "POST", f"{ACTION_PREFIX}/uploads/{upload_id}/complete", {"space": space}, body=b"",
         )
-        if status == 503:
-            raise Refused(status, data, retry_after(resp))
-        return self._answer(status, data, ok=(200, 202))
+        return self._saved(status, resp, data, ok=(200, 202))
 
     def upload_status(self, space: str, upload_id: str) -> dict:
         return self._get(f"uploads/{upload_id}", {"space": space})
