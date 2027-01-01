@@ -65,7 +65,7 @@ import type { MachinePart } from './machineArt/HostedMachine';
 import { hostedPreview, localPreview, ownPreview } from './machineArt/machine';
 import { TierRadioGroup } from './tierRadioGroup';
 import { AllowanceMeter } from './AllowanceMeter';
-import { fitAllowance, shortName, stopsFirst } from './computerAllowance';
+import { fitAllowance } from './computerAllowance';
 import {
   TIER_ORDER,
   isTierBlocked,
@@ -117,8 +117,7 @@ const FORM_HEIGHT = 800;
 
 interface CreateComputerDialogProps {
   onClose: () => void;
-  /** `stopFirst` is the computer to stop first, for room on the plan. */
-  onSubmit: (body: ComputerCreate, stopFirst: Computer | null) => void;
+  onSubmit: (body: ComputerCreate) => void;
   /** The request is in flight. */
   busy: boolean;
   /** The last refusal, already worded for the user. */
@@ -294,7 +293,6 @@ function CreateComputerDialog({
   // Left to the plan, it is made at Small and grows only where there is room.
   const planned = fitOf(spec);
   const fit = automaticSelected && planned?.block ? fitOf(sizeOf(offer.specs, 'standard')) : planned;
-  const stop = stopsFirst(fit);
 
   // A size the plan allows that this provider does not run but another open
   // one does (Extra Large, on E2B alone) is named with the way there, in
@@ -312,7 +310,7 @@ function CreateComputerDialog({
       ? t('computers:computer.planLimitedBoth', "Need a provider or spec your plan doesn't include?")
       : providerLocked
         ? t('computers:computer.planLimitedProvider', "Need a provider your plan doesn't include?")
-        : tierLocked || (fit?.block && !stop && quota?.allowance?.can_grow)
+        : tierLocked || (fit?.block && quota?.allowance?.can_grow)
           ? t('computers:computer.spec.planLimited', 'Need a bigger spec than your plan includes?')
           : null;
   // The body the form would send, or null while it cannot send one. A machine
@@ -339,28 +337,28 @@ function CreateComputerDialog({
   const blocked = ((choosesProvider || atCap || moving) && !own && hosted === null) || !fields
     || (staged && !automaticSelected && sizeBlockReason(offer, quota, spec) !== null)
     || (staged && needsGib !== null && spec.disk_gib < needsGib)
-    || (!!fit?.block && !stop);
+    || !!fit?.block;
   // The same body taking over the folder a computer of another account holds.
   const takeOverBody = takeOver && fields?.ssh ? { ...fields, ssh: { ...fields.ssh, take_over: takeOver } } : null;
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
     if (busy || blocked) return;
-    // A name already taken would only be refused once the other had stopped.
-    const holder = (stop || moving) && trimmedName
-      ? computerList?.computers.find((c) => (own || c.computer_id !== moving?.computer.computer_id) && sameComputerName(c.name, trimmedName)) : null;
+    // A name already taken is said before the move is asked for.
+    const holder = moving && trimmedName
+      ? computerList?.computers.find((c) => (own || c.computer_id !== moving.computer.computer_id) && sameComputerName(c.name, trimmedName)) : null;
     if (holder) {
       setNameHeldBy(holder.name);
       return;
     }
-    onSubmit(fields, stop);
+    onSubmit(fields);
   };
 
   const sizeRefusal = staged && !busy ? nameError ?? error : null;
   const refusal = busy || staged || !error ? sizeRefusal : takeOverBody ? (
     <div className="flex flex-col gap-1.5">
       <p>{error}</p>
-      <TakeOverFolder onTakeOver={() => onSubmit(takeOverBody, null)} />
+      <TakeOverFolder onTakeOver={() => onSubmit(takeOverBody)} />
     </div>
   ) : error;
   const footer = (
@@ -379,13 +377,12 @@ function CreateComputerDialog({
       {source === 'thisMac' && mac.action ? (
         <RemoteControlActionButton state={mac} busy={busy} />
       ) : (
-        <Button type="submit" form={formId} disabled={busy || blocked} aria-busy={busy} data-computer-power={stop ? '' : undefined}>
+        <Button type="submit" form={formId} disabled={busy || blocked} aria-busy={busy}>
           {own
             ? (busy ? t('computer.adding', 'Adding...') : t('computer.add', 'Add computer'))
-            : moving ? (stop ? t('computers:computer.move.stopAndContinue', { name: shortName(stop.name) }) : t('computers:computer.move.continue'))
+            : moving ? t('computers:computer.move.continue')
             : busy ? t('computers:computer.creating', 'Creating...')
-              : stop ? t('computers:computer.allowance.stopAndCreate', 'Stop {{name}} and create', { name: shortName(stop.name) })
-                : t('computer.create', 'Create computer')}
+              : t('computer.create', 'Create computer')}
         </Button>
       )}
     </div>

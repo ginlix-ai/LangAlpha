@@ -22,7 +22,7 @@ import { AnimatePresence } from '@/lib/framer';
 import { monthDay } from '@/lib/format';
 import type { Computer, ComputerCreate, ComputerMove, ComputerMoveTarget } from '@/types/api';
 
-import { runningOnComputer, useComputerActions, useStopFirst, type RunningThread } from '../hooks/useComputerActions';
+import { runningOnComputer, useComputerActions, type RunningThread } from '../hooks/useComputerActions';
 import {
   isComputerMoveOpen,
   isComputerMoveRunning,
@@ -87,10 +87,9 @@ function MoveComputerDialog({ computer, back = false, stacked = false, onClose }
   const start = useMoveComputer(id);
   const go = useGoOnWithComputerMove(id);
   const cancel = useCancelComputerMove(id);
-  const room = useStopFirst();
   // A machine of the user's own is added first, then moved to as any other.
   const { create } = useComputerActions();
-  const busy = create.isPending || start.isPending || go.isPending || cancel.isPending || room.stopping;
+  const busy = create.isPending || start.isPending || go.isPending || cancel.isPending;
 
   const { data: read, isPending } = useComputerMove(id);
   // One under way is shown from the row until it is read. One that had ended
@@ -330,7 +329,7 @@ function MoveComputerDialog({ computer, back = false, stacked = false, onClose }
           <CreateComputerDialog
             moving={{ title: t('computers:computer.move.title', { name }), computer, replaced: hosted, needsBytes: needs?.new_bytes ?? null }}
             onClose={() => { if (!busy) choose('pick'); }}
-            onSubmit={(form, stopFirst) => {
+            onSubmit={(form) => {
               if (form.ssh) {
                 create.mutate(form, {
                   onSuccess: (row) => {
@@ -342,13 +341,13 @@ function MoveComputerDialog({ computer, back = false, stacked = false, onClose }
                 return;
               }
               const target = newTarget(form);
-              if (target) room.run(stopFirst, () => send({ target }));
+              if (target) send({ target });
             }}
             nameError={nameTaken}
             onNameEdit={refused || nameTaken ? () => { setRefused(null); create.reset(); } : undefined}
             takeOver={folderMarkedOwner(create.error)}
             busy={busy}
-            error={room.error ? denialMessage(room.error, t) : create.error && !nameTaken ? createRefusalMessage(create.error, t) : error}
+            error={create.error && !nameTaken ? createRefusalMessage(create.error, t) : error}
           />
         )}
       </AnimatePresence>

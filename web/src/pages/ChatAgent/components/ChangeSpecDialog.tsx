@@ -20,7 +20,7 @@ import type { SpecRequest } from '../hooks/computerPanelStore';
 import { CreditsPerHour, sameSpec, specName, SpecPicker, tierOfSpec } from './specPicker';
 import { providerLabel } from './providerUi';
 import { AllowanceMeter } from './AllowanceMeter';
-import { fitAllowance, shortName, stopsFirst } from './computerAllowance';
+import { fitAllowance } from './computerAllowance';
 import { MachinePreview, MachineStage } from './machineArt/MachinePreview';
 import type { MachinePart } from './machineArt/HostedMachine';
 import { hostedPreview } from './machineArt/machine';
@@ -30,9 +30,8 @@ type SpecTarget = Partial<Pick<Computer, 'computer_id'>> & Pick<Computer, 'name'
 interface ChangeSpecDialogProps {
   target: SpecTarget | null;
   onClose: () => void;
-  /** Called with a named size, or the numbers of one of the user's own, and
-   *  the computer to stop first, for room on the plan. */
-  onSubmit: (size: ResourceTier | ComputerSize, stopFirst: Computer | null) => void;
+  /** Called with a named size, or the numbers of one of the user's own. */
+  onSubmit: (size: ResourceTier | ComputerSize) => void;
   /** The request is in flight. It answers once the change is accepted, so this is brief. */
   busy: boolean;
   /** Per-tier count quotas (platform mode only); null/undefined hides the capacity hint. */
@@ -106,9 +105,8 @@ function ChangeSpecPanel({
   // against the size the row holds, which the server counts. Shown before a
   // change is made too, so the dials never move as the first one lands.
   const fit = planQuota?.allowance && computers && spec
-    ? fitAllowance(planQuota.allowance, computers, spec, { computer_id: target.computer_id ?? '', status: target.status, spec: target.spec ?? now }) : null;
+    ? fitAllowance(planQuota.allowance, computers, spec, { computer_id: target.computer_id ?? '', spec: target.spec ?? now }) : null;
   const block = unchanged ? null : fit?.block ?? null;
-  const stop = block ? stopsFirst(fit) : null;
   const errorFiles = error?.files ?? [];
   const change = activeSpecChange(target);
   // The box it becomes: the size picked, or the one a running change moves to.
@@ -117,7 +115,7 @@ function ChangeSpecPanel({
   // points to where that is decided instead of leaving a dead end. Only where
   // a bigger plan opens it: a plan at the top size is not told to upgrade.
   const planLimited =
-    !change && ((!!block && !stop && !!planQuota?.allowance?.can_grow) ||
+    !change && ((!!block && !!planQuota?.allowance?.can_grow) ||
     offer.tiers.some((id) => isLargerTier(offer.specs, id, currentTier) && needsBiggerPlan(quota, id)));
   // The row is the only witness to where the change is. It reads 'starting'
   // from before the backup until the new sandbox is up, so that one phase
@@ -155,14 +153,12 @@ function ChangeSpecPanel({
           onClick={() => {
             const named = staged ? tierOfSpec(offer, spec) : knownTier(tier);
             const size = named ?? spec;
-            if (size) onSubmit(size, stop);
+            if (size) onSubmit(size);
           }}
-          disabled={busy || unchanged || (dials && sizeBlockReason(offer, quota, spec) !== null) || (!!block && !stop)}
+          disabled={busy || unchanged || (dials && sizeBlockReason(offer, quota, spec) !== null) || !!block}
           aria-busy={busy}
-          data-computer-power={stop ? '' : undefined}
         >
           {busy ? t('computers:computer.spec.applying', 'Applying...')
-            : stop ? t('computers:computer.allowance.stopAndChange', 'Stop {{name}} and change size', { name: shortName(stop.name) })
             : staged ? t('computers:computer.spec.applySize', 'Change size') : t('computers:computer.spec.apply', 'Back up and change spec')}
         </Button>
       )}

@@ -16,7 +16,8 @@ import { planPageUrl } from '@/lib/planTrip';
 import { userSessionStorage } from '@/lib/userStorage';
 import { cn } from '@/lib/utils';
 import { AllowanceMeter } from '@/pages/ChatAgent/components/AllowanceMeter';
-import { fitTier, shortName, stopsFirst } from '@/pages/ChatAgent/components/computerAllowance';
+import { fitTier } from '@/pages/ChatAgent/components/computerAllowance';
+import { PlanUpgradeHint } from '@/pages/ChatAgent/components/planUpgradeHint';
 import { TierRadioGroup } from '@/pages/ChatAgent/components/tierRadioGroup';
 import { knownTier, tierLabel } from '@/pages/ChatAgent/components/tierUi';
 import { useTierPick } from '@/pages/ChatAgent/components/tierPick';
@@ -25,7 +26,7 @@ import { specChangeEffect } from '@/pages/ChatAgent/components/specChangeEffect'
 import { effectiveTier, specChangeLabel } from '@/pages/ChatAgent/components/specChangeUi';
 import { useLocale } from '@/hooks/useLocale';
 import { PLAN_CHANGED_PARAM, plansOpenInPlace } from '@/pages/ChatAgent/hooks/computerPanelStore';
-import { useComputerActions, useStopFirst } from '@/pages/ChatAgent/hooks/useComputerActions';
+import { useComputerActions } from '@/pages/ChatAgent/hooks/useComputerActions';
 import { useComputerProviders, useComputers } from '@/pages/ChatAgent/hooks/useComputers';
 import { readPlanAfterChange, useTierQuota } from '@/pages/ChatAgent/hooks/useTierQuota';
 import type { Computer, ComputerSpecChange, ResourceTier } from '@/types/api';
@@ -108,8 +109,9 @@ function Step({ n, state, title, detail, action, children }: {
 }
 
 /** Home's computer changed in place: what the change does, the sizes with
- *  `wanted` picked, and the git work it does not keep, if any. */
-function MediumForm({ computer, wanted, rereadPlan }: { computer: Computer; wanted: ResourceTier; rereadPlan: boolean }) {
+ *  `wanted` picked, and the git work it does not keep, if any. `planUrl` is
+ *  the way to a bigger plan, for a size the plan has no room left for. */
+function MediumForm({ computer, wanted, rereadPlan, planUrl }: { computer: Computer; wanted: ResourceTier; rereadPlan: boolean; planUrl: string | null }) {
   const { t } = useTranslation();
   const locale = useLocale();
   const { data: providers } = useComputerProviders({ enabled: true });
@@ -118,24 +120,19 @@ function MediumForm({ computer, wanted, rereadPlan }: { computer: Computer; want
   const { currentTier, offer, quota, tier, setPicked } = useTierPick(computer, provider, planQuota, wanted);
   const { data: list } = useComputers({ enabled: true });
   const { spec } = useComputerActions();
-  const room = useStopFirst();
-  const [specError, setError] = useState<SpecError | null>(null);
-  const error = room.error ? specErrorFrom(room.error, t) : specError;
+  const [error, setError] = useState<SpecError | null>(null);
   const files = specErrorFiles(error?.files, t, locale);
   const named = knownTier(tier);
   // For a user whose computers are held to totals, what the size picked comes to.
   const fit = named && named !== currentTier ? fitTier(planQuota, list?.computers ?? [], computer, offer.specs, named) : null;
-  const stop = stopsFirst(fit);
-  const busy = spec.isPending || room.stopping;
+  const busy = spec.isPending;
   const submit = () => {
     // A size of the user's own is only ever the one it is on now.
     if (!named) return;
     setError(null);
-    room.change(
-      stop,
-      (onError) => spec.mutate({ computerId: computer.computer_id, size: named, planChanged: rereadPlan }, { onError }),
-      (err) => setError(specErrorFrom(err, t, named)),
-    );
+    spec.mutate({ computerId: computer.computer_id, size: named, planChanged: rereadPlan }, {
+      onError: (err) => setError(specErrorFrom(err, t, named)),
+    });
   };
   return (
     <div className="mt-2 flex flex-col gap-3">
@@ -163,19 +160,28 @@ function MediumForm({ computer, wanted, rereadPlan }: { computer: Computer; want
           )}
         </div>
       )}
-      <Button
-        type="button"
-        size="sm"
-        className="tap-target self-end"
-        disabled={busy || tier === currentTier || (!!fit?.block && !stop)}
-        aria-busy={busy}
-        data-computer-power={stop ? '' : undefined}
-        onClick={submit}
-      >
-        {busy ? t('computers:computer.spec.applying')
-          : stop ? t('computers:computer.allowance.stopAndChange', { name: shortName(stop.name) })
-          : t(`${K}.medium.apply`, { size: tierLabel(t, tier) })}
-      </Button>
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        {fit?.block && planQuota?.allowance?.can_grow && (
+          <PlanUpgradeHint
+            className="me-auto"
+            lead={t('computers:computer.spec.planLimited', 'Need a bigger spec than your plan includes?')}
+            planUrl={planUrl}
+            inPlace={plansOpenInPlace()}
+            brief
+          />
+        )}
+        <Button
+          type="button"
+          size="sm"
+          className="tap-target"
+          disabled={busy || tier === currentTier || !!fit?.block}
+          aria-busy={busy}
+          onClick={submit}
+        >
+          {busy ? t('computers:computer.spec.applying')
+            : t(`${K}.medium.apply`, { size: tierLabel(t, tier) })}
+        </Button>
+      </div>
     </div>
   );
 }
@@ -346,7 +352,7 @@ export function ClaudeCodeSteps({ steps, onOwnComputer }: {
               ? specChangeEffect(t, home.status === 'running', homeProvider)
               : medium.change ? specChangeLabel(t, medium.change) : t(`${K}.medium.locked`)}
           >
-            {medium.state === 'active' && home && <MediumForm computer={home} wanted={steps.size} rereadPlan={!!plan} />}
+            {medium.state === 'active' && home && <MediumForm computer={home} wanted={steps.size} rereadPlan={!!plan} planUrl={planUrl} />}
           </Step>
         )}
         {token.state === 'done' ? (

@@ -190,6 +190,7 @@
     /* The totals while they fit, and what is in the way once they do not. */
     .spec-allowance:not([data-over]) p, .spec-allowance[data-over] .spec-allowance-parts { display: none; }
     .spec-allowance-parts > div > i { margin-top: 1px; }
+    .spec-effects { gap: 3px; padding: 8px 12px; line-height: 1.35; }
   }
 }
 /* A short, wide window: the presets sit beside their label. */

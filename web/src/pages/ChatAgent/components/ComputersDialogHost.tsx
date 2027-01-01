@@ -25,7 +25,7 @@ import {
 } from '../hooks/computerPanelStore';
 import { computerOutcomeWatch, reduceComputerOutcomes } from '../hooks/computerOutcomes';
 import { takePrepareFailures } from '../hooks/computerPreparation';
-import { useComputerActions, useStopFirst } from '../hooks/useComputerActions';
+import { useComputerActions } from '../hooks/useComputerActions';
 import { invalidateMachine, invalidateMachineStorage, useComputerProviders, useComputers } from '../hooks/useComputers';
 import { useTierQuota } from '../hooks/useTierQuota';
 import { useResizeParam } from '../hooks/useMediumAction';
@@ -71,8 +71,6 @@ function ComputersDialogHost({ currentWorkspaceId = null, overSheet = false, pla
     ? computers?.find((c) => c.computer_id === specComputerId) ?? null
     : null;
   const { spec } = useComputerActions();
-  const room = useStopFirst();
-  const forgetStop = room.forget;
   const [specError, setSpecError] = useState<SpecError | null>(null);
   const { data: quota } = useTierQuota({ enabled: !!specTarget });
   const { data: providerData } = useComputerProviders({ enabled: !!specTarget });
@@ -82,8 +80,7 @@ function ComputersDialogHost({ currentWorkspaceId = null, overSheet = false, pla
 
   useEffect(() => {
     setSpecError(null);
-    forgetStop();
-  }, [specComputerId, forgetStop]);
+  }, [specComputerId]);
 
   // A request can name a machine the list no longer holds (Settings read it
   // before it was removed), or come while the list cannot be read: read the
@@ -177,14 +174,12 @@ function ComputersDialogHost({ currentWorkspaceId = null, overSheet = false, pla
     }
   }, [computers, specComputerId, queryClient, t, locale]);
 
-  const submitSpec = (size: ResourceTier | ComputerSize, stopFirst: Computer | null) => {
+  const submitSpec = (size: ResourceTier | ComputerSize) => {
     if (!specComputerId) return;
     setSpecError(null);
-    room.change(
-      stopFirst,
-      (onError) => spec.mutate({ computerId: specComputerId, size, planChanged: specRequest?.planChanged }, { onError }),
-      (err) => setSpecError(specErrorFrom(err, t, typeof size === 'string' ? size : undefined)),
-    );
+    spec.mutate({ computerId: specComputerId, size, planChanged: specRequest?.planChanged }, {
+      onError: (err) => setSpecError(specErrorFrom(err, t, typeof size === 'string' ? size : undefined)),
+    });
   };
 
   return (
@@ -207,11 +202,11 @@ function ComputersDialogHost({ currentWorkspaceId = null, overSheet = false, pla
         planInPlace={planInPlace}
         onClose={closeComputerSpec}
         onSubmit={submitSpec}
-        busy={spec.isPending || room.stopping}
+        busy={spec.isPending}
         computers={computers}
         quota={quota}
         provider={specProvider}
-        error={room.error ? specErrorFrom(room.error, t) : specError}
+        error={specError}
         // Opened from a disk warning there is no Computers panel to dim the page.
         stacked={!!panel || overSheet}
       />

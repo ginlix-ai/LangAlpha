@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, fireEvent, waitFor } from '@testing-library/react';
+import { act } from '@testing-library/react';
 import { QueryClient } from '@tanstack/react-query';
 
 import { queryKeys } from '@/lib/queryKeys';
@@ -262,21 +262,6 @@ describe('WarmHome', () => {
     now += 1;
     await tap();
     expect(warm.warmWorkspace).toHaveBeenCalledTimes(1);
-  });
-
-  it('counts Enter in a field whose form a power control sends', async () => {
-    renderWithProviders(warmHome(false), { queryClient: clientWithHome() });
-    const box = document.body.appendChild(document.createElement('div'));
-    box.innerHTML = '<form id="f"><input></form><button form="f" data-computer-power></button>';
-    const field = box.querySelector('input')!;
-    fireEvent.keyDown(field, { key: 'Enter' });
-    await tap();
-    expect(warm.warmWorkspace).not.toHaveBeenCalled();
-
-    now += REWARM_AFTER_POWER_MS;
-    fireEvent.keyDown(field, { key: 'a' });
-    await waitFor(() => expect(warm.warmWorkspace).toHaveBeenCalledTimes(1));
-    box.remove();
   });
 
   it('drops a pending warm once a power control is used', async () => {

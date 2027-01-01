@@ -40,7 +40,7 @@ import {
   stopComputer,
   type RemovalMove,
 } from '../utils/api';
-import { apiErrorObject, apiErrorReason, apiErrorStatus, isClientError } from '@/api/errors';
+import { apiErrorObject, apiErrorReason, isClientError } from '@/api/errors';
 import { entitlementErrorMessage } from '../utils/entitlementErrors';
 import { releaseRemoteControl } from './useRemoteControl';
 import { nameTakenBy } from '../utils/computerName';
@@ -379,49 +379,6 @@ function usePowerMutation() {
       invalidateMachineStorage(queryClient, res.computer_id);
     },
   });
-}
-
-/** Stop a computer to make room for what comes next, which waits for the
- *  stop and is not sent if it is refused. */
-export function useStopFirst() {
-  const { t } = useTranslation();
-  const stop = usePowerMutation();
-  const run = (computer: Pick<Computer, 'computer_id' | 'name'> | null, next: () => void) => {
-    if (!computer) {
-      // A stop refused earlier is not what this attempt has to say.
-      stop.reset();
-      next();
-      return;
-    }
-    stop.mutate({ computerId: computer.computer_id, action: 'stop' }, {
-      onSuccess: (res) => {
-        // Said on its own: what comes next can still be refused, and this one stays stopped.
-        // One that took up work meanwhile was let run on, which the refusal of what comes next says.
-        if (res.status !== 'running') toast({ title: t('computers:computer.allowance.stopped', 'Stopped {{name}}', { name: computer.name }) });
-        next();
-      },
-    });
-  };
-  return {
-    stopping: stop.isPending,
-    error: stop.error,
-    forget: stop.reset,
-    run,
-    /** Send a size change, stopping `computer` only once its room is all that
-     *  is missing: a change refused for a running turn would leave it stopped
-     *  for nothing. The plan's refusal, a 429, comes after every other. */
-    change: (
-      computer: Pick<Computer, 'computer_id' | 'name'> | null,
-      send: (onError: (err: unknown) => void) => void,
-      onError: (err: unknown) => void,
-    ) => {
-      stop.reset();
-      send((err) => {
-        if (computer && apiErrorStatus(err) === 429) run(computer, () => send(onError));
-        else onError(err);
-      });
-    },
-  };
 }
 
 /** One machine's Start and Stop, busy only while its own call runs, with

@@ -103,7 +103,7 @@ export function useClaudeCodeSteps({ enabled = true }: { enabled?: boolean } = {
   }) ?? CLAUDE_CODE_MIN_TIER;
   const mediumReachable = medium === 'done' || medium === 'running' || (
     !!home && offeredTiers(provider, effectiveTier(home)).tiers.includes(CLAUDE_CODE_MIN_TIER)
-    && (needsPlan || (!isTierBlocked(tierCapacity(slotQuota, CLAUDE_CODE_MIN_TIER)) && minFit?.block?.why !== 'size'))
+    && (needsPlan || (!isTierBlocked(tierCapacity(slotQuota, CLAUDE_CODE_MIN_TIER)) && minFit?.block !== 'size'))
   );
   const tokenDone = custody?.mode === 'stored' && status.saved;
   const token: ClaudeCodeSteps['token']['state'] = tokenDone ? 'done'
