@@ -74,6 +74,7 @@ from src.server.services.brokerage_orders.base import (
     StatusReadError,
     VendorOrder,
     body_parts,
+    order_size,
 )
 from src.server.services.brokerage_orders.models import (
     AssetClass,
@@ -693,22 +694,6 @@ def _ref_token(ref: InstrumentRef | None) -> str | None:
     return None
 
 
-def _size(order: BrokerOrder) -> str | None:
-    """How big the order is, in the unit the caller chose.
-
-    One field, not two: a dollar-based order states an amount and the vendor
-    divides the shares out of it, so the two units are alternatives. Keeping
-    them apart would let a one-dollar order and a one-share order of the same
-    stock pass for each other, neither of them naming the field the other
-    filled.
-    """
-    amount = norm_number(order.notional.amount if order.notional else None)
-    if amount:
-        return f"usd {amount}"
-    shares = norm_number(order.qty)
-    return f"qty {shares}" if shares else None
-
-
 def _fingerprint(order: BrokerOrder | None) -> MatchKey | None:
     """What an attempt and a listed order share when no id links them.
 
@@ -726,7 +711,7 @@ def _fingerprint(order: BrokerOrder | None) -> MatchKey | None:
     if order is None or order.asset_class not in _MATCHABLE:
         return None
     token = _ref_token(order.instrument)
-    size = _size(order)
+    size = order_size(order)
     if token is None or order.side is None or size is None:
         return None
     return MatchKey.of(
