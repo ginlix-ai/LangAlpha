@@ -122,27 +122,36 @@ def browser_uploads_enabled() -> bool:
     return BROWSER_UPLOADS and STORAGE_PROVIDER not in ("none", "oss")
 
 
-def get_provider_name() -> str:
-    """Get the display name of the configured storage provider."""
-    return _PROVIDER_NAME
-
-
 def get_provider_id() -> str:
     """Get the ID of the configured storage provider."""
     return STORAGE_PROVIDER
 
 
+def sanitize_storage_key(name: str, data_url: str | None = None) -> str:
+    """Derive a safe S3/OSS key segment from a display name.
+
+    Takes the first line, truncates to 120 chars, strips path-unsafe
+    characters, and appends a MIME-derived extension when possible.
+    """
+    lines = (name or "").splitlines()
+    safe = (lines[0].strip()[:120] if lines else "") or "file"
+    safe = safe.replace("/", "_")
+
+    ext = ""
+    if data_url:
+        if data_url.startswith("data:application/pdf"):
+            ext = ".pdf"
+        elif data_url.startswith("data:image/"):
+            mime = data_url.split(";")[0].split("/")[-1]
+            ext = f".{mime}" if mime and mime.isalnum() else ".png"
+    if ext and not safe.lower().endswith(ext):
+        safe = f"{safe}{ext}"
+    return safe
+
+
 # Import the appropriate backend based on provider
 if STORAGE_PROVIDER == "none":
-    _PROVIDER_NAME = "Disabled"
-
     MAX_UPLOAD_SIZE = 10 * 1024 * 1024
-
-    def upload_file(key: str, file_path: str, content_type: str | None = None) -> bool:
-        return False
-
-    def upload_base64(key: str, image_data: str, content_type: str | None = None) -> bool:
-        return False
 
     def upload_bytes(
         key: str,
@@ -187,31 +196,6 @@ if STORAGE_PROVIDER == "none":
     ) -> tuple[str, dict[str, str]] | None:
         return None
 
-    def upload_image(file_path: str, prefix: str | None = None, custom_name: str | None = None) -> str | None:
-        return None
-
-    def upload_chart(file_path: str, custom_name: str | None = None) -> str | None:
-        return None
-
-    def sanitize_storage_key(name: str, data_url: str | None = None) -> str:
-        lines = (name or "").splitlines()
-        safe = (lines[0].strip()[:120] if lines else "") or "file"
-        safe = safe.replace("/", "_")
-        ext = ""
-        if data_url:
-            if data_url.startswith("data:application/pdf"):
-                ext = ".pdf"
-            elif data_url.startswith("data:image/"):
-                mime = data_url.split(";")[0].split("/")[-1]
-                ext = f".{mime}" if mime and mime.isalnum() else ".png"
-        if ext and not safe.lower().endswith(ext):
-            safe = f"{safe}{ext}"
-        return safe
-
-    def verify_connection() -> bool:
-        logger.info("Storage is disabled (STORAGE_PROVIDER=none)")
-        return True
-
     def copy_object(src: str, dst: str, size: int) -> bool:
         return False
 
@@ -226,18 +210,10 @@ elif STORAGE_PROVIDER == "oss":
         get_bytes_range,
         get_public_url,
         get_signed_url,
-        sanitize_storage_key,
-        upload_base64,
         upload_bytes,
-        upload_chart,
-        upload_file,
-        upload_image,
-        verify_connection,
     )
 
-    _PROVIDER_NAME = "Alibaba Cloud OSS"
     MAX_UPLOAD_SIZE = OSSConfig.MAX_UPLOAD_SIZE
-
 else:
     # All S3-compatible providers: "s3", "r2", "cos", or any custom value
     from src.utils.storage.s3_compatible import (
@@ -256,20 +232,13 @@ else:
         list_uploaded_parts,
         object_size,
         open_multipart_upload,
-        sanitize_storage_key,
         sha256_object,
         sign_upload_part,
-        upload_base64,
         upload_bytes,
-        upload_chart,
-        upload_file,
-        upload_image,
         upload_part,
-        verify_connection,
     )
     from src.utils.storage.s3_client import StorageConfig
 
-    _PROVIDER_NAME = f"S3-compatible ({STORAGE_PROVIDER})"
     MAX_UPLOAD_SIZE = StorageConfig.MAX_UPLOAD_SIZE
 
 
@@ -348,7 +317,6 @@ __all__ = [
     "get_bytes",
     "get_bytes_range",
     "get_provider_id",
-    "get_provider_name",
     "get_public_url",
     "get_blob_transfer_mode",
     "get_signed_upload_url",
@@ -362,11 +330,6 @@ __all__ = [
     "sanitize_storage_key",
     "sha256_object",
     "sign_upload_part",
-    "upload_base64",
     "upload_bytes",
-    "upload_chart",
-    "upload_file",
-    "upload_image",
     "upload_part",
-    "verify_connection",
 ]

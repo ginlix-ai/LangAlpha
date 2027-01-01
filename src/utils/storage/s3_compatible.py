@@ -27,8 +27,6 @@ import threading
 import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC, datetime
-from pathlib import Path
 from typing import Any
 
 from botocore.exceptions import (
@@ -49,57 +47,6 @@ from src.utils.storage.s3_client import (
 )
 
 logger = logging.getLogger(__name__)
-
-
-def upload_file(key: str, file_path: str, content_type: str | None = None) -> bool:
-    """Upload a local file."""
-    path_obj = Path(file_path)
-    if not path_obj.exists():
-        logger.error(f"File not found: {path_obj}")
-        return False
-
-    file_size = path_obj.stat().st_size
-    if file_size > StorageConfig.MAX_UPLOAD_SIZE:
-        logger.error(f"File too large: {file_size} bytes > {StorageConfig.MAX_UPLOAD_SIZE} bytes")
-        return False
-
-    if not content_type:
-        content_type = resolve_content_type(key, default=resolve_content_type(file_path))
-
-    try:
-        client = _get_client()
-        put_args: dict[str, Any] = {
-            "Bucket": StorageConfig.BUCKET_NAME,
-            "Key": key,
-            "ContentType": content_type,
-        }
-        with path_obj.open("rb") as f:
-            put_args["Body"] = f
-            client.put_object(**put_args)
-        logger.debug(f"Uploaded {path_obj} as {key}")
-        return True
-    except ClientError:
-        logger.exception(f"Upload failed for {key}")
-        return False
-    except Exception:
-        logger.exception(f"Unexpected error uploading {key}")
-        return False
-
-
-def upload_base64(key: str, image_data: str, content_type: str | None = None) -> bool:
-    """Upload base64-encoded data."""
-    try:
-        if "," in image_data:
-            prefix, image_data = image_data.split(",", 1)
-            if content_type is None and prefix.startswith("data:"):
-                mime_part = prefix[5:]
-                if ";" in mime_part:
-                    content_type = mime_part.split(";")[0]
-        image_bytes = base64.b64decode(image_data)
-        return upload_bytes(key, image_bytes, content_type=content_type)
-    except Exception as e:
-        logger.error(f"Failed to decode base64 data for {key}: {e}")
-        return False
 
 
 def upload_bytes(
@@ -124,21 +71,16 @@ def upload_bytes(
         content_type = resolve_content_type(key)
 
     try:
-        client = _get_client()
-        put_args: dict[str, Any] = {
-            "Bucket": StorageConfig.BUCKET_NAME,
-            "Key": key,
-            "Body": data,
-            "ContentType": content_type,
-        }
-        client.put_object(**put_args)
+        _get_client().put_object(
+            Bucket=StorageConfig.BUCKET_NAME,
+            Key=key,
+            Body=data,
+            ContentType=content_type,
+        )
         logger.debug(f"Uploaded bytes as {key}")
         return True
-    except ClientError:
-        logger.exception(f"Upload failed for {key}")
-        return False
     except Exception:
-        logger.exception(f"Unexpected error uploading {key}")
+        logger.exception(f"Upload failed for {key}")
         return False
 
 
@@ -242,11 +184,8 @@ def delete_object(key: str) -> bool:
         client.delete_object(Bucket=StorageConfig.BUCKET_NAME, Key=key)
         logger.debug(f"Deleted {key}")
         return True
-    except ClientError as e:
-        logger.error(f"Deletion failed for {key}: {e}")
-        return False
     except Exception as e:
-        logger.error(f"Unexpected error deleting {key}: {e}")
+        logger.error(f"Deletion failed for {key}: {e}")
         return False
 
 
@@ -646,59 +585,9 @@ def get_signed_url(
             Params=params,
             ExpiresIn=expires_in,
         )
-    except ClientError as e:
+    except Exception as e:
         logger.error(f"Failed to generate signed URL for {key}: {e}")
         return None
-    except Exception as e:
-        logger.error(f"Unexpected error generating signed URL for {key}: {e}")
-        return None
-
-
-def upload_image(
-    file_path: str, prefix: str | None = None, custom_name: str | None = None,
-) -> str | None:
-    """Upload an image file and return the public URL."""
-    if prefix is None:
-        prefix = StorageConfig.DEFAULT_IMAGE_PREFIX
-
-    path_obj = Path(file_path)
-    if custom_name:
-        filename = custom_name
-    else:
-        timestamp = datetime.now(tz=UTC).strftime("%Y%m%d_%H%M%S")
-        filename = f"{path_obj.stem}_{timestamp}{path_obj.suffix}"
-
-    key = f"{prefix.rstrip('/')}/{filename}"
-    if upload_file(key, str(file_path)):
-        return get_public_url(key)
-    return None
-
-
-def upload_chart(file_path: str, custom_name: str | None = None) -> str | None:
-    """Upload a chart image and return the public URL."""
-    return upload_image(file_path, prefix=StorageConfig.DEFAULT_CHART_PREFIX, custom_name=custom_name)
-
-
-def sanitize_storage_key(name: str, data_url: str | None = None) -> str:
-    """Derive a safe S3 key segment from a display name.
-
-    Takes the first line, truncates to 120 chars, strips path-unsafe
-    characters, and appends a MIME-derived extension when possible.
-    """
-    lines = (name or "").splitlines()
-    safe = (lines[0].strip()[:120] if lines else "") or "file"
-    safe = safe.replace("/", "_")
-
-    ext = ""
-    if data_url:
-        if data_url.startswith("data:application/pdf"):
-            ext = ".pdf"
-        elif data_url.startswith("data:image/"):
-            mime = data_url.split(";")[0].split("/")[-1]
-            ext = f".{mime}" if mime and mime.isalnum() else ".png"
-    if ext and not safe.lower().endswith(ext):
-        safe = f"{safe}{ext}"
-    return safe
 
 
 def has_multipart_cleanup_rule(
@@ -742,18 +631,3 @@ def _rule_prefix(rule: dict[str, Any]) -> str:
         or rule.get("Prefix")
         or ""
     )
-
-
-def verify_connection() -> bool:
-    """Verify connection and credentials."""
-    try:
-        client = _get_client()
-        client.list_objects_v2(Bucket=StorageConfig.BUCKET_NAME, MaxKeys=1)
-        logger.info(f"Connected to bucket: {StorageConfig.BUCKET_NAME}")
-        return True
-    except ClientError as e:
-        logger.error(f"Connection verification failed: {e}")
-        return False
-    except Exception as e:
-        logger.error(f"Unexpected error during verification: {e}")
-        return False
