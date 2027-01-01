@@ -43,7 +43,7 @@ import { BUSY_REPLY_KEYS, isBusyCode } from '../../hooks/utils/forkRefusal';
 import {
   handleReasoningSignal, handleReasoningContent, handleTextContent,
   handleToolCalls, handleToolCallResult, handleToolCallChunks,
-  handleHtmlWidget, handleProvenance, handlePlanBilled, handleCliQueue,
+  handleProvenance, handlePlanBilled, handleCliQueue,
 } from './mainEventHandlers';
 import { eventOrder } from '../eventOrder';
 import { endCalls, pauseOpenCalls } from './openCalls';
@@ -70,6 +70,8 @@ import { stampReplyTurn } from './settledTurn';
 import { readRunTimes, stampRunTimes } from './runTimes';
 import { noteAccountSuspended } from '@/lib/accountSuspension';
 import { applyPlanSnapshot, readPlanSteps } from '../planUpdate';
+import { applyHtmlWidget } from './htmlWidget';
+import { normalizeAction } from '../../hooks/utils/eventUtils';
 import { syncToolCallResult } from '@/lib/jobProgress/store';
 
 /** The tools whose result is when the chip and the Status panel re-read what
@@ -1045,19 +1047,14 @@ export const createStreamEventProcessor = (rt: StreamRuntime, deps: StreamRouter
       if (steps) {
         applyPlanSnapshot(setMessagesForHandlers, assistantMessageId, steps, eventOrder(event, nextCount));
       } else if (artifactType === 'html_widget') {
-        handleHtmlWidget({
-          assistantMessageId,
-          artifactType,
-          artifactId: event.artifact_id as string,
-          payload: (event.payload || {}) as unknown as HtmlWidgetData,
-          refs,
-          setMessages: setMessagesForHandlers,
-          eventId: event._eventId as number,
-        });
+        applyHtmlWidget(
+          setMessagesForHandlers, assistantMessageId, event.artifact_id as string,
+          (event.payload || {}) as Partial<HtmlWidgetData>, eventOrder(event, nextCount),
+        );
       } else if (artifactType === 'task') {
         const payload = (event.payload || {}) as Record<string, unknown>;
         const { task_id, action: rawAction, description, prompt, type } = payload;
-        const action = (() => { if (rawAction === 'spawned') return 'init'; if (rawAction === 'steering_accepted') return 'update'; if (rawAction === 'resumed') return 'resume'; return rawAction || 'init'; })() as string;
+        const action = normalizeAction(rawAction as string | undefined);
         if (!task_id) return;
         const agentId = `task:${task_id}`;
 

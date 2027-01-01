@@ -6,15 +6,14 @@
  * has its own projection in fromLiveEvent.
  */
 
-import type { AssistantMessage, ContentSegment } from '@/types/chat';
-import { updateMessage } from '../../hooks/utils/messageHelpers';
 import {
   interruptCardType,
   setCardStatus,
   resolvePendingHistoryInterrupt,
   historyCardKey,
   CARD_BUCKET_FOR_TYPE,
-  INTERRUPT_CARD_BUCKETS,
+  withCards,
+  type DrawCards,
 } from './buckets';
 import { claimedCardFields, evidenceLookup, type ApprovalEvidence } from './claims';
 import { secretaryActionCard, startQuestionCard, userQuestionCard, workspaceCard } from './requestCards';
@@ -131,23 +130,8 @@ export function projectHistoryInterrupt(
     // event must not poison the set and drop a later valid re-raise.
     if (event.interrupt_id) rt.renderedInterruptIdsRef.current.add(event.interrupt_id);
 
-    /** Add the cards to the turn's bubble: a segment each, and their state in `bucket`. */
-    const drawCards = <B extends (typeof INTERRUPT_CARD_BUCKETS)[number]>(
-      bucket: B,
-      cards: NonNullable<AssistantMessage[B]>,
-      segments: ContentSegment[],
-    ) => {
-      rt.setMessages((prev) =>
-        updateMessage(prev, interruptAssistantId, (m) => {
-          if (m.role !== 'assistant') return m;
-          const msg = m as AssistantMessage;
-          return {
-            ...msg,
-            contentSegments: [...(msg.contentSegments || []), ...segments],
-            [bucket]: { ...msg[bucket], ...cards },
-          };
-        })
-      );
+    const drawCards: DrawCards = (bucket, cards, segments) => {
+      rt.setMessages((prev) => withCards(prev, interruptAssistantId, bucket, cards, segments));
     };
 
     if (actionType === 'ask_user_question') {

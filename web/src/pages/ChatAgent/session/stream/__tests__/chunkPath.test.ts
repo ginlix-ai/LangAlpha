@@ -6,33 +6,13 @@
  */
 import { describe, expect, it, vi } from 'vitest';
 import type { SSEEvent } from '../../types';
-import { createStreamEventProcessor } from '../processStreamEvent';
-
-type Processor = Parameters<typeof createStreamEventProcessor>;
+import { buildStream } from './streamHarness';
 
 function setup(isReconnect: boolean) {
-  const rt = {
-    setMessages: vi.fn(),
-    queueMessages: vi.fn(),
-    flushMessages: vi.fn(),
-    updateSubagentCard: vi.fn(),
-    lastEventIdRef: { current: null },
-    threadIdRef: { current: null },
-  };
-  const refs = {
-    contentOrderCounterRef: { current: 0 },
-    currentReasoningIdRef: { current: null },
-    currentToolCallIdRef: { current: null },
-    subagentStateRefs: {},
-    isReconnect,
-  };
-  const process = createStreamEventProcessor(
-    rt as unknown as Processor[0],
-    { clearModelStatus: () => {} } as unknown as Processor[1],
-    'a1',
-    refs as Processor[3],
-    (event) => (event.agent as string) ?? null,
-  );
+  const { process, rt } = buildStream({
+    rt: { setMessages: vi.fn(), queueMessages: vi.fn() },
+    refs: { isReconnect },
+  });
   const chunk = (agent: string) => process({ event: 'message_chunk', content_type: 'text', content: 'Rev', agent } as SSEEvent);
   return { rt, chunk };
 }

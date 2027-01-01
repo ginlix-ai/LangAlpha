@@ -30,7 +30,6 @@ import {
   handleHistoryReasoningContent,
   handleHistoryTextContent,
   handleHistoryToolCalls,
-  handleHistoryHtmlWidget,
   handleHistorySteeringDelivered,
   handleHistoryTaskArtifactStatus,
   handleHistoryError,
@@ -52,6 +51,7 @@ import { readStop } from '../stream/stopBubble';
 import { replayedRunTimes, stampReplayedTimes, type ReplayedTimes } from '../stream/runTimes';
 import { readTurnRefusal } from '@/lib/turnRefusal';
 import { applyPlanSnapshot, readPlanSteps } from '../planUpdate';
+import { applyHtmlWidget } from '../stream/htmlWidget';
 
 /** A bubble the replay opened for a turn that nothing has written to. */
 function isEmptyStub(m: AssistantMessage): boolean {
@@ -409,8 +409,6 @@ export async function loadConversationHistory(
       // main turn's message on reload, mirroring the live dispatch.
       if (eventType === 'provenance' && hasPairIndex) {
         const pairIndex = event.turn_index!;
-        currentActivePairIndex = pairIndex;
-        currentActivePairState = pairStateByPair.get(pairIndex);
 
         const currentAssistantMessageId = assistantMessagesByPair.get(pairIndex);
         if (!currentAssistantMessageId) {
@@ -577,41 +575,22 @@ export async function loadConversationHistory(
       if (eventType === 'artifact') {
         const artifactType = event.artifact_type;
         const steps = readPlanSteps(artifactType, event.payload);
-        if (steps && hasPairIndex) {
+        if ((steps || artifactType === 'html_widget') && hasPairIndex) {
           const pairIndex = event.turn_index!;
-          // Update active pair tracking
-          currentActivePairIndex = pairIndex;
-          currentActivePairState = pairStateByPair.get(pairIndex);
-
-          const currentAssistantMessageId = assistantMessagesByPair.get(pairIndex);
+          const bubbleId = assistantMessagesByPair.get(pairIndex);
           const pairState = pairStateByPair.get(pairIndex);
-
-          if (!currentAssistantMessageId || !pairState) {
+          if (!bubbleId || !pairState) {
             console.warn('[History] Received artifact for unknown turn_index:', pairIndex);
             return;
           }
 
-          applyPlanSnapshot(setMessagesForHandlers, currentAssistantMessageId, steps, eventOrder(event, () => ++pairState.contentOrderCounter));
-        }
-        if (artifactType === 'html_widget' && hasPairIndex) {
-          const payload = (event.payload || {}) as unknown as HtmlWidgetData;
-          const pairIndex = event.turn_index!;
-          currentActivePairIndex = pairIndex;
-          currentActivePairState = pairStateByPair.get(pairIndex);
-
-          const currentAssistantMessageId = assistantMessagesByPair.get(pairIndex);
-          const pairState = pairStateByPair.get(pairIndex);
-
-          if (currentAssistantMessageId && pairState) {
-            handleHistoryHtmlWidget({
-              assistantMessageId: currentAssistantMessageId,
-              artifactType: artifactType as string,
-              artifactId: event.artifact_id as string,
-              payload: payload as HtmlWidgetData | null,
-              pairState,
-              setMessages: setMessagesForHandlers,
-              eventId: event._eventId as number | undefined,
-            });
+          const order = eventOrder(event, () => ++pairState.contentOrderCounter);
+          if (steps) {
+            applyPlanSnapshot(setMessagesForHandlers, bubbleId, steps, order);
+          } else {
+            applyHtmlWidget(
+              setMessagesForHandlers, bubbleId, event.artifact_id as string, (event.payload || {}) as Partial<HtmlWidgetData>, order,
+            );
           }
         }
         if (artifactType === 'task') {
@@ -654,9 +633,6 @@ export async function loadConversationHistory(
       // Handle tool_calls events
       if (eventType === 'tool_calls' && hasPairIndex) {
         const pairIndex = event.turn_index!;
-        // Update active pair tracking
-        currentActivePairIndex = pairIndex;
-        currentActivePairState = pairStateByPair.get(pairIndex);
 
         const currentAssistantMessageId = assistantMessagesByPair.get(pairIndex);
         const pairState = pairStateByPair.get(pairIndex);
@@ -698,9 +674,6 @@ export async function loadConversationHistory(
       // Handle tool_call_result events
       if (eventType === 'tool_call_result' && hasPairIndex) {
         const pairIndex = event.turn_index!;
-        // Update active pair tracking
-        currentActivePairIndex = pairIndex;
-        currentActivePairState = pairStateByPair.get(pairIndex);
 
         const currentAssistantMessageId = assistantMessagesByPair.get(pairIndex);
         const pairState = pairStateByPair.get(pairIndex);

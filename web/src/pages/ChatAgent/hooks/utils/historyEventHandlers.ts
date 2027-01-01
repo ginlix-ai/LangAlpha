@@ -15,6 +15,5 @@ export {
   handleHistoryToolCallResult,
   handleHistorySteeringDelivered,
   handleHistoryTaskArtifactStatus,
-  handleHistoryHtmlWidget,
 } from '../../session/history/historyHandlers';
 export type { PairState } from '../../session/types';

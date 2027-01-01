@@ -7,12 +7,12 @@
  */
 import { describe, expect, it } from 'vitest';
 import type { MessageRecord } from '../../../hooks/utils/types';
-import type { HtmlWidgetData } from '../../../hooks/utils/types';
 import { projectContent } from '../../../components/messageList/contentProjection';
 import type { HtmlWidgetRenderBlock } from '../../../components/messageList/buildRenderBlocks';
 import type { ContentSegmentRecord, ToolCallProcessRecord } from '../../../components/messageList/types';
 import type { CallDraft, PendingToolCallChunk } from '@/types/chat';
-import { handleHtmlWidget, handleTextContent, handleToolCallChunks, handleToolCallResult, handleToolCalls } from '../mainEventHandlers';
+import { applyHtmlWidget } from '../htmlWidget';
+import { handleTextContent, handleToolCallChunks, handleToolCallResult, handleToolCalls } from '../mainEventHandlers';
 import { finalizeAssistantMessage } from '../finalizeMessage';
 import { handleSubagentToolCallChunks } from '../../subagents/liveEventHandlers';
 import type { StreamRefs } from '../../streamRefs';
@@ -39,10 +39,7 @@ function stream() {
     land: (id: string, name = 'ShowWidget') => handleToolCalls({
       assistantMessageId: 'a1', toolCalls: [{ id, name, args: JSON.parse(ARGS) }], refs, setMessages,
     }),
-    artifact: (id: string) => handleHtmlWidget({
-      assistantMessageId: 'a1', artifactType: 'html_widget', artifactId: id,
-      payload: { type: 'html_widget', html: HTML, title: 'Revenue' } as unknown as HtmlWidgetData, refs, setMessages,
-    }),
+    artifact: (id: string) => applyHtmlWidget(setMessages, 'a1', id, { html: HTML, title: 'Revenue' }, ++refs.contentOrderCounterRef.current),
     result: (id: string, content: string) => handleToolCallResult({
       assistantMessageId: 'a1', toolCallId: id, result: { content, tool_call_id: id }, refs, setMessages,
     }),

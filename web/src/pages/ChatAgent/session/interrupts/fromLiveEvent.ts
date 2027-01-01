@@ -5,9 +5,7 @@
  * the router; history replay has its own projection in fromHistoryEvent.
  */
 
-import type { AssistantMessage } from '@/types/chat';
-import { updateMessage } from '../../hooks/utils/messageHelpers';
-import { interruptCardType, setCardStatus } from './buckets';
+import { interruptCardType, setCardStatus, withCards, type DrawCards } from './buckets';
 import { secretaryActionCard, startQuestionCard, userQuestionCard, workspaceCard } from './requestCards';
 import { handoffCard } from './handoffCard';
 import { buildCreditPauseState } from './creditPauseCard';
@@ -34,13 +32,13 @@ export function projectLiveInterrupt(
     ? rt.renderedInterruptIdsRef.current.has(event.interrupt_id)
     : false;
   if (event.interrupt_id) rt.renderedInterruptIdsRef.current.add(event.interrupt_id);
-  // Every branch below MUST push its card segment through this helper so
-  // the re-raise suppression can't be forgotten on a future interrupt type.
-  const appendCardSegment = (
-    segs: AssistantMessage['contentSegments'] | undefined,
-    seg: AssistantMessage['contentSegments'][number],
-  ): AssistantMessage['contentSegments'] =>
-    interruptAlreadyRendered ? (segs || []) : [...(segs || []), seg];
+  // Every branch below draws through this, so the re-raise suppression can't be
+  // forgotten on a future interrupt type.
+  const drawCards: DrawCards = (bucket, cards, segments) => {
+    rt.setMessages((prev) => withCards(
+      prev, assistantMessageId, bucket, cards, interruptAlreadyRendered ? [] : segments, { isStreaming: false },
+    ));
+  };
   // The run streaming now raised the pause.
   const arm = (pending: PendingInterrupt): void => {
     rt.pause.arm({ ...pending, runId: rt.currentRunIdRef.current }, [event.interrupt_id]);
@@ -52,16 +50,10 @@ export function projectLiveInterrupt(
     const questionData = actionRequests[0];
     const order = eventOrder(event, () => ++refs.contentOrderCounterRef.current);
 
-    rt.setMessages((prev) =>
-      updateMessage(prev,assistantMessageId, (m) => { if (m.role !== 'assistant') return m; const msg = m as AssistantMessage; return {
-        ...msg,
-        contentSegments: appendCardSegment(msg.contentSegments, { type: 'user_question', questionId, order }),
-        userQuestions: {
-          ...(msg.userQuestions || {}),
-          [questionId]: userQuestionCard(questionData, event.interrupt_id),
-        },
-        isStreaming: false,
-      }; })
+    drawCards(
+      'userQuestions',
+      { [questionId]: userQuestionCard(questionData, event.interrupt_id) },
+      [{ type: 'user_question', questionId, order }],
     );
 
     arm({
@@ -76,16 +68,10 @@ export function projectLiveInterrupt(
     const proposalData = actionRequests[0];
     const order = eventOrder(event, () => ++refs.contentOrderCounterRef.current);
 
-    rt.setMessages((prev) =>
-      updateMessage(prev,assistantMessageId, (m) => { if (m.role !== 'assistant') return m; const msg = m as AssistantMessage; return {
-        ...msg,
-        contentSegments: appendCardSegment(msg.contentSegments, { type: 'create_workspace', proposalId, order }),
-        workspaceProposals: {
-          ...(msg.workspaceProposals || {}),
-          [proposalId]: workspaceCard(proposalData, event.interrupt_id),
-        },
-        isStreaming: false,
-      }; })
+    drawCards(
+      'workspaceProposals',
+      { [proposalId]: workspaceCard(proposalData, event.interrupt_id) },
+      [{ type: 'create_workspace', proposalId, order }],
     );
 
     arm({
@@ -100,16 +86,10 @@ export function projectLiveInterrupt(
     const proposalData = actionRequests[0];
     const order = eventOrder(event, () => ++refs.contentOrderCounterRef.current);
 
-    rt.setMessages((prev) =>
-      updateMessage(prev,assistantMessageId, (m) => { if (m.role !== 'assistant') return m; const msg = m as AssistantMessage; return {
-        ...msg,
-        contentSegments: appendCardSegment(msg.contentSegments, { type: 'start_question', proposalId, order }),
-        questionProposals: {
-          ...(msg.questionProposals || {}),
-          [proposalId]: startQuestionCard(proposalData, event.interrupt_id),
-        },
-        isStreaming: false,
-      }; })
+    drawCards(
+      'questionProposals',
+      { [proposalId]: startQuestionCard(proposalData, event.interrupt_id) },
+      [{ type: 'start_question', proposalId, order }],
     );
 
     arm({
@@ -124,16 +104,10 @@ export function projectLiveInterrupt(
     const proposalData = actionRequests[0];
     const order = eventOrder(event, () => ++refs.contentOrderCounterRef.current);
 
-    rt.setMessages((prev) =>
-      updateMessage(prev,assistantMessageId, (m) => { if (m.role !== 'assistant') return m; const msg = m as AssistantMessage; return {
-        ...msg,
-        contentSegments: appendCardSegment(msg.contentSegments, { type: 'delegate_to_analyst' as const, proposalId, order }),
-        analystProposals: {
-          ...(msg.analystProposals || {}),
-          [proposalId]: handoffCard(proposalData, event.interrupt_id),
-        },
-        isStreaming: false,
-      }; })
+    drawCards(
+      'analystProposals',
+      { [proposalId]: handoffCard(proposalData, event.interrupt_id) },
+      [{ type: 'delegate_to_analyst', proposalId, order }],
     );
 
     arm({
@@ -149,16 +123,10 @@ export function projectLiveInterrupt(
     const proposalData = actionRequests[0];
     const order = eventOrder(event, () => ++refs.contentOrderCounterRef.current);
 
-    rt.setMessages((prev) =>
-      updateMessage(prev,assistantMessageId, (m) => { if (m.role !== 'assistant') return m; const msg = m as AssistantMessage; return {
-        ...msg,
-        contentSegments: appendCardSegment(msg.contentSegments, { type: actionType as 'delete_workspace' | 'stop_workspace' | 'delete_thread', proposalId, order }),
-        secretaryActionProposals: {
-          ...(msg.secretaryActionProposals || {}),
-          [proposalId]: secretaryActionCard(actionType, proposalData, event.interrupt_id),
-        },
-        isStreaming: false,
-      }; })
+    drawCards(
+      'secretaryActionProposals',
+      { [proposalId]: secretaryActionCard(actionType, proposalData, event.interrupt_id) },
+      [{ type: actionType, proposalId, order }],
     );
 
     arm({
@@ -179,16 +147,11 @@ export function projectLiveInterrupt(
     // pending entry onto this bubble, which the suppression above leaves with no
     // segment to render it — the pause would otherwise sit unanswerable, and the
     // status is what history replays.
-    rt.setMessages((prev) =>
-      interruptAlreadyRendered
-        ? setCardStatus(prev, 'creditPauses', proposalId, 'pending')
-        : updateMessage(prev,assistantMessageId, (m) => { if (m.role !== 'assistant') return m; const msg = m as AssistantMessage; return {
-            ...msg,
-            contentSegments: appendCardSegment(msg.contentSegments, { type: 'credit_pause', proposalId, order }),
-            creditPauses: { ...(msg.creditPauses || {}), [proposalId]: pauseState },
-            isStreaming: false,
-          }; })
-    );
+    if (interruptAlreadyRendered) {
+      rt.setMessages((prev) => setCardStatus(prev, 'creditPauses', proposalId, 'pending'));
+    } else {
+      drawCards('creditPauses', { [proposalId]: pauseState }, [{ type: 'credit_pause', proposalId, order }]);
+    }
 
     arm({
       type: 'credit_pause',
@@ -211,23 +174,16 @@ export function projectLiveInterrupt(
     // entries onto this bubble, which the suppression above leaves with no
     // segment to render them: the calls would otherwise sit unanswerable, and
     // the status is what history replays.
-    rt.setMessages((prev) =>
-      interruptAlreadyRendered
-        ? cards.reduce((msgs, card) => setCardStatus(msgs, 'toolApprovals', card.proposalId, 'pending'), prev)
-        : updateMessage(prev,assistantMessageId, (m) => { if (m.role !== 'assistant') return m; const msg = m as AssistantMessage; return {
-            ...msg,
-            contentSegments: cards.reduce(
-              (segments, card, i) =>
-                appendCardSegment(segments, { type: 'tool_approval', proposalId: card.proposalId, order: order + i }),
-              msg.contentSegments,
-            ),
-            toolApprovals: {
-              ...(msg.toolApprovals || {}),
-              ...Object.fromEntries(cards.map((c) => [c.proposalId, c.state])),
-            },
-            isStreaming: false,
-          }; })
-    );
+    if (interruptAlreadyRendered) {
+      rt.setMessages((prev) =>
+        cards.reduce((msgs, card) => setCardStatus(msgs, 'toolApprovals', card.proposalId, 'pending'), prev));
+    } else {
+      drawCards(
+        'toolApprovals',
+        Object.fromEntries(cards.map((c) => [c.proposalId, c.state])),
+        cards.map((card, i) => ({ type: 'tool_approval', proposalId: card.proposalId, order: order + i })),
+      );
+    }
 
     arm({
       type: 'tool_approval',

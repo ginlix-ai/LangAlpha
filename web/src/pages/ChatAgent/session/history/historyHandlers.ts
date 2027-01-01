@@ -9,11 +9,10 @@ import { deriveTaskSegment, applyTaskSegment, applyLaunchReply } from '../subage
 import { deliveredEntryRow, steeringDeliveredEntries } from '../stream/steeringDelivery';
 import { isDeliveredNotice, isDeliveredSteer, type DeliveredSteer } from '@/types/sse';
 import type { SubagentTaskRecord, TextSegment, TurnStop } from '@/types/chat';
-import type { MessageRecord, SetMessages, ToolCallRecord, ToolCallResultRecord, HtmlWidgetData } from '../../hooks/utils/types';
+import type { MessageRecord, SetMessages, ToolCallRecord, ToolCallResultRecord } from '../../hooks/utils/types';
 import type { PairState } from '../types';
 import type { StructuredError } from '@/utils/rateLimitError';
 import { withCallEnd } from '../stream/stopBubble';
-import { withHtmlWidget } from '../stream/htmlWidget';
 import { historyTime, type HistoryEvent } from './historyEvent';
 
 export { handleHistoryUserMessage } from './turnOpening';
@@ -540,32 +539,6 @@ export function handleHistoryTaskArtifactStatus({ toolCallId, taskId, status, se
       return msg;
     })
   );
-
-  return true;
-}
-
-/**
- * Handles artifact events with artifact_type: "html_widget" in history replay.
- * Creates a content segment for inline rendering of interactive HTML widgets.
- */
-export function handleHistoryHtmlWidget({ assistantMessageId, artifactType, artifactId, payload, pairState, setMessages, eventId }: {
-  assistantMessageId: string;
-  artifactType: string;
-  artifactId: string;
-  payload: HtmlWidgetData | null;
-  pairState: PairState;
-  setMessages: SetMessages;
-  eventId?: number | null;
-}): boolean {
-  if (artifactType !== 'html_widget' || !payload) {
-    return false;
-  }
-
-  const currentOrder = eventId != null ? eventId : ++pairState.contentOrderCounter;
-
-  setMessages((prev: MessageRecord[]) => prev.map((msg: MessageRecord) => (
-    msg.id === assistantMessageId ? withHtmlWidget(msg, artifactId, payload, currentOrder) : msg
-  )));
 
   return true;
 }

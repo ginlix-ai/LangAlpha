@@ -2,6 +2,7 @@ import React, { useLayoutEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { MessageSquare } from 'lucide-react';
 import { Loader } from '@/components/ui/loader';
+import { clamp } from '@/lib/clamp';
 import type { DockStatus, PillOffset } from './useDockFloat';
 
 /** The pill's height, which the composer folding into it aims at the middle of. */
@@ -23,7 +24,6 @@ function clampTo(area: HTMLElement, pill: HTMLElement, drawnAt: PillOffset, next
   if (!bounds.width || !bounds.height || !rect.width || !rect.height) return null;
   const left = rect.left - drawnAt.x;
   const top = rect.top - drawnAt.y;
-  const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(v, hi));
   return {
     x: Math.round(clamp(next.x, bounds.left + EDGE - left, bounds.right - EDGE - rect.width - left)),
     y: Math.round(clamp(next.y, bounds.top + EDGE - top, bounds.bottom - EDGE - rect.height - top)),

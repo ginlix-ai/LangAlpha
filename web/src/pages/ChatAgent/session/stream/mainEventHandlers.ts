@@ -7,17 +7,17 @@
 import { isToolResultFailure, toolNameOf } from '../subagents/subagentStatus';
 import { ownerOfToolCall } from '../toolCallOwner';
 import { deriveTaskSegment, applyTaskSegment, applyLaunchReply } from '../subagents/taskSegmentBuilder';
-import type { MessageRecord, SetMessages, ToolCallRecord, ToolCallResultRecord, HtmlWidgetData } from '../../hooks/utils/types';
+import type { MessageRecord, SetMessages, ToolCallRecord, ToolCallResultRecord } from '../../hooks/utils/types';
 import type { ProvenanceEvent } from '@/types/sse';
 import type { AssistantMessage, CallDraft, ContentSegment, PendingToolCallChunk, ProvenanceRecord, SubagentTaskRecord, TurnStop, TextSegment } from '@/types/chat';
 import { readPlanBilled } from '@/lib/claudeCodePlan';
 import { readCliQueue, type CliQueueFrame, type CliQueueSignal } from '@/lib/claudeCodeQueue';
 import { appendNotificationSegmentOnce } from '../../hooks/utils/messageFinalizers';
-import { withHtmlWidget } from './htmlWidget';
+import { withoutDraftOf } from './htmlWidget';
 import { provenanceEventToRecord, provenanceRecordKey } from './provenance';
 import { withCallEnd, withThoughtTokens } from './stopBubble';
 import { appendTextChunk } from './textChunks';
-import { addToolCallChunk, feedCallDraft, hasPreparing, landCallDraft, removeLandedToolCall, withoutCallDraft, withoutPending, withoutStreamDrafts } from './toolCallChunks';
+import { addToolCallChunk, feedCallDraft, hasPreparing, landCallDraft, removeLandedToolCall, withoutPending, withoutStreamDrafts } from './toolCallChunks';
 import { widgetSegmentId } from './widgetIds';
 import type { StreamRefs, ToolCallChunkRecord } from '../streamRefs';
 
@@ -301,7 +301,7 @@ export function handleToolCalls({ assistantMessageId, toolCalls, earlyEnd, refs,
             (msg.pendingToolCallChunks as Record<string, PendingToolCallChunk> | undefined) ?? {}, toolCallId, firstLanding);
           // A landed ShowWidget call keeps drawing its widget, now from its
           // complete arguments, until the artifact takes its place
-          // (`handleHtmlWidget`) or the call ends without one. A landed
+          // (`applyHtmlWidget`) or the call ends without one. A landed
           // send_message draws from its own arguments.
           const drafts = (msg.callDrafts as Record<string, CallDraft> | undefined) ?? {};
           const drawn = !!(msg.htmlWidgetProcesses as Record<string, unknown> | undefined)?.[widgetSegmentId(toolCallId)];
@@ -320,13 +320,6 @@ export function handleToolCalls({ assistantMessageId, toolCalls, earlyEnd, refs,
   });
 
   return true;
-}
-
-/** `msg` without the widget draft of `toolCallId`, and itself when it has none. */
-function withoutDraftOf(msg: MessageRecord, toolCallId: string): MessageRecord {
-  const drafts = msg.callDrafts as Record<string, CallDraft> | undefined;
-  const next = drafts && withoutCallDraft(drafts, toolCallId);
-  return next === drafts ? msg : { ...msg, callDrafts: next };
 }
 
 /** Handles tool_call_result events during streaming. */
@@ -505,36 +498,6 @@ export function handleCliQueue({ assistantMessageId, event, order, setMessages }
     );
   }));
   return queue;
-}
-
-/**
- * Handles artifact events with artifact_type: "html_widget" during streaming.
- * Creates a content segment for inline rendering of interactive HTML widgets.
- */
-export function handleHtmlWidget({ assistantMessageId, artifactType, artifactId, payload, refs, setMessages, eventId }: {
-  assistantMessageId: string;
-  artifactType: string;
-  artifactId: string;
-  payload: HtmlWidgetData | null;
-  refs: StreamRefs;
-  setMessages: SetMessages;
-  eventId?: number | null;
-}): boolean {
-  const { contentOrderCounterRef } = refs;
-
-  if (artifactType !== 'html_widget' || !payload) {
-    return false;
-  }
-
-  const currentOrder = eventId != null ? eventId : ++contentOrderCounterRef.current;
-
-  // The artifact's id is its call's, so it takes the place of the preview
-  // drawn from that call's arguments.
-  setMessages((prev: MessageRecord[]) => prev.map((msg: MessageRecord) => (
-    msg.id === assistantMessageId ? withoutDraftOf(withHtmlWidget(msg, artifactId, payload, currentOrder), artifactId) : msg
-  )));
-
-  return true;
 }
 
 /**

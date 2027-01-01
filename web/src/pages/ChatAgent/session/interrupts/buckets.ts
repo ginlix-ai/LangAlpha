@@ -5,7 +5,7 @@
  * A new interrupt type registers here first, then adds its projection branches.
  */
 
-import type { AssistantMessage, ChatMessage } from '@/types/chat';
+import type { AssistantMessage, ChatMessage, ContentSegment } from '@/types/chat';
 import { updateMessage } from '../../hooks/utils/messageHelpers';
 import { dispatchResultFields, type ToolResultLike } from '../../utils/dispatchResult';
 import type { HistoryInterruptInfo, SetMessages } from '../types';
@@ -60,6 +60,35 @@ const INTERRUPT_CARD_BUCKETS = [
   'analystProposals', 'secretaryActionProposals',
   'creditPauses', 'toolApprovals',
 ] as const satisfies readonly (keyof AssistantMessage)[];
+
+type CardBucket = (typeof INTERRUPT_CARD_BUCKETS)[number];
+
+/** Draws an interrupt's cards on the bubble a projection is writing to. */
+type DrawCards = <B extends CardBucket>(
+  bucket: B, cards: NonNullable<AssistantMessage[B]>, segments: ContentSegment[],
+) => void;
+
+/** The messages with an interrupt's cards on one bubble: a segment each, their
+ *  state in `bucket`, and whatever else the projection sets on the bubble. */
+function withCards<B extends CardBucket>(
+  messages: ChatMessage[],
+  bubbleId: string,
+  bucket: B,
+  cards: NonNullable<AssistantMessage[B]>,
+  segments: ContentSegment[],
+  fields?: Partial<AssistantMessage>,
+): ChatMessage[] {
+  return updateMessage(messages, bubbleId, (m) => {
+    if (m.role !== 'assistant') return m;
+    const msg = m as AssistantMessage;
+    return {
+      ...msg,
+      contentSegments: [...(msg.contentSegments || []), ...segments],
+      [bucket]: { ...msg[bucket], ...cards },
+      ...fields,
+    };
+  });
+}
 
 /**
  * Merge fields into one card wherever it lives. A deduped re-raise can put the
@@ -219,11 +248,12 @@ function settleProposalFromResult(
   );
 }
 
+export type { DrawCards };
 export {
   interruptCardType,
   PROPOSAL_INTERRUPT_TYPES, PROPOSAL_DATA_KEY_MAP,
   INTERRUPT_CARD_BUCKETS, CARD_BUCKET_FOR_TYPE,
-  setCardStatus, setCardFields, resolvePendingHistoryInterrupt, historyCardKey,
+  withCards, setCardStatus, setCardFields, resolvePendingHistoryInterrupt, historyCardKey,
   settleProposalFromResult,
   stripHistoryInterruptCards,
 };

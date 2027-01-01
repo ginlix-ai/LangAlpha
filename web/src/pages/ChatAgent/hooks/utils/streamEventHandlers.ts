@@ -8,5 +8,5 @@
  */
 
 export { provenanceRecordKey, provenanceEventToRecord } from '../../session/stream/provenance';
-export { handleToolCallResult, handleHtmlWidget } from '../../session/stream/mainEventHandlers';
+export { handleToolCallResult } from '../../session/stream/mainEventHandlers';
 export { coerceSymbols, handleMarketWatchUpdate, type MarketWatchState } from '../../session/marketWatchEvents';
