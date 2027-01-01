@@ -196,3 +196,11 @@ def test_default_dates_are_the_venues_own(monkeypatch):
     _pin_now(monkeypatch, 2026, 12, 3, 23, 0)
     assert LangAlphaDataSource._default_dates(None, None, 5, "0700.HK")[1] == "2026-12-04"
     assert LangAlphaDataSource._default_dates(None, None, 5, "AAPL")[1] == "2026-12-03"
+
+
+def test_a_lone_end_date_looks_back_from_itself(monkeypatch):
+    _pin_now(monkeypatch, 2026, 12, 7, 12, 0)
+    dates = LangAlphaDataSource._default_dates
+    assert dates(None, "2022-12-31", 30, "AAPL") == ("2022-12-01", "2022-12-31")
+    # An end still to come looks back from today.
+    assert dates(None, "2027-03-01", 30, "AAPL") == ("2026-11-07", "2027-03-01")

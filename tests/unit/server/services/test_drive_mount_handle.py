@@ -634,6 +634,16 @@ class TestPushSaves:
         stack.daemon.take_notices.assert_not_awaited()
 
     @pytest.mark.asyncio
+    async def test_a_settle_that_got_no_answer_leaves_the_notices_to_after(self, stack):
+        stack.daemon.settle.return_value = None
+        sandbox = _sandbox()
+        await _serving(sandbox)
+        settled = await _push(sandbox, NAMES_DRIVE, "c1")
+        assert settled is False
+        await _after(sandbox, "ok", text=NAMES_DRIVE, call_id="c1", settled=settled)
+        stack.daemon.take_notices.assert_awaited_once_with(sandbox)
+
+    @pytest.mark.asyncio
     async def test_a_command_not_naming_the_drive_pays_nothing(self, stack):
         sandbox = _sandbox()
         await _serving(sandbox)

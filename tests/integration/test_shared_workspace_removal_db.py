@@ -111,7 +111,7 @@ async def test_a_removed_members_token_and_commands_end_with_their_access(
         retry_after=timedelta(seconds=0),
         limit=10,
     )
-    assert all(r["user_id"] != B for r in due if r["computer_id"] == seeded["computer"])
+    assert [r["user_id"] for r in due if str(r["computer_id"]) == seeded["computer"]] == [HOLDER]
 
     async with patched_get_db_connection() as conn:
         # B's command is marked to stop, as a suspension marks one; A's runs on.

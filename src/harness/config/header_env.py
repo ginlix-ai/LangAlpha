@@ -10,8 +10,7 @@ the value, and expanded by one of two grammars:
   credential, which reads as the server's refusal rather than the deployment's
   missing setting; so either is an error, raised before anything is dialled.
 - :func:`legacy_expand_headers`, for discovery of every other built-in: the
-  grammar config load applied before headers were kept, so a deployment that
-  did not opt in sends what it always sent.
+  grammar config load applied before headers were kept.
 
 Only a server the operator declared may be expanded at all: the environment
 holds the deployment's own keys, and a header a user wrote must never be able
@@ -109,8 +108,7 @@ def expand_headers(
 def legacy_expand_headers(headers: Mapping[str, str]) -> dict[str, str]:
     """``headers`` as discovery sent them before they were kept unexpanded:
     config load's substitution, then ``os.path.expandvars``. An unset
-    ``${VAR}`` goes out as its own text, and a whole value ``$VAR`` as the
-    variable's value (or its bare name when unset)."""
+    variable goes out as its own text, written ``${VAR}`` or ``$VAR``."""
     from harness.config.file_utils import substitute_env_vars
 
     return {k: os.path.expandvars(substitute_env_vars(v)) for k, v in headers.items()}

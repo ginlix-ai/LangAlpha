@@ -95,7 +95,7 @@ def substitute_env_vars(value: str) -> str:
     if result.startswith("$") and not result.startswith("${"):
         env_var = result[1:]
         if env_var.isidentifier():
-            return _env_value(env_var, env_var)
+            return _env_value(env_var, result)
 
     return result
 

@@ -9,11 +9,13 @@ additionally never stringifies the underlying httpx error into
 a static message.
 """
 
+from datetime import date
 from unittest.mock import AsyncMock
 
 import httpx
 import pytest
 
+from src.data_client.fmp import fmp_client
 from src.data_client.fmp.fmp_client import FMPClient, FMPRequestError
 
 _SECRET = "TESTSECRET"  # neutral placeholder — stands in for a real apikey
@@ -181,6 +183,24 @@ class TestFmpVendorSpelling:
 
         assert [s["symbol"] for s in snaps] == ["AAPL", "MSFT"]
         assert asked == [["AAPL", "MSFT"]]
+
+
+class TestEodWindow:
+    @pytest.mark.asyncio
+    async def test_a_lone_end_date_looks_back_from_itself(self, monkeypatch):
+        monkeypatch.setattr(fmp_client, "_today_utc", lambda: date(2026, 12, 28))
+        client = FMPClient(api_key=_SECRET)
+        client._make_request = AsyncMock(return_value=[])
+
+        async def asked(**dates):
+            await client.get_stock_price("AAPL", **dates)
+            sent = client._make_request.call_args.kwargs["params"]
+            return sent["from"], sent["to"]
+
+        assert await asked(to_date="2022-12-31") == ("2021-08-18", "2022-12-31")
+        # An end still to come, or none, looks back from today.
+        assert await asked(to_date="2027-03-01") == ("2025-08-15", "2027-03-01")
+        assert await asked() == ("2025-08-15", "2026-12-28")
 
 
 class TestEconomicIndicatorWindowWalk:

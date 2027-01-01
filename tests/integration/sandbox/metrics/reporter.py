@@ -143,16 +143,14 @@ def write_json_report(collector: MetricsCollector, output_path: str) -> None:
 _CATEGORIES_FOR_TABLE = ("exec", "code_run", "file_io", "session")
 
 
-def print_terminal_summary(collector: MetricsCollector) -> None:
-    """Print a human-readable summary table to stderr."""
+def print_terminal_summary(collector: MetricsCollector, output_path: str) -> None:
+    """Print a human-readable summary table to stderr, naming the JSON report at *output_path*."""
     if not collector.operations:
         return
 
     ops_by_provider: dict[str, list[OperationMetric]] = {}
     for o in collector.operations:
         ops_by_provider.setdefault(o.provider, []).append(o)
-
-    output_file = "sandbox_metrics.json"
 
     lines: list[str] = []
     lines.append("")
@@ -193,7 +191,7 @@ def print_terminal_summary(collector: MetricsCollector) -> None:
         )
 
     lines.append("")
-    lines.append(f"Full report: {output_file}")
+    lines.append(f"Full report: {output_path}")
     lines.append("=========================================================================")
     lines.append("")
 

@@ -44,6 +44,6 @@ def pytest_sessionfinish(session, exitstatus):
         from .reporter import write_json_report, print_terminal_summary
 
         write_json_report(collector, output_file)
-        print_terminal_summary(collector)
+        print_terminal_summary(collector, output_file)
     except ImportError:
         pass

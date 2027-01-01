@@ -161,6 +161,15 @@ class TestBindMountMode:
         assert result.exit_code == 0
         assert "I am visible" in result.stdout
 
+    async def test_tmp_is_the_containers_own(self, runtime_and_dir):
+        """Only the working directory is bound: /tmp is where commands see it."""
+        runtime, _ = runtime_and_dir
+        await runtime.upload_file(b"uploaded", "/tmp/up.txt")
+        result = await runtime.exec("cat /tmp/up.txt && echo made > /tmp/made.txt")
+        assert result.exit_code == 0
+        assert result.stdout == "uploaded"
+        assert await runtime.download_file("/tmp/made.txt") == b"made\n"
+
     async def test_python_exec_in_bind_mode(self, runtime_and_dir):
         """exec should run Python in bind-mount mode."""
         runtime, _ = runtime_and_dir

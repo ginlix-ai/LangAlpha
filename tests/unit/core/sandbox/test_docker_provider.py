@@ -699,6 +699,38 @@ class TestDockerRuntimeBindMount:
         await runtime.upload_file(b"data", "/home/workspace/x.txt")
         container.put_archive.assert_not_called()
 
+    @pytest.mark.asyncio
+    async def test_a_path_outside_the_working_dir_is_the_containers_own(
+        self, runtime, container, tmp_path
+    ):
+        """The host folder is bound to the working directory alone, so a file
+        elsewhere must land where the container's own commands see it."""
+        import base64 as b64
+
+        container.exec = AsyncMock(
+            side_effect=lambda *a, **k: make_exec_mock(output="1000\n1000\n", exit_code=0)
+        )
+        await runtime.upload_file(b"one", "/tmp/one.csv")
+        await runtime.upload_files(
+            [
+                (b"two", "/tmp/two.csv"),
+                (b"beside", "/home/workspace2/x.csv"),
+                (b"inside", "/home/workspace/in.csv"),
+            ]
+        )
+
+        host_dir = tmp_path / "sandbox_work"
+        assert [p.name for p in host_dir.rglob("*")] == ["in.csv"]
+        sent = []
+        for call in container.put_archive.call_args_list:
+            with tarfile.open(fileobj=io.BytesIO(call.args[1])) as tar:
+                sent += tar.getnames()
+        assert sent == ["tmp/one.csv", "tmp/two.csv", "home/workspace2/x.csv"]
+
+        made = "data:" + b64.b64encode(b"made by a command").decode() + "\n"
+        container.exec = AsyncMock(return_value=make_exec_mock(output=made, exit_code=0))
+        assert await runtime.download_file("/tmp/made.csv") == b"made by a command"
+
 
 # ---------------------------------------------------------------------------
 # DockerProvider

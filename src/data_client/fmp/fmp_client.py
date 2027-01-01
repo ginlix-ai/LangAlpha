@@ -799,7 +799,10 @@ class FMPClient:
         to_date: Optional[str] = None,
     ) -> List[Dict]:
         if from_date is None:
-            from_date = (_today_utc() - timedelta(days=500)).isoformat()
+            end = _today_utc()
+            if to_date:
+                end = min(end, date.fromisoformat(str(to_date)[:10]))
+            from_date = (end - timedelta(days=500)).isoformat()
         elif isinstance(from_date, date):
             from_date = from_date.isoformat()
         if to_date is None:

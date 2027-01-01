@@ -173,7 +173,7 @@ class TestTerminalSummary:
 
         buf = io.StringIO()
         with patch("sys.stderr", buf):
-            print_terminal_summary(collector)
+            print_terminal_summary(collector, "out/docker.json")
 
         output = buf.getvalue()
 
@@ -194,7 +194,7 @@ class TestTerminalSummary:
         assert "FileIO (p50)" in output
 
         # Footer
-        assert "Full report:" in output
+        assert "Full report: out/docker.json" in output
 
 
 # ---------------------------------------------------------------------------

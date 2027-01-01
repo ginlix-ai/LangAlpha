@@ -115,11 +115,13 @@ async def started(kind: str):
            "mv /usr/bin/curl /usr/bin/curl.real && printf '#!/bin/sh\\necho \"$*\" >> /tmp/curl.log\\nexec /usr/bin/curl.real \"$@\"\\n'"
            " > /usr/bin/curl && chmod 755 /usr/bin/curl && touch /tmp/curl.log && chmod 666 /tmp/curl.log")
         port = int(sh("docker", "port", name, "22/tcp").rsplit(":", 1)[1])
-        for _ in range(60):
+        for attempt in range(60):
             try:
                 conn = await asyncssh.connect("127.0.0.1", port=port, username="dev", client_keys=[key], known_hosts=None)
                 break
             except (OSError, asyncssh.Error):
+                if attempt == 59:
+                    raise
                 await asyncio.sleep(0.5)
         async with conn:
             yield Machine(name, conn)
