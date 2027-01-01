@@ -59,18 +59,6 @@ def patched_proc(fake_proc, monkeypatch):
     return fake_proc
 
 
-def _make_wrapper() -> SafeCrawlerWrapper:
-    return SafeCrawlerWrapper(
-        max_queue_size=10,
-        default_timeout=5.0,
-        circuit_failure_threshold=3,
-        circuit_recovery_timeout=60.0,
-        circuit_success_threshold=2,
-        http_concurrency=20,
-        browser_concurrency=6,
-    )
-
-
 class TestOrphanReaper:
 
     @pytest.mark.asyncio
@@ -82,7 +70,7 @@ class TestOrphanReaper:
         kills = []
         with patch("os.kill", side_effect=lambda pid, sig: kills.append((pid, sig))), \
              patch("os.sysconf", return_value=100):
-            wrapper = _make_wrapper()
+            wrapper = SafeCrawlerWrapper()
             await wrapper._trigger_browser_reset()
 
         assert (1000, signal.SIGKILL) in kills
@@ -96,7 +84,7 @@ class TestOrphanReaper:
         kills = []
         with patch("os.kill", side_effect=lambda pid, sig: kills.append((pid, sig))), \
              patch("os.sysconf", return_value=100):
-            wrapper = _make_wrapper()
+            wrapper = SafeCrawlerWrapper()
             await wrapper._trigger_browser_reset()
 
         assert (1100, signal.SIGKILL) in kills
@@ -105,19 +93,12 @@ class TestOrphanReaper:
     @pytest.mark.asyncio
     async def test_kills_chrome_with_spaces_in_comm(self, patched_proc):
         """comm can contain spaces inside parens — the rsplit(')', 1) handles it."""
-        pid_dir = patched_proc / "1200"
-        pid_dir.mkdir()
-        # Write a stat line with spaces inside the comm parens
-        fields = ["1200", "(chrome renderer)", "S", "1"]
-        fields += ["0"] * 17
-        fields.append("5000")  # field 22
-        fields += ["0"] * 30
-        (pid_dir / "stat").write_text(" ".join(fields))
+        _write_stat(patched_proc, pid=1200, comm="chrome renderer", ppid=1, start_ticks=5000)
 
         kills = []
         with patch("os.kill", side_effect=lambda pid, sig: kills.append((pid, sig))), \
              patch("os.sysconf", return_value=100):
-            wrapper = _make_wrapper()
+            wrapper = SafeCrawlerWrapper()
             await wrapper._trigger_browser_reset()
 
         assert (1200, signal.SIGKILL) in kills
@@ -131,7 +112,7 @@ class TestOrphanReaper:
         kills = []
         with patch("os.kill", side_effect=lambda pid, sig: kills.append((pid, sig))), \
              patch("os.sysconf", return_value=100):
-            wrapper = _make_wrapper()
+            wrapper = SafeCrawlerWrapper()
             await wrapper._trigger_browser_reset()
 
         assert kills == []
@@ -145,7 +126,7 @@ class TestOrphanReaper:
         kills = []
         with patch("os.kill", side_effect=lambda pid, sig: kills.append((pid, sig))), \
              patch("os.sysconf", return_value=100):
-            wrapper = _make_wrapper()
+            wrapper = SafeCrawlerWrapper()
             await wrapper._trigger_browser_reset()
 
         assert kills == []
@@ -158,7 +139,7 @@ class TestOrphanReaper:
         kills = []
         with patch("os.kill", side_effect=lambda pid, sig: kills.append((pid, sig))), \
              patch("os.sysconf", return_value=100):
-            wrapper = _make_wrapper()
+            wrapper = SafeCrawlerWrapper()
             await wrapper._trigger_browser_reset()
 
         assert kills == []
@@ -173,7 +154,7 @@ class TestOrphanReaper:
 
         with patch("os.kill", side_effect=raise_perm), \
              patch("os.sysconf", return_value=100):
-            wrapper = _make_wrapper()
+            wrapper = SafeCrawlerWrapper()
             # Must not raise
             await wrapper._trigger_browser_reset()
 
@@ -183,7 +164,7 @@ class TestOrphanReaper:
         (patched_proc / "3000").mkdir()  # pid dir with no stat file
 
         with patch("os.kill") as mock_kill, patch("os.sysconf", return_value=100):
-            wrapper = _make_wrapper()
+            wrapper = SafeCrawlerWrapper()
             await wrapper._trigger_browser_reset()  # must not raise
 
         mock_kill.assert_not_called()
@@ -202,7 +183,7 @@ class TestOrphanReaper:
         kills = []
         with patch("os.kill", side_effect=lambda pid, sig: kills.append((pid, sig))), \
              patch("os.sysconf", return_value=100):
-            wrapper = _make_wrapper()
+            wrapper = SafeCrawlerWrapper()
             await wrapper._trigger_browser_reset()
 
         assert kills == []  # safety guard engaged — no kills
@@ -226,7 +207,7 @@ class TestOrphanReaper:
         kills = []
         with patch("os.kill", side_effect=lambda pid, sig: kills.append((pid, sig))), \
              patch("os.sysconf", return_value=100):
-            wrapper = _make_wrapper()
+            wrapper = SafeCrawlerWrapper()
             await wrapper._trigger_browser_reset()
 
         assert (6000, signal.SIGKILL) in kills
@@ -240,5 +221,5 @@ class TestOrphanReaper:
             "src.tools.web.inhouse.safe_wrapper.Path",
             lambda p: (nonexistent if p == "/proc" else nonexistent / p.lstrip("/")),
         ):
-            wrapper = _make_wrapper()
+            wrapper = SafeCrawlerWrapper()
             await wrapper._trigger_browser_reset()  # Must not raise

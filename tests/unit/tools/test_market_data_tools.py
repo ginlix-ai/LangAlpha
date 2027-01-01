@@ -72,9 +72,6 @@ def _no_company_snapshot():
     with patch(f"{_COMPANY_MOD}.get_market_data_provider", return_value=mdp):
         yield
 
-# ---------------------------------------------------------------------------
-# Helpers — canned data
-# ---------------------------------------------------------------------------
 
 def _frozen_clock(at: datetime):
     """Patch the session rule's clock (``src.data_client.normalize``) to read *at* as now."""
@@ -134,14 +131,11 @@ def _make_fake_market_provider(
     """Build a mock MarketDataProvider.
 
     The tools take the ``*_with_source`` variants so the artifact can name the
-    provider that served each series; the plain variants stay mocked for the
-    other callers of this helper. ``intraday_source`` defaults to ``source``;
+    provider that served each series. ``intraday_source`` defaults to ``source``;
     pass it to model the split where one provider serves the daily table and
     another the finer-grained chart.
     """
     provider = AsyncMock()
-    provider.get_daily = AsyncMock(return_value=daily_bars or [])
-    provider.get_intraday = AsyncMock(return_value=intraday_bars or [])
     provider.get_daily_with_source = AsyncMock(
         return_value=(daily_bars or [], source, False)
     )
@@ -191,10 +185,6 @@ def _make_fake_financial_provider(financial=None, intel=None):
     provider.intel = intel
     return provider
 
-
-# ---------------------------------------------------------------------------
-# Pure helper tests (no mocking needed)
-# ---------------------------------------------------------------------------
 
 class TestCalculatePriceStatistics:
     def test_empty_data_returns_empty(self):
@@ -340,10 +330,6 @@ class TestFormatPriceSummary:
         assert "Period Open" in result
         assert "20-Day MA" in result
 
-
-# ---------------------------------------------------------------------------
-# fetch_daily_prices
-# ---------------------------------------------------------------------------
 
 class TestFetchDailyPrices:
     @pytest.mark.asyncio
@@ -505,21 +491,6 @@ class TestFetchDailyPrices:
             )
 
         assert provider.get_daily_with_source.call_args.kwargs["is_index"] is True
-
-    @pytest.mark.asyncio
-    async def test_intraday_fetched_for_short_period(self):
-        """Periods <= 60 days should attempt intraday data."""
-        daily_bars = _make_provider_bars(5)
-        intraday_bars = _make_provider_bars(50, base_price=150.0)
-        provider = _make_fake_market_provider(
-            daily_bars=daily_bars, intraday_bars=intraday_bars
-        )
-
-        with patch(f"{_PRICES_MOD}.get_market_data_provider", return_value=provider):
-            content, artifact = await fetch_daily_prices("AAPL", limit=5)
-
-        provider.get_intraday_with_source.assert_called_once()
-        assert artifact["chart_interval"] == "5min"
 
     @pytest.mark.asyncio
     async def test_intraday_failure_falls_back_to_daily(self):
@@ -699,6 +670,7 @@ class TestChartSeriesProvenance:
         with patch(f"{_PRICES_MOD}.get_market_data_provider", return_value=provider):
             content, artifact = await fetch_daily_prices("AAPL", limit=5)
 
+        provider.get_intraday_with_source.assert_called_once()
         assert artifact["chart_interval"] == "5min"
         assert artifact["chart_source"] == "fmp"
         assert artifact["chart_freshness"]["interval"] == "5min"
@@ -841,10 +813,6 @@ class TestFreshnessStamp:
             content, _ = await fetch_daily_prices("AAPL", limit=5)
         assert "Daily Prices" in content  # normal output, no crash
 
-
-# ---------------------------------------------------------------------------
-# fetch_company_overview
-# ---------------------------------------------------------------------------
 
 class TestFetchCompanyOverview:
     @pytest.mark.asyncio
@@ -1262,7 +1230,6 @@ class TestFetchCompanyOverview:
             "evToOperatingCashFlowTTM": 35.66,
             "returnOnEquityTTM": 1.55,
             "returnOnAssetsTTM": 0.30,
-            "currentRatioTTM": 0.87,
         }]
         ratios = [{
             "symbol": "AAPL",
@@ -1285,20 +1252,6 @@ class TestFetchCompanyOverview:
         assert "| ROA (Return on Assets) | 30.00% |" in content
         assert "| Debt/Equity Ratio | 1.54 |" in content
         assert "| Interest Coverage | 30.50x |" in content
-
-    @pytest.mark.asyncio
-    async def test_key_metrics_fields_unaffected_by_rename(self, full_profile):
-        """Control: fields whose stable names never changed render as before."""
-        content = await self._overview_metrics(
-            full_profile,
-            [{"symbol": "AAPL", "evToOperatingCashFlowTTM": 35.66}],
-            [{
-                "netProfitMarginTTM": 0.243,
-                "operatingProfitMarginTTM": 0.319,
-                "currentRatioTTM": 0.87,
-                "quickRatioTTM": 0.83,
-            }],
-        )
         assert "| EV/OCF | 35.66x |" in content
         assert "| Net Profit Margin | 24.30% |" in content
         assert "| Operating Margin | 31.90% |" in content
@@ -1499,10 +1452,6 @@ class TestFetchCompanyOverview:
         assert "| Debt/Equity Ratio | 0.00 |" in content
 
 
-# ---------------------------------------------------------------------------
-# fetch_sector_performance
-# ---------------------------------------------------------------------------
-
 def _fund_bars(closes_by_day):
     """Daily bars in the market-data shape, newest last, stamped at 16:00 ET."""
     return [
@@ -1648,14 +1597,8 @@ class TestFetchSectorPerformance:
         assert artifact["in_progress"] is forming
 
 
-# ---------------------------------------------------------------------------
-# fetch_market_overview
-# ---------------------------------------------------------------------------
-
 def _no_snapshot_provider():
-    provider = AsyncMock()
-    provider.get_snapshots = AsyncMock(return_value=[])
-    return provider
+    return _make_fake_snapshot_provider([])
 
 
 def _snapshot_result(date="2025-02-14"):
@@ -2004,10 +1947,6 @@ class TestFetchMarketOverview:
         assert artifact["error"] == "provider down"
 
 
-# ---------------------------------------------------------------------------
-# _fetch_index_day_snapshot
-# ---------------------------------------------------------------------------
-
 class TestFetchIndexDaySnapshot:
     @pytest.mark.asyncio
     async def test_snapshot_shape_and_day_change(self):
@@ -2144,10 +2083,6 @@ class TestFetchIndexDaySnapshot:
         assert "| — |" in zero
 
 
-# ---------------------------------------------------------------------------
-# fetch_stock_screener
-# ---------------------------------------------------------------------------
-
 class TestFetchStockScreener:
     def _make_screener_provider(self, results):
         financial = _make_fake_financial_source(screener_results=results)
@@ -2259,10 +2194,6 @@ class TestFetchStockScreener:
         assert artifact["count"] == 0
 
 
-# ---------------------------------------------------------------------------
-# Helpers for intel-based tools
-# ---------------------------------------------------------------------------
-
 def _make_fake_intel_source(
     *,
     options_chain=None,
@@ -2282,10 +2213,6 @@ def _make_fake_intel_source(
     src.get_movers = AsyncMock(return_value=movers or [])
     return src
 
-
-# ---------------------------------------------------------------------------
-# fetch_options_chain
-# ---------------------------------------------------------------------------
 
 class TestFetchOptionsChain:
     @pytest.mark.asyncio
@@ -2477,10 +2404,6 @@ class TestFetchOptionsChain:
         assert intel.get_options_chain.await_count >= 1
         assert intel.get_options_chain.call_args_list[0][0][0] == "ZZZZ"
 
-
-# ---------------------------------------------------------------------------
-# fetch_market_movers
-# ---------------------------------------------------------------------------
 
 def _mover(symbol, *, price, change_percent, traded_value=None, traded_at=None):
     """A mover as a MarketIntelSource hands it over."""
@@ -2957,10 +2880,6 @@ class TestOverviewSessionClockGating:
         assert "HK$" in content
 
 
-# ---------------------------------------------------------------------------
-# fetch_quote
-# ---------------------------------------------------------------------------
-
 def _make_fake_snapshot_provider(snaps):
     provider = AsyncMock()
     provider.get_snapshots = AsyncMock(return_value=snaps)
@@ -3371,26 +3290,16 @@ class TestFetchQuote:
         marked.assert_not_called()
 
     @pytest.mark.asyncio
-    async def test_alias_with_differing_canonical_not_flagged_missing(self):
-        # "SPX" is requested as its legacy spelling "GSPC"; diffing on the raw
-        # input (vs the resolved spelling the provider saw) would wrongly flag it.
-        snaps = [{"symbol": "GSPC", "price": 6120.5, "change_percent": 0.42,
-                  "volume": 0, "last_trade_price": 6120.5, "market_status": "open"}]
-        provider = _make_fake_snapshot_provider(snaps)
-        with patch(f"{_QCS_MOD}.get_market_data_provider", return_value=provider):
-            content, _ = await fetch_quote(["SPX"], asset_type="indices")
-        assert provider.get_snapshots.await_args.args[0] == ["GSPC"]
-        assert "no data" not in content
-
-    @pytest.mark.asyncio
     async def test_missing_reported_under_input_spelling(self):
         # A resolved-alias hit ("SPX"->"GSPC") plus a truly-absent symbol: only
-        # the absent one is flagged, under the caller's input spelling.
+        # the absent one is flagged, under the caller's input spelling. Diffing
+        # on the raw input, not the spelling the provider saw, would flag both.
         snaps = [{"symbol": "GSPC", "price": 6120.5, "change_percent": 0.42,
                   "volume": 0, "last_trade_price": 6120.5, "market_status": "open"}]
         provider = _make_fake_snapshot_provider(snaps)
         with patch(f"{_QCS_MOD}.get_market_data_provider", return_value=provider):
             content, _ = await fetch_quote(["SPX", "ZZZZ"], asset_type="indices")
+        assert provider.get_snapshots.await_args.args[0] == ["GSPC", "ZZZZ"]
         assert "no data: ZZZZ" in content
         assert "no data: SPX" not in content
 

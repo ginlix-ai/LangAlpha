@@ -17,6 +17,7 @@ from src.tools.web.providers._shared import (
 )
 from src.tools.web.types import FetchRequest, WebError, WebErrorType, WebToolError
 
+from .conftest import NullClient
 
 URL_OK = "https://site.example/page"
 URL_BAD = "https://site.example/missing"
@@ -56,14 +57,6 @@ class TestSharedErrorMapping:
         """A 403 can be the provider refusing one site, which must not open
         the breaker every other URL shares."""
         assert http_status_error(status, "body").provider_fault is fault
-
-
-class _NullClient:
-    def create_run(self, **kwargs):
-        return None
-
-    def update_run(self, **kwargs):
-        return None
 
 
 def _web_error(etype, **kwargs):
@@ -123,7 +116,7 @@ class TestWebToolOutcome:
         ],
     )
     def test_outcome_table(self, error, outcome, error_class):
-        run = RunTree(name="WebFetch", run_type="tool", client=_NullClient())
+        run = RunTree(name="WebFetch", run_type="tool", client=NullClient())
         with tracing_context(parent=run):
             mark_web_outcome(error, "acme")
 

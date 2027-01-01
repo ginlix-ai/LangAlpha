@@ -319,8 +319,6 @@ def test_only_googles_own_redirects_count(url, redirect):
 
 @pytest.mark.asyncio
 async def test_the_panel_keeps_only_the_top_stories_the_results_kept(vendor, monkeypatch):
-    from datetime import datetime, timezone
-
     from src.tools.web.providers import _shared
 
     now = datetime(2026, 12, 16, 20, 0, tzinfo=timezone.utc)

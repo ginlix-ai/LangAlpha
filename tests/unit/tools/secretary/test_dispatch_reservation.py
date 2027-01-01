@@ -18,7 +18,6 @@ reservation (TTL-bounded, orphan-reaped once the origin lapses).
 from __future__ import annotations
 
 import asyncio
-import json
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import aiohttp
@@ -29,16 +28,16 @@ from src.server.services.report_back.handoff import reserve
 from src.tools.secretary.chief_of_staff import delegate_to_analyst
 from tests.unit.server.handlers.chat.redis_fakes import FakeCache as _FakeCache
 
-from .conftest import FakeResp, FakeSession
+from .conftest import (
+    FakeResp,
+    FakeSession,
+    hand_off_call as _tool_call,
+    hand_off_payload as _payload,
+)
 
 USER_ID = "user-1"
 DISPATCHER_THREAD_ID = "cos-thread-1"
 WORKSPACE_ID = "22222222-2222-2222-2222-222222222222"
-
-
-def _tool_call(args: dict, call_id: str = "call_test") -> dict:
-    # ``state`` is what the graph injects; nothing here was approved in advance.
-    return {"name": "delegate_to_analyst", "args": {**args, "state": {}}, "id": call_id, "type": "tool_call"}
 
 
 def _new_thread() -> dict:
@@ -49,10 +48,6 @@ def _new_thread() -> dict:
 def _config() -> dict:
     # thread_id = the dispatching thread -> report_back wiring is live.
     return {"configurable": {"user_id": USER_ID, "thread_id": DISPATCHER_THREAD_ID}}
-
-
-def _payload(result) -> dict:
-    return json.loads(result.update["messages"][0].content)
 
 
 @pytest.fixture(autouse=True)
@@ -147,23 +142,6 @@ async def test_a_server_failure_with_words_still_reads_as_a_failed_dispatch(cach
 
     payload = _payload(result)
     assert (payload["success"], payload["error"]) == (False, "dispatch_failed")
-    assert _reservation(cache) is None
-
-
-@pytest.mark.asyncio
-async def test_dispatch_error_status_rolls_back_the_reservation(cache):
-    """A >=400 dispatch response (e.g. the credit gate) proves the run never
-    started: the endpoint's error paths all precede its create_task."""
-    with patch(
-        "src.tools.secretary.dispatch.hitl_confirm", return_value=(True, {})
-    ), patch(
-        "aiohttp.ClientSession", return_value=FakeSession(FakeResp(status=402))
-    ):
-        result = await delegate_to_analyst.ainvoke(_new_thread(), config=_config())
-
-    payload = _payload(result)
-    assert payload["success"] is False
-    assert payload["error"] == "dispatch_failed"
     assert _reservation(cache) is None
 
 

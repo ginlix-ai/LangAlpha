@@ -129,9 +129,6 @@ def use(monkeypatch, langalpha_data):
 
 
 class Cache(dict):
-    def get(self, key):
-        return super().get(key)
-
     def put(self, key, data):
         self[key] = data
 

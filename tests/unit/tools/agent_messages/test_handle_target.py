@@ -9,19 +9,9 @@ import pytest
 
 from src.server.services import agent_messages
 from src.server.services.thread_handles import HandledThread
-from src.tools.agent_messages.tool import build_message_agent_tool
+from tests.unit.tools.agent_messages.test_bot_target import _call
 
 _TARGET = "0f8fad5b-d9cb-469f-a165-70867728950e"
-_CONFIG = {"configurable": {"user_id": "u", "thread_id": "7c9e6679-7425-40de-944b-e07fc1f90ae7"}}
-
-
-async def _call(to: str):
-    tool = build_message_agent_tool("chief_of_staff")
-    message = await tool.ainvoke(
-        {"name": tool.name, "args": {"target": to, "text": "hi"}, "id": "c1", "type": "tool_call"},
-        config=_CONFIG,
-    )
-    return message.content, message.artifact
 
 
 @pytest.mark.asyncio

@@ -16,6 +16,16 @@ from src.utils.tracking.tool_usage import ToolUsageTracker, set_tool_tracker
 FROZEN_NOW = datetime(2026, 12, 16, 20, 0, tzinfo=timezone.utc)
 
 
+class NullClient:
+    """A LangSmith client that sends nothing, for a ``RunTree`` a test reads."""
+
+    def create_run(self, **kwargs):
+        return None
+
+    def update_run(self, **kwargs):
+        return None
+
+
 class FakeVendor:
     """Stands in for ``search_json``: records each call, answers with the
     queued replies in order (the last one repeats), raising any that is an

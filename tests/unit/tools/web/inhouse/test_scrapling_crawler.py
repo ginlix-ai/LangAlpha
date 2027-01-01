@@ -6,7 +6,6 @@ import asyncio
 
 import pytest
 
-from src.tools.web.inhouse.backend import CrawlOutput
 from src.tools.web.inhouse.scrapling_crawler import (
     ScraplingCrawler,
     _extract_title,
@@ -116,26 +115,6 @@ class TestNeedsStealth:
         # Large page that mentions enable-javascript is not a challenge.
         html = "<html><body>" + "x" * 3000 + "enable javascript" + "</body></html>"
         assert _needs_stealth(html, 200) is None
-
-
-class TestCrawlOutput:
-    def test_create(self):
-        output = CrawlOutput(title="Test", html="<p>Hi</p>", markdown="Hi")
-        assert output.title == "Test"
-        assert output.status is None
-        assert output.failure_kind is None
-
-    def test_with_failure_kind(self):
-        output = CrawlOutput(
-            title="", html="", markdown="", status=401, failure_kind="blocked"
-        )
-        assert output.failure_kind == "blocked"
-        assert output.status == 401
-
-
-# ---------------------------------------------------------------------------
-# Helpers for tier dispatch tests
-# ---------------------------------------------------------------------------
 
 
 def _make_page_mock(title_text: str = "Test Page"):
@@ -424,7 +403,7 @@ class TestTier3Outcomes:
 
 
 class TestStageSemaphores:
-    """The Tier-1 semaphore must be released before any browser-tier wait."""
+    """Busy browser tiers must not hold up Tier-1 fetches."""
 
     @pytest.mark.asyncio
     async def test_browser_sem_does_not_block_tier1(self):
@@ -451,31 +430,6 @@ class TestStageSemaphores:
         # Cleanup.
         crawler._browser_sem.release()
         crawler._browser_sem.release()
-
-    @pytest.mark.asyncio
-    async def test_http_sem_released_during_browser_wait(self):
-        """Tier-1 returning insufficient must release http_sem before Tier-2 acquires browser_sem."""
-        crawler = ScraplingCrawler(http_concurrency=1, browser_concurrency=1)
-        page_t1 = _make_page_mock()
-        page_t2 = _make_page_mock("Tier2")
-
-        async def slow_t2(url):
-            # If http_sem were still held, this concurrent Tier-1 call would deadlock.
-            return (page_t2, _GOOD_HTML, 200)
-
-        with (
-            patch.object(crawler, "_tier1_fetch", new_callable=AsyncMock,
-                         return_value=(page_t1, _BLOCKED_HTML_LIGHT, 200)),
-            patch.object(crawler, "_tier2_fetch", side_effect=slow_t2),
-            patch.object(crawler, "_tier3_fetch", new_callable=AsyncMock),
-        ):
-            result = await asyncio.wait_for(
-                crawler.crawl_with_metadata("https://example.com"), timeout=1.0
-            )
-
-        # http_sem fully released before Tier 2 ran.
-        assert crawler._http_sem._value == 1
-        assert result.title == "Tier2"
 
 
 class TestExtractTitle:

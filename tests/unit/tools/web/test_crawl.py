@@ -34,11 +34,6 @@ PAGE_A = f"{SITE}/guide/intro"
 PAGE_B = f"{SITE}/guide/setup"
 
 
-# ---------------------------------------------------------------------------
-# FirecrawlCrawlAdapter — payload mapping, pagination, error taxonomy
-# ---------------------------------------------------------------------------
-
-
 @pytest.mark.asyncio
 class TestFirecrawlCrawlAdapter:
     def _adapter(self, monkeypatch):
@@ -368,11 +363,6 @@ class TestFirecrawlCrawlAdapter:
 
         monkeypatch.setattr(firecrawl.FirecrawlAPI, "cancel_crawl", fake_cancel)
         await adapter.cancel_crawl("job-123")  # must not raise
-
-
-# ---------------------------------------------------------------------------
-# Tool factory + WebCrawl / WebMap behavior (fake adapter + fake backend)
-# ---------------------------------------------------------------------------
 
 
 class FakeBackend:
