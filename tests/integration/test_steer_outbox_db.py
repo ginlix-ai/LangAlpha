@@ -533,22 +533,6 @@ async def test_a_task_that_takes_a_steer_hands_on_the_call_of_the_run_that_began
         assert MENTION_RUN_META not in meta
 
 
-async def test_a_released_hold_is_takeable_again(thread):
-    from src.server.database.runs import steers
-
-    run_id = await _run(thread)
-    job_id = await _accepted(thread, run_id, "x")
-    await steers.hold_jobs([job_id], owner=("run", run_id))
-
-    assert await steers.release_jobs([job_id], owner=("run", run_id)) == [job_id]
-
-    assert await steers.pending_steer_senders(thread.id, run_id) == ["user"]
-    assert [
-        str(r["hook_outbox_id"])
-        for r in await steers.list_takeable_jobs(thread.id, ["steer"], run_id=run_id)
-    ] == [job_id]
-
-
 async def test_a_stopped_run_takes_nothing(thread, db_conn):
     from src.server.database.runs import steers
 
@@ -1196,8 +1180,7 @@ async def test_a_hand_off_is_queued_until_held_and_taken_once_read(thread):
     assert await _reported(thread, sent_to) == [steer_id]
 
 
-@pytest.mark.parametrize("given_back", ["released", "run-ended-unread"])
-async def test_a_hold_given_back_is_queued_again(thread, given_back):
+async def test_a_hold_its_run_ended_without_reading_is_queued_again(thread):
     from src.server.database.runs import steers
 
     sent_to = await _run(thread)
@@ -1205,12 +1188,7 @@ async def test_a_hold_given_back_is_queued_again(thread, given_back):
     await steers.hold_jobs([steer_id], owner=("run", sent_to))
     assert (await _followed(thread, steer_id))[0] == "taken"
 
-    if given_back == "released":
-        assert await steers.release_jobs([steer_id], owner=("run", sent_to)) == [
-            steer_id
-        ]
-    else:
-        await _end(thread, sent_to)
+    await _end(thread, sent_to)
 
     assert await _followed(thread, steer_id) == ("queued", None, None)
     assert await _reported(thread, sent_to) == []
@@ -1784,11 +1762,13 @@ async def test_a_hand_off_to_a_stopped_run_misses(thread, db_conn):
 
 async def test_a_hand_off_moves_all_the_steers_or_none(thread, db_conn):
     """The run opens with every one of them, so it must hold every one."""
-    from src.server.database.runs import steers
-
     held = await _resume_held(thread, "narrow it", "and this")
     kept, lost = held.jobs
-    assert await steers.release_jobs([lost], owner=("run", held.main)) == [lost]
+    await db_conn.execute(
+        "UPDATE hook_outbox SET payload = payload - 'steered_run_id'"
+        " WHERE hook_outbox_id = %s::uuid",
+        (lost,),
+    )
 
     assert await _hand_off(thread, held) == []
 

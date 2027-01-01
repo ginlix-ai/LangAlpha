@@ -6,7 +6,7 @@ Every statement reads the alert types and their owed predicates from
 ``alert_table()`` when it runs, since a pack adds its own.
 """
 
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from psycopg.rows import dict_row
 
@@ -18,30 +18,13 @@ from src.server.database.runs.outbox import _exhaust_alerts, waiting_alert_sql
 from src.server.database.wakeups.contract import owed_sql as wakeup_owed_sql
 
 
-def alert_ordering_keys(thread_id: str) -> List[str]:
-    """The keys a thread's alerts run under, one per type."""
-    return alert_table().ordering_keys(thread_id)
-
-
-async def exhaust_alert(job_id: str, *, attempts: int) -> bool:
+async def exhaust_alert(
+    job_id: str, *, attempts: int, plan_hold: Optional[Dict[str, Any]] = None
+) -> bool:
     """Hold a claimed alert whose wake was refused for its thread's next
-    turn (``_exhaust_alerts``), fenced to the caller's lease. False when the
-    fence was lost: another owner has the job."""
-    async with pool.get_db_connection() as conn:
-        async with conn.cursor(row_factory=dict_row) as cur:
-            held = await _exhaust_alerts(
-                cur,
-                "o.hook_outbox_id = %(job_id)s::uuid AND o.status = 'claimed'"
-                " AND o.attempts = %(attempts)s",
-                {"job_id": job_id, "attempts": attempts},
-            )
-            return bool(held)
-
-
-async def hold_alert_for_plan(job_id: str, *, attempts: int, plan_hold: Dict[str, Any]) -> bool:
-    """Hold a claimed alert whose wake the Claude plan refused until a minute
-    after the plan resets (``_exhaust_alerts`` with ``plan_hold``), fenced to
-    the caller's lease. False when the fence was lost."""
+    turn, or with ``plan_hold`` (the Claude plan refused it) until a minute
+    after the plan resets (``_exhaust_alerts``), fenced to the caller's
+    lease. False when the fence was lost: another owner has the job."""
     async with pool.get_db_connection() as conn:
         async with conn.cursor(row_factory=dict_row) as cur:
             held = await _exhaust_alerts(
@@ -56,7 +39,7 @@ async def hold_alert_for_plan(job_id: str, *, attempts: int, plan_hold: Dict[str
 
 async def end_plan_hold(job_id: str, *, attempts: int) -> bool:
     """End the Claude plan's hold on a claimed alert that came due
-    (``hold_alert_for_plan``), fenced to the caller's lease: from here it is
+    (``exhaust_alert``), fenced to the caller's lease: from here it is
     an ordinary job again, retried as a fresh one is (its claims so far stop
     counting, ``waited``) and parked as any other, so the listing stops
     saying it waits for the reset. The hold is kept as

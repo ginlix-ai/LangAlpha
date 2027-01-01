@@ -230,7 +230,7 @@ async def hold_steered_report_jobs(
             won = [str(r[0]) for r in await cur.fetchall()]
             taken = sorted(set(won) & set(watched))
             if watch and taken:
-                await cur.execute(_STAMP_NEWEST_SQL, {"run": run_id, "home": watch.home, "gen": watch.gen})
+                await cur.execute(STAMP_ORIGIN_SQL, {"run_id": run_id, "home": watch.home, "gen": watch.gen})
                 await cur.execute(
                     """
                     UPDATE hook_outbox
@@ -244,8 +244,8 @@ async def hold_steered_report_jobs(
 
 # A run takes a watch in as its own: the thread it reports to, the newest
 # generation as its own, and the one it displaces kept with the new one in
-# ``dispatch_gens``, as ``steers.admit_steer`` stamps a hand-off steered in.
-_STAMP_NEWEST_SQL = """
+# ``dispatch_gens``, so the orphan resolver finds each admitted.
+STAMP_ORIGIN_SQL = """
     UPDATE conversation_responses
     SET metadata = COALESCE(metadata, '{}'::jsonb)
         || jsonb_build_object(
@@ -263,7 +263,7 @@ _STAMP_NEWEST_SQL = """
                END
             || jsonb_build_array(%(gen)s::text)
         )
-    WHERE conversation_response_id = %(run)s::uuid
+    WHERE conversation_response_id = %(run_id)s::uuid
 """
 
 
@@ -419,7 +419,7 @@ async def get_recent_notification_run_ids(
     The durable recents ledger behind wake-miss recovery: once a job closes,
     the slice reads idle and only this list can still name the notification
     run to a client that held no subscription when the wake fired. Done rows
-    are never purged, so this needs no companion write path.
+    are kept for days past the window, so this needs no companion write path.
     """
     async with pool.get_db_connection() as conn:
         async with conn.cursor() as cur:

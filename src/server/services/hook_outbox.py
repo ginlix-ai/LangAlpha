@@ -3,7 +3,7 @@
 Every required post-commit effect of a run's terminal transition is a
 unique idempotent ``hook_outbox`` row written INSIDE the finalize
 transaction, and executed afterwards by the ``HookOutboxDrainer``. The
-decision table (``build_finalize_jobs``) lives in ``database.runs.outbox``;
+decision table (``build_finalize_jobs``) lives in ``database.runs.hook_jobs``;
 ``finalize_run`` applies it as the DEFAULT from the row's START-stamped
 metadata — no finalize path can skip required effects. The job protocol is
 multi-worker safe: committed claims, lease-expiry reclaim, stable

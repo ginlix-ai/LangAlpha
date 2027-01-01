@@ -25,12 +25,12 @@ The one module of this package ``runs/outbox.py`` imports, which is why it
 opens no connection and reaches no service.
 """
 
-import uuid
 from datetime import datetime, timezone
 from functools import lru_cache
 from typing import Any, Dict, List, Literal, Mapping, Optional, Sequence, Tuple, get_args
 
 from src.server.database.runs.hook_jobs import HookJob
+from src.server.utils.pg_sanitize import normalize_uuid
 
 HOOK_TYPE = "wakeup"
 
@@ -262,10 +262,7 @@ def canonical_uuid(value: Any) -> Optional[str]:
     """``value`` as Postgres spells a uuid, or None. Python reads forms
     Postgres refuses (``urn:uuid:``, odd hyphen layouts), so an id is passed
     on and matched in this spelling only."""
-    try:
-        return str(uuid.UUID(str(value).strip()))
-    except (TypeError, ValueError, AttributeError):
-        return None
+    return normalize_uuid(str(value).strip())
 
 
 def is_uuid(value: Any) -> bool:

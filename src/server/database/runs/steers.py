@@ -40,11 +40,10 @@ from src.server.database.runs._outbox_sql import (
 )
 from src.server.database.runs.alerts import table as alert_table
 from src.server.database.runs.hook_jobs import MENTION_RUN_META, MIXED_CALL_SET_SQL
-from src.server.database.runs.outbox_alerts import alert_ordering_keys
 from src.server.database.runs.report_holds import (
+    STAMP_ORIGIN_SQL,
     confirm_steered_report_jobs,
     hold_steered_report_jobs,
-    release_steered_report_jobs,
 )
 from src.server.utils.pg_sanitize import SafeJson
 
@@ -265,26 +264,8 @@ async def admit_steer(
                     owner_home = str(origin_stamp["origin_home_thread_id"])
                     gen = str(origin_stamp["origin_dispatch_gen"])
                     await cur.execute(
-                        """
-                        UPDATE conversation_responses
-                        SET metadata = COALESCE(metadata, '{}'::jsonb)
-                            || jsonb_build_object(
-                                'origin_home_thread_id', %(home)s::text,
-                                'origin_dispatch_gen', %(gen)s::text,
-                                'dispatch_gens',
-                                (COALESCE(metadata->'dispatch_gens', '[]'::jsonb)
-                                    - %(gen)s::text
-                                    - COALESCE(metadata->>'origin_dispatch_gen', ''))
-                                || CASE
-                                    WHEN metadata->>'origin_dispatch_gen' IS NULL
-                                      OR metadata->>'origin_dispatch_gen' = %(gen)s
-                                    THEN '[]'::jsonb
-                                    ELSE jsonb_build_array(
-                                        metadata->>'origin_dispatch_gen')
-                                   END
-                                || jsonb_build_array(%(gen)s::text)
-                            )
-                        WHERE conversation_response_id = %(run_id)s::uuid
+                        STAMP_ORIGIN_SQL
+                        + """
                           AND conversation_thread_id = %(thread_id)s::uuid
                           AND status = 'in_progress'
                           AND cancel_requested_at IS NULL
@@ -825,33 +806,6 @@ async def _stamp_hand_off_origin(
         """,
         {"home": home, "latest": gens[-1], "gens": gens, "run_id": run_id},
     )
-
-
-async def release_jobs(job_ids: List[str], *, owner: Tuple[str, str]) -> List[str]:
-    """Give back rows ``owner`` holds but will not deliver; they stay parked
-    for the next live agent, or for the owner's ending to settle."""
-    if not job_ids:
-        return []
-    kind, owner_id = owner
-    async with pool.get_db_connection() as conn:
-        async with conn.cursor() as cur:
-            await cur.execute(
-                f"""
-                UPDATE hook_outbox o
-                SET payload = o.payload - 'steered_run_id'
-                WHERE o.hook_outbox_id = ANY(%s::uuid[])
-                  AND o.status = 'pending'
-                  AND o.payload->>'steered_run_id' = %s::text
-                  AND {_steer_sql(_LIVE_STEER_SQL)}
-                RETURNING o.hook_outbox_id
-                """,
-                (job_ids, owner_id),
-            )
-            won = [str(r[0]) for r in await cur.fetchall()]
-    rest = [j for j in job_ids if j not in won]
-    if kind == "run" and rest:
-        won += await release_steered_report_jobs(rest, run_id=owner_id)
-    return won
 
 
 _CONFIRMED_OUTCOME_SQL = (
@@ -1478,7 +1432,7 @@ async def list_held_jobs(
                 {
                     "okey": okey,
                     "thread": str(thread_id),
-                    "alerts": alert_ordering_keys(thread_id),
+                    "alerts": alert_table().ordering_keys(thread_id),
                     "owner": owner_id,
                 },
             )
@@ -1522,26 +1476,12 @@ async def list_returned_steers(run_id: str) -> List[Dict[str, Any]]:
 async def list_returned_platform_steers(run_id: str) -> List[Dict[str, Any]]:
     """The chat-app steers ``run_id`` gave back, oldest first:
     ``[{content, user_id}]``."""
-    async with pool.get_db_connection() as conn:
-        async with conn.cursor(row_factory=dict_row) as cur:
-            await cur.execute(
-                f"""
-                SELECT o.payload FROM hook_outbox o
-                WHERE o.conversation_thread_id = (
-                        SELECT conversation_thread_id FROM conversation_responses
-                        WHERE conversation_response_id = %(run_id)s::uuid
-                    )
-                  AND o.ordering_key LIKE '%%:steer'
-                  AND o.hook_type = 'steer'
-                  AND {_steer_sql(_TARGET_SQL)} = 'thread'
-                  AND o.payload->>'outcome' = 'returned'
-                  AND o.payload->>'returned_run_id' = %(run_id)s::text
-                  AND {_IS_PLATFORM_SQL}
-                ORDER BY o.created_at, o.hook_outbox_id
-                """,
-                {"run_id": run_id},
-            )
-            rows = await cur.fetchall()
+    rows = await _list_run_steers(
+        run_id,
+        "o.payload->>'outcome' = 'returned'"
+        " AND o.payload->>'returned_run_id' = %(run_id)s::text"
+        f" AND {_IS_PLATFORM_SQL}",
+    )
     return [
         {
             "content": (r["payload"] or {}).get("content") or "",

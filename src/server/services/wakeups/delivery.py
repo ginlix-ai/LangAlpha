@@ -490,7 +490,7 @@ async def _deliver(wake: _Wake) -> _Exit:
                 return "settled"
             # Held until the plan resets, then woken, rather than for the
             # thread's next turn, which may not come for days.
-            if await outbox_alerts_db.hold_alert_for_plan(job_id, attempts=attempts, plan_hold=plan_hold):
+            if await outbox_alerts_db.exhaust_alert(job_id, attempts=attempts, plan_hold=plan_hold):
                 logger.info(
                     f"{_LOG} Wake for {subject} on thread {thread_id} held with "
                     f"{len(wake.riders)} rider(s) until the Claude plan resets at "

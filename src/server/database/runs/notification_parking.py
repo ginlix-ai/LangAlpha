@@ -23,10 +23,12 @@ from src.server.database.runs._outbox_sql import (
 from src.server.database.runs.alerts import REPORT_HOOK_TYPES, THREAD_CHAIN_REPORT_TYPES
 from src.server.database.runs.alerts import sql_list as _sql_list
 from src.server.database.runs.alerts import table as alert_table
-from src.server.database.runs.hook_jobs import RESTART_RESUME_HOOK
-from src.server.database.runs.outbox import (
+from src.server.database.runs.hook_jobs import (
     AWAITED_COMPUTER_SINCE,
     AWAITS_COMPUTER,
+    RESTART_RESUME_HOOK,
+)
+from src.server.database.runs.outbox import (
     _AT_CEILING_SQL,
     _DEAD_REPORT_BACK_COMPENSATION_SQL,
     _exhaust_alerts,
@@ -63,55 +65,31 @@ async def enqueue_compensation_job(
     ``conn`` joins the caller's transaction — how a job commits atomically
     with the finalize that owes it (subagent report-back).
     """
-    if conn is not None:
-        async with conn.cursor() as cur:
-            await _insert_compensation_job(
-                cur, run_id, thread_id, hook_type, payload,
-                ordering_key, idempotency_key, defer,
+    async with pool.get_db_connection(conn) as conn, conn.cursor() as cur:
+        await cur.execute(
+            """
+            INSERT INTO hook_outbox (
+                run_id, conversation_thread_id, hook_type,
+                payload, ordering_key, idempotency_key, created_at,
+                next_retry_at
             )
-        return
-    async with pool.get_db_connection() as conn:
-        async with conn.cursor() as cur:
-            await _insert_compensation_job(
-                cur, run_id, thread_id, hook_type, payload,
-                ordering_key, idempotency_key, defer,
+            VALUES (
+                %s, %s, %s, %s, %s, %s,
+                NOW(),
+                CASE WHEN %s THEN 'infinity'::timestamptz ELSE NULL END
             )
-
-
-async def _insert_compensation_job(
-    cur,
-    run_id: Optional[str],
-    thread_id: str,
-    hook_type: str,
-    payload: Dict[str, Any],
-    ordering_key: Optional[str],
-    idempotency_key: str,
-    defer: bool,
-) -> None:
-    await cur.execute(
-        """
-        INSERT INTO hook_outbox (
-            run_id, conversation_thread_id, hook_type,
-            payload, ordering_key, idempotency_key, created_at,
-            next_retry_at
+            ON CONFLICT (idempotency_key) DO NOTHING
+            """,
+            (
+                run_id,
+                thread_id,
+                hook_type,
+                SafeJson(payload),
+                ordering_key,
+                idempotency_key,
+                defer,
+            ),
         )
-        VALUES (
-            %s, %s, %s, %s, %s, %s,
-            NOW(),
-            CASE WHEN %s THEN 'infinity'::timestamptz ELSE NULL END
-        )
-        ON CONFLICT (idempotency_key) DO NOTHING
-        """,
-        (
-            run_id,
-            thread_id,
-            hook_type,
-            SafeJson(payload),
-            ordering_key,
-            idempotency_key,
-            defer,
-        ),
-    )
 
 
 async def release_deferred_notifications(conn, thread_id: str) -> int:
