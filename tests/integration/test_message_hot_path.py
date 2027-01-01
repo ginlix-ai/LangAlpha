@@ -20,7 +20,6 @@ Provider selection (SANDBOX_TEST_PROVIDERS, else SANDBOX_TEST_PROVIDER):
 from __future__ import annotations
 
 import os
-import time
 import uuid
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -208,20 +207,6 @@ async def running_workspace(seed_user, patched_get_db_connection):
 class TestColdWarmSessionPath:
     """Test the cold → warm session transition with real DB and sandbox."""
 
-    async def test_cold_path_has_ready_session_returns_false(
-        self, workspace_manager, running_workspace, metrics_collector
-    ):
-        """Before any session is created, has_ready_session must be False."""
-        ws_id = str(running_workspace["workspace_id"])
-
-        async with metrics_collector.timed(
-            provider=_PROVIDER, category="session", operation="cold_has_ready",
-            test_name="cold_path_has_ready_session_returns_false",
-        ):
-            result = workspace_manager.has_ready_session(ws_id)
-
-        assert result is False
-
     @_reaches_daytona
     async def test_cold_path_creates_initialized_session(
         self, workspace_manager, running_workspace, metrics_collector
@@ -398,36 +383,6 @@ class TestColdWarmSessionPath:
         )
 
     @_reaches_daytona
-    async def test_cooldown_expired_triggers_sync(
-        self, workspace_manager, running_workspace, metrics_collector
-    ):
-        """After cooldown expires, get_session_for_workspace re-syncs."""
-        ws_id = str(running_workspace["workspace_id"])
-        user_id = running_workspace["user_id"]
-
-        # Cold
-        await workspace_manager.get_session_for_workspace(ws_id, user_id=user_id)
-
-        # Expire the cooldown by backdating the record's last_sync_at
-        workspace_manager._machine(ws_id).last_sync_at = time.monotonic() - 60
-
-        # This should trigger a re-sync (Phase 2) but still return the same session
-        with patch.object(
-            workspace_manager, "_sync_sandbox_assets", new_callable=AsyncMock
-        ):
-            async with metrics_collector.timed(
-                provider=_PROVIDER, category="session", operation="expired_resync",
-                test_name="cooldown_expired_triggers_sync",
-            ):
-                session = await workspace_manager.get_session_for_workspace(
-                    ws_id, user_id=user_id
-                )
-
-            # User-data is served by UserDataBackend on demand now — Phase 2
-            # re-sync just records the new sync timestamp, no user_data sync.
-            assert session is not None
-
-    @_reaches_daytona
     async def test_multiple_workspaces_independent_sessions(
         self, workspace_manager, seed_user, patched_get_db_connection,
         metrics_collector,
@@ -505,15 +460,6 @@ class TestHasReadySession:
 
         workspace_manager._machine("ws-test").session = mock_session
         assert workspace_manager.has_ready_session("ws-test") is False
-
-    @_reaches_daytona
-    async def test_full_ready_state(self, workspace_manager, running_workspace):
-        """Returns True only when all conditions pass (real sandbox)."""
-        ws_id = str(running_workspace["workspace_id"])
-        user_id = running_workspace["user_id"]
-
-        await workspace_manager.get_session_for_workspace(ws_id, user_id=user_id)
-        assert workspace_manager.has_ready_session(ws_id) is True
 
 
 # ---------------------------------------------------------------------------

@@ -162,23 +162,7 @@ async def test_an_install_racing_a_claim_on_its_name_is_refused_whole(
                 pass
         return await write(*args, **kwargs)
 
-    with (
-        patch(
-            "src.server.services.skill_archive_storage.is_configured",
-            return_value=False,
-        ),
-        # Reads its count positionally, which the test pool's dict rows break.
-        patch(
-            "src.server.services.plugins.skill_fanout.count_user_skills",
-            new=AsyncMock(return_value=0),
-        ),
-        # Network: the held-back sse probe and the discovery after a create.
-        patch(
-            "src.server.services.plugins.server_fanout._probe_sse_entries",
-            new=AsyncMock(return_value={}),
-        ),
-        patch("src.server.services.plugins.server_fanout.schedule_catalog_discovery"),
-    ):
+    with _skills_without_storage(), _offline():
         run_claim = await setup(test_user_id)
         with (
             patch.object(lifecycle, "create_plugin", mark_checked),
@@ -255,17 +239,7 @@ async def test_the_row_names_the_package_whose_components_landed(
         finally:
             second_done.set()
 
-    with (
-        patch(
-            "src.server.services.skill_archive_storage.is_configured",
-            return_value=False,
-        ),
-        patch(
-            "src.server.services.plugins.skill_fanout.count_user_skills",
-            new=AsyncMock(return_value=0),
-        ),
-        patch(after_lock, stall_once),
-    ):
+    with _skills_without_storage(), patch(after_lock, stall_once):
         await asyncio.gather(run_first(), run_second())
 
     row = await get_plugin(test_user_id, FIRST)
@@ -285,16 +259,7 @@ async def test_an_update_that_outlived_its_plugin_is_a_conflict(
     from src.server.services.plugins import lifecycle
     from src.server.services.plugins.update import update_plugin_package
 
-    with (
-        patch(
-            "src.server.services.skill_archive_storage.is_configured",
-            return_value=False,
-        ),
-        patch(
-            "src.server.services.plugins.skill_fanout.count_user_skills",
-            new=AsyncMock(return_value=0),
-        ),
-    ):
+    with _skills_without_storage():
         await _install(test_user_id, _package(FIRST, skill=ALPHA))
         stale = await get_plugin(test_user_id, FIRST)
         await lifecycle.uninstall_plugin(test_user_id, stale)
@@ -332,16 +297,7 @@ async def test_an_uninstall_waits_out_an_update(
         await asyncio.wait_for(release.wait(), timeout=10.0)
         return await update_skills(*args, **kwargs)
 
-    with (
-        patch(
-            "src.server.services.skill_archive_storage.is_configured",
-            return_value=False,
-        ),
-        patch(
-            "src.server.services.plugins.skill_fanout.count_user_skills",
-            new=AsyncMock(return_value=0),
-        ),
-    ):
+    with _skills_without_storage():
         await _install(test_user_id, _package(FIRST, skill=ALPHA))
         before = await get_plugin(test_user_id, FIRST)
         with patch.object(update, "_update_skills", stalled):
@@ -404,21 +360,7 @@ async def test_an_sse_upgrade_that_waited_out_an_update_reads_the_new_package(
         await asyncio.wait_for(release.wait(), timeout=10.0)
         return await update_skills(*args, **kwargs)
 
-    with (
-        patch(
-            "src.server.services.skill_archive_storage.is_configured",
-            return_value=False,
-        ),
-        patch(
-            "src.server.services.plugins.skill_fanout.count_user_skills",
-            new=AsyncMock(return_value=0),
-        ),
-        patch(
-            "src.server.services.plugins.server_fanout._probe_sse_entries",
-            new=AsyncMock(return_value={}),
-        ),
-        patch("src.server.services.plugins.server_fanout.schedule_catalog_discovery"),
-    ):
+    with _skills_without_storage(), _offline():
         await _install(test_user_id, _package(FIRST, server=SSE))
         before = await get_plugin(test_user_id, FIRST)
         with patch.object(update, "_update_skills", stalled):
@@ -452,6 +394,22 @@ async def _version(workspace_id) -> int:
     from src.server.database.workspace import get_workspace
 
     return int((await get_workspace(workspace_id))["mcp_config_version"])
+
+
+@contextlib.contextmanager
+def _skills_without_storage():
+    # The count is read positionally, which the test pool's dict rows break.
+    with (
+        patch(
+            "src.server.services.skill_archive_storage.is_configured",
+            return_value=False,
+        ),
+        patch(
+            "src.server.services.plugins.skill_fanout.count_user_skills",
+            new=AsyncMock(return_value=0),
+        ),
+    ):
+        yield
 
 
 @contextlib.contextmanager

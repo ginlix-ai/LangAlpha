@@ -296,19 +296,14 @@ async def test_a_threads_folder_through_the_file_routes(
     assert (await answers(MAYA, s.mine, (s.own,)))["routes"] == 403
 
 
-def _served_on_computer(workspace_id: str, layout, owner: str):
-    """The transcripts a computer's agents read for one workspace folder,
-    whoever owns it."""
-    from src.server.services.livefs.history_files import TranscriptFiles
-
-    return TranscriptFiles(workspace_id, layout)
-
-
 async def test_a_threads_transcript(patched_get_db_connection, cleanup_tables, seats):
     """The computer's agents read the shared thread's transcript and none
     kept private; a turn in the private thread reads it only as Maya's."""
     from harness.core.paths import SandboxLayout
-    from src.server.services.livefs.history_files import private_thread_history
+    from src.server.services.livefs.history_files import (
+        TranscriptFiles,
+        private_thread_history,
+    )
 
     async with patched_get_db_connection() as conn:
         s = await _seed(conn)
@@ -319,12 +314,9 @@ async def test_a_threads_transcript(patched_get_db_connection, cleanup_tables, s
         paths = await route.aglob_paths("**/*")
         return {t for t in (s.private, s.shared, s.own) for p in paths if f"/{t[:8]}/" in p}
 
-    for ws, folder, owner, want in (
-        (s.ws, "desk", HOLDER, {s.shared}),
-        (s.mine, "mine", PAT, {s.own}),
-    ):
+    for ws, folder, want in ((s.ws, "desk", {s.shared}), (s.mine, "mine", {s.own})):
         layout = SandboxLayout.for_root(machine.computer_root).for_workspace(folder)
-        assert await listed(_served_on_computer(ws, layout, owner)) == want
+        assert await listed(TranscriptFiles(ws, layout)) == want
 
     for who in VIEWERS:
         for thread in (s.private, s.shared):

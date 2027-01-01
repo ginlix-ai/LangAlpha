@@ -390,7 +390,6 @@ async def test_side_chat_http_lifecycle(thread, seed_user, seed_workspace, trans
 async def test_first_read_bounds_manifest_export(thread, seed_user, transcript_rows, monkeypatch):
     import asyncio
 
-    from fastapi import HTTPException
     from src.server.services import transcript_output as output
 
     called = False

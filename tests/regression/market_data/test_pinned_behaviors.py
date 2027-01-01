@@ -3,16 +3,6 @@
 When a refactor phase fixes the underlying bug, the paired test here MUST be
 flipped to the corrected expectation in the same PR. A phase diff that changes
 one of these without flipping its test is regressing something silently.
-
-Status (see plan: mighty-gathering-clover):
-  FLIPPED in Phase 1: FMP ET-stamp on non-US bars (now exchange-local),
-                      provider-dependent bar ordering (now ascending)
-  Phase 1 (reorder commit) flips: non-US routing through FMP first
-  Phase 2 flips: unknown-symbol null rows in batch snapshots
-  FLIPPED in Phase 3: HK cache-hit misfire (calendar-correct staleness)
-  FLIPPED in Phase 3 (key cutover): canonical cache-key format
-  FLIPPED in Phase 4: VOD.L GBX→major-unit conversion on the fmp/yfinance
-                      legacy bar + snapshot paths
 """
 
 from datetime import datetime, timezone
