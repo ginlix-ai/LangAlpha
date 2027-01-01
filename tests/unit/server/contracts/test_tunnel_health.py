@@ -352,8 +352,6 @@ class TestHowItReads:
         assert health.read(None, NOW) is None
 
     def test_a_reading_is_what_the_api_carries(self):
-        from src.server.models.computer_ssh import ComputerSSHHealth
-
         unclean = [NOW - timedelta(hours=h) for h in (1, 2, 3, 4, 30)]
         row = _row(
             live=True,
