@@ -7,7 +7,7 @@
  */
 import { configureSSE, resetMockServer, mockAPI, test, expect } from '../fixtures.js';
 import { sseEvents } from '../helpers/mockResponses.js';
-import { TH, chatViewOverrides, preferencesWith } from '../helpers/chatScenario.js';
+import { TH, chatViewOverrides, preferencesWith, replayNothing } from '../helpers/chatScenario.js';
 import { buildReply, chunk, END_MARKER } from './streamFixture.js';
 import { installProbe } from './probe.js';
 import { label, writeRun } from './run.js';
@@ -103,7 +103,7 @@ test.describe('typewriter feel', () => {
       await page.addInitScript(installProbe, { live: true, reply: true });
       // A reader who is carried: the follow's own numbers are part of the report.
       await mockAPI(page, { ...chatViewOverrides(), ...preferencesWith({ reply_scroll: 'follow' }) });
-      await configureSSE({ method: 'GET', path: `/api/v1/threads/${TH}/messages/replay`, events: [sseEvents.replayDone()], delay: 10 });
+      await replayNothing();
       const reply = buildReply();
       const events = [];
       for (const c of chunk(reply, sc.chars)) events.push(sseEvents.messageChunk(c));

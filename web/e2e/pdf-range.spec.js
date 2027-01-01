@@ -10,9 +10,8 @@
  */
 import { Buffer } from 'node:buffer';
 import crypto from 'node:crypto';
-import { configureSSE, resetMockServer, mockAPI, test, expect } from './fixtures.js';
-import { sseEvents } from './helpers/mockResponses.js';
-import { chatViewOverrides, WS, TH } from './helpers/chatScenario.js';
+import { resetMockServer, mockAPI, test, expect } from './fixtures.js';
+import { chatViewOverrides, replayNothing, WS, TH } from './helpers/chatScenario.js';
 
 const FILE = 'big.pdf';
 const OPENING_RANGE = 'bytes=0-4194303';
@@ -122,12 +121,7 @@ async function openPdf(page, bytes, overrides = {}) {
     [`GET /workspaces/${WS}/files`]: { files: [FILE] },
   });
   await page.route(new RegExp(`/workspaces/${WS}/files/download(?:\\?|$)`), rangeRoute(bytes, state));
-  await configureSSE({
-    method: 'GET',
-    path: `/api/v1/threads/${TH}/messages/replay`,
-    events: [sseEvents.replayDone()],
-    delay: 10,
-  });
+  await replayNothing();
   await page.goto(`/chat/t/${TH}`);
   await page.waitForSelector('textarea', { timeout: 10000 });
   await page.locator('button[title="Workspace Files"]').click();

@@ -23,17 +23,7 @@ vi.mock('../components/SkillsList', () => ({ SkillsList: () => <p>your skills</p
 vi.mock('../components/Discover', () => ({ Discover: () => <p>the catalog</p> }));
 
 // The Add menu inline: the Radix one opens on pointer events jsdom does not drive.
-vi.mock('@/components/ui/dropdown-menu', () => ({
-  DropdownMenu: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
-  DropdownMenuTrigger: ({ children }: { children: React.ReactNode }) => <>{children}</>,
-  DropdownMenuContent: ({ children }: { children: React.ReactNode }) => <div role="menu">{children}</div>,
-  DropdownMenuSeparator: () => null,
-  DropdownMenuItem: ({ children, onSelect }: { children: React.ReactNode; onSelect?: () => void }) => (
-    <button role="menuitem" onClick={() => onSelect?.()}>
-      {children}
-    </button>
-  ),
-}));
+vi.mock('@/components/ui/dropdown-menu', () => import('./inlineDropdownMenu'));
 
 function listing(configured: boolean): MarketplaceResponse {
   return {

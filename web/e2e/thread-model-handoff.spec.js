@@ -5,9 +5,9 @@
  * the toast, since the flag is read off the PATCH response and not off the
  * thread row the rest of the view renders.
  */
-import { test, expect, mockAPI, configureSSE } from './fixtures.js';
-import { defaultResponses, sampleThread, sseEvents } from './helpers/mockResponses.js';
-import { chatViewOverrides, TH } from './helpers/chatScenario.js';
+import { test, expect, mockAPI } from './fixtures.js';
+import { defaultResponses, sampleThread } from './helpers/mockResponses.js';
+import { chatViewOverrides, replayNothing, TH } from './helpers/chatScenario.js';
 
 const FROM = 'gpt-handoff-from';
 const TO = 'gpt-handoff-to';
@@ -54,12 +54,7 @@ async function openThread(page, patch) {
     ...models,
     [`PATCH /threads/${TH}`]: patch.route,
   });
-  await configureSSE({
-    method: 'GET',
-    path: `/api/v1/threads/${TH}/messages/replay`,
-    events: [sseEvents.replayDone()],
-    delay: 10,
-  });
+  await replayNothing();
   await page.goto(`/chat/t/${TH}`);
   const trigger = page.locator('button[data-pill="model"]');
   await expect(trigger).toBeVisible({ timeout: 10000 });

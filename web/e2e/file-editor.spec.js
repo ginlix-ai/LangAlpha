@@ -37,12 +37,7 @@ async function mockFile(page, writes = []) {
       return json(route, { workspace_id: WS, path: FILE, content: full ? VERBATIM : PAGED, mime: 'text/markdown', truncated: false });
     },
   });
-  await configureSSE({
-    method: 'GET',
-    path: `/api/v1/threads/${TH}/messages/replay`,
-    events: [sseEvents.replayDone()],
-    delay: 10,
-  });
+  await replayNothing();
   return reads;
 }
 
@@ -131,12 +126,7 @@ test.describe('file editor', () => {
         return json(route, { workspace_id: WS, path: p, content: p === FILE ? VERBATIM : 'other', mime: 'text/markdown', truncated: false });
       },
     });
-    await configureSSE({
-      method: 'GET',
-      path: `/api/v1/threads/${TH}/messages/replay`,
-      events: [sseEvents.replayDone()],
-      delay: 10,
-    });
+    await replayNothing();
     await openEditor(page);
 
     const lines = page.locator('.monaco-editor .view-lines');

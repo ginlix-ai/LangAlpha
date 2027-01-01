@@ -5,17 +5,17 @@ import { ToggleSwitch } from '@/components/ui/switch';
  * A label and a line of help beside a switch. The switch is left out when the
  * viewer can only read the setting, so the help line has to carry its state.
  */
-export function SwitchRow({ id, label, description, checked, onChange, disabled, showSwitch = true, divided }: {
-  id: string;
+export function SwitchRow({ label, description, checked, onChange, disabled, showSwitch = true, divided }: {
   label: ReactNode;
   description: ReactNode;
   checked: boolean;
-  onChange: () => void;
+  onChange: (on: boolean) => void;
   disabled?: boolean;
   showSwitch?: boolean;
   /** A rule above the row, for a setting that follows another block. */
   divided?: boolean;
 }) {
+  const id = useId();
   const helpId = useId();
   return (
     <div
@@ -32,7 +32,7 @@ export function SwitchRow({ id, label, description, checked, onChange, disabled,
           checked={checked}
           disabled={disabled}
           ariaDescribedBy={helpId}
-          onChange={onChange}
+          onChange={() => onChange(!checked)}
           className="mt-0.5"
         />
       )}

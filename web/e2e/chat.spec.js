@@ -18,7 +18,7 @@ import {
   sseEvents,
 } from './helpers/mockResponses.js';
 import { loadFixture } from './helpers/loadFixture.js';
-import { chatViewOverrides as sharedChatViewOverrides } from './helpers/chatScenario.js';
+import { chatViewOverrides as sharedChatViewOverrides, replayNothing } from './helpers/chatScenario.js';
 
 // -- Shared helpers --
 
@@ -63,16 +63,6 @@ function chatViewOverrides() {
  */
 function workspaceCard(page, name) {
   return page.getByTestId('workspace-card').filter({ has: page.getByText(name, { exact: true }) });
-}
-
-/** Configure replay SSE to return replay_done immediately (empty history). */
-async function configureEmptyReplay() {
-  await configureSSE({
-    method: 'GET',
-    path: '/api/v1/threads/b0000001-0000-4000-8000-000000000001/messages/replay',
-    events: [sseEvents.replayDone()],
-    delay: 10,
-  });
 }
 
 test.describe('Workspace Gallery', () => {
@@ -248,7 +238,7 @@ test.describe('Thread Gallery', () => {
       ...chatViewOverrides(),
       'GET /workspaces/a0000001-0000-4000-8000-000000000001/files': { files: [] },
     });
-    await configureEmptyReplay();
+    await replayNothing();
 
     await page.goto('/chat/a0000001-0000-4000-8000-000000000001');
 
@@ -337,7 +327,7 @@ test.describe('Chat View -- SSE Streaming', () => {
 
   test('send message streams response chunks', async ({ page }) => {
     await mockAPI(page, chatViewOverrides());
-    await configureEmptyReplay();
+    await replayNothing();
 
     await configureSSE({
       method: 'POST',
@@ -366,7 +356,7 @@ test.describe('Chat View -- SSE Streaming', () => {
     // never got through a run longer than one frame's progress: the reply
     // froze at the first link until the stream ended.
     await mockAPI(page, chatViewOverrides());
-    await configureEmptyReplay();
+    await replayNothing();
     const text = 'Filed today, see [the full filing](https://example.com/filings/2026/q3/10-q.htm) for detail. '
       + 'Next the margin bridge. '
       + 'Revenue grew on mix while costs held flat across the quarter. '.repeat(24);
@@ -441,7 +431,7 @@ test.describe('Chat View -- SSE Streaming', () => {
         });
       },
     });
-    await configureEmptyReplay();
+    await replayNothing();
 
     await configureSSE({
       method: 'POST',
@@ -489,7 +479,7 @@ test.describe('Chat View -- SSE Streaming', () => {
 
   test('429 rate limit shows error message', async ({ page }) => {
     await mockAPI(page, chatViewOverrides());
-    await configureEmptyReplay();
+    await replayNothing();
 
     await configureSSE({
       method: 'POST',
@@ -610,7 +600,7 @@ test.describe('Chat View -- SSE Streaming', () => {
         ...chatViewOverrides(),
         'GET /workspaces/a0000001-0000-4000-8000-000000000001/files': { files: ['report.pdf', 'analysis.py', 'chart.png'] },
       });
-      await configureEmptyReplay();
+      await replayNothing();
 
       await page.goto('/chat/t/b0000001-0000-4000-8000-000000000001');
       await page.waitForSelector('textarea', { timeout: 10000 });
@@ -634,7 +624,7 @@ test.describe('Chat View -- SSE Streaming', () => {
         workspace_id: 'a0000001-0000-4000-8000-000000000001', path: 'analysis.py', content: 'print(1)', mime: 'text/x-python', truncated: false,
       },
     });
-    await configureEmptyReplay();
+    await replayNothing();
 
     await page.goto('/chat/t/b0000001-0000-4000-8000-000000000001');
     await page.waitForSelector('textarea', { timeout: 10000 });
@@ -657,7 +647,7 @@ test.describe('Chat View -- SSE Streaming', () => {
       ...chatViewOverrides(),
       'GET /workspaces/a0000001-0000-4000-8000-000000000001/files': { files: ['report.pdf'] },
     });
-    await configureEmptyReplay();
+    await replayNothing();
     // Holds the panel's code back until the test lets it through: the module
     // on a dev server, its chunk in a build.
     let release;
@@ -687,7 +677,7 @@ test.describe('Chat View -- SSE Streaming', () => {
 
   test('workspace starting shows warm-up indicator', async ({ page }) => {
     await mockAPI(page, chatViewOverrides());
-    await configureEmptyReplay();
+    await replayNothing();
 
     // Configure send to show workspace starting status
     await configureSSE({
