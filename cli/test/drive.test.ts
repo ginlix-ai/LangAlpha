@@ -415,6 +415,31 @@ describe("drive get and cat", () => {
     expect(existsSync(`${dirname(dest)}/.out.bin.la-part`)).toBe(false);
   });
 
+  it("counts a failed attempt's bytes out once, however the next attempt fails", async () => {
+    const dest = join(tempDir(), "out.bin");
+    let tries = 0;
+    serve({
+      "GET /content/link": () => json(200, link()),
+      "GET /content": () => {
+        tries++;
+        if (tries === 2) return json(503, {});
+        if (tries > 2) return new Response(bytes, { status: 206 });
+        return new Response(bytes.subarray(0, 2), { status: 206 });
+      },
+    });
+    const shown = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+    const tty = process.stderr.isTTY;
+    process.stderr.isTTY = true;
+    try {
+      await getFile({ api: new Api(credential), base: "/api/v1/drive/personal", path: "a.bin", force: false, quiet: false, out: dest });
+      const counted = shown.mock.calls.map(([text]) => /Downloading \S+ +(\S+ \S+) of 3 B/.exec(String(text))?.[1]).filter(Boolean);
+      expect(counted.at(-1)).toBe("3 B");
+    } finally {
+      process.stderr.isTTY = tty;
+      shown.mockRestore();
+    }
+  });
+
   it("refuses a binary file and points at get", async () => {
     fetchMock.mockResolvedValueOnce(json(200, { ...entry, is_text: false }));
     const err = (await run(["drive", "cat", "_cli/a.bin"]).catch((e) => e)) as CliError;
