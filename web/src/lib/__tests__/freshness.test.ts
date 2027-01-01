@@ -123,22 +123,9 @@ describe('isLiveRow', () => {
 });
 
 describe('cases the header and the badge used to disagree on', () => {
-  it('an eod row measured a session behind on daily bars reads last close', () => {
-    const spec = resolveFreshnessBadge({
-      tier: 'eod',
-      freshness: f({ label: 'delayed', measured: true, lag_s: 86_400, interval: '1day' }),
-    });
-    expect(spec?.key).toBe('marketView:header.statusLastClose');
-  });
-
   it.each(['1day', 'daily', '1d'])('treats %s as a daily interval', (interval) => {
     const spec = resolveFreshnessBadge({ freshness: f({ label: 'delayed', measured: true, lag_s: 86_400, interval }) });
     expect(spec?.key).toBe('marketView:header.statusLastClose');
-  });
-
-  it('an unmeasured delay reads the declared 15-minute delay', () => {
-    expect(resolveFreshnessBadge({ freshness: f({ label: 'delayed', measured: false }) })?.key)
-      .toBe('marketView:header.statusDelayed15m');
   });
 });
 

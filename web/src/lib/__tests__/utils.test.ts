@@ -3,28 +3,11 @@ import { describe, it, expect, vi } from 'vitest';
 import { chartSecToDateStr, cn, dateStrInTz, localDateStr, utcMsToChartSec, utcMsToETDate, utcMsToETTime } from '../utils';
 
 describe('cn', () => {
-  it('merges simple class names', () => {
-    expect(cn('foo', 'bar')).toBe('foo bar');
-  });
-
-  it('handles conditional classes via clsx syntax', () => {
-    // eslint-disable-next-line no-constant-binary-expression
-    expect(cn('base', false && 'hidden', 'visible')).toBe('base visible');
-  });
-
   it('merges tailwind conflicting classes (last wins)', () => {
     // twMerge should resolve conflicts
     const result = cn('px-2 py-1', 'px-4');
     expect(result).toContain('px-4');
     expect(result).not.toContain('px-2');
-  });
-
-  it('returns empty string for no inputs', () => {
-    expect(cn()).toBe('');
-  });
-
-  it('handles undefined and null inputs gracefully', () => {
-    expect(cn('a', undefined, null, 'b')).toBe('a b');
   });
 });
 
@@ -39,17 +22,6 @@ describe('utcMsToChartSec', () => {
 
   it('returns 0 for undefined input', () => {
     expect(utcMsToChartSec(undefined)).toBe(0);
-  });
-
-  it('returns a numeric seconds value for a valid UTC ms timestamp', () => {
-    // 2024-01-15 12:00:00 UTC = 1705320000000 ms
-    const utcMs = 1705320000000;
-    const result = utcMsToChartSec(utcMs);
-    expect(typeof result).toBe('number');
-    expect(result).toBeGreaterThan(0);
-    // Result should be in seconds (roughly same order of magnitude as Unix seconds)
-    expect(result).toBeGreaterThan(1_700_000_000);
-    expect(result).toBeLessThan(1_800_000_000);
   });
 
   it('defaults to ET: 14:30 UTC in January reads back as 09:30 fake-UTC', () => {

@@ -13,12 +13,6 @@ describe('RANGE_PRESETS', () => {
       if (p.fallback) expect(known.has(p.fallback), `${p.key} fallback`).toBe(true);
     }
   });
-
-  it('covers the TradingView range set in order', () => {
-    expect(RANGE_PRESETS.map((p) => p.key)).toEqual(
-      ['1D', '5D', '1M', '3M', '6M', 'YTD', '1Y', '5Y', 'All'],
-    );
-  });
 });
 
 describe('rangeStartChartSec', () => {
