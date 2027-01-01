@@ -349,36 +349,21 @@ async def update_thread_status(
         conn: Optional database connection to reuse
     """
     try:
-        if checkpoint_id:
-            sql = """
+        async with pool.get_db_connection(conn) as conn, conn.cursor(row_factory=dict_row) as cur:
+            await cur.execute(
+                """
                 UPDATE conversation_threads
-                SET current_status = %s, latest_checkpoint_id = %s, updated_at = NOW()
+                SET current_status = %s,
+                    latest_checkpoint_id = COALESCE(%s, latest_checkpoint_id),
+                    updated_at = NOW()
                 WHERE conversation_thread_id = %s
-            """
-            params = (status, checkpoint_id, conversation_thread_id)
-        else:
-            sql = """
-                UPDATE conversation_threads
-                SET current_status = %s, updated_at = NOW()
-                WHERE conversation_thread_id = %s
-            """
-            params = (status, conversation_thread_id)
-
-        if conn:
-            async with conn.cursor(row_factory=dict_row) as cur:
-                await cur.execute(sql, params)
-                logger.info(
-                    f"[conversation_db] update_thread_status thread_id={conversation_thread_id} status={status}"
-                )
-                return True
-        else:
-            async with pool.get_db_connection() as conn:
-                async with conn.cursor(row_factory=dict_row) as cur:
-                    await cur.execute(sql, params)
-                    logger.info(
-                        f"[conversation_db] update_thread_status thread_id={conversation_thread_id} status={status}"
-                    )
-                    return True
+                """,
+                (status, checkpoint_id or None, conversation_thread_id),
+            )
+            logger.info(
+                f"[conversation_db] update_thread_status thread_id={conversation_thread_id} status={status}"
+            )
+            return True
 
     except Exception as e:
         logger.error(f"Error updating thread status: {e}")
@@ -435,10 +420,9 @@ async def truncate_thread_from_turn(
     Returns:
         Total number of deleted rows (queries + responses).
     """
-
-    async def _execute(conn):
+    try:
         # Explicit transaction required (autocommit is ON by default)
-        async with conn.transaction():
+        async with pool.get_db_connection(conn) as conn, conn.transaction():
             async with conn.cursor() as cur:
                 # Always delete all responses at fork turn and beyond. The only
                 # per-turn delete of run rows, which turn_base_checkpoint_id
@@ -468,12 +452,6 @@ async def truncate_thread_from_turn(
 
                 return deleted_queries + deleted_responses
 
-    try:
-        if conn:
-            return await _execute(conn)
-        else:
-            async with pool.get_db_connection() as conn:
-                return await _execute(conn)
     except Exception as e:
         logger.error(
             f"Error truncating thread {conversation_thread_id} from turn {from_turn_index}: {e}"
@@ -493,8 +471,8 @@ async def delete_thread(conversation_thread_id: str, conn=None) -> bool:
     ``conn`` pins the delete to the caller's session — the mutation fence's
     locked connection, so the destructive statement dies with the lock."""
 
-    async def _execute(conn) -> bool:
-        async with conn.cursor(row_factory=dict_row) as cur:
+    try:
+        async with pool.get_db_connection(conn) as conn, conn.cursor(row_factory=dict_row) as cur:
             await cur.execute(
                 """
                 WITH unpinned AS (
@@ -531,11 +509,6 @@ async def delete_thread(conversation_thread_id: str, conn=None) -> bool:
             logger.info(f"Deleted thread: {conversation_thread_id}")
             return True
 
-    try:
-        if conn:
-            return await _execute(conn)
-        async with pool.get_db_connection() as conn:
-            return await _execute(conn)
     except Exception as e:
         logger.error(f"Error deleting thread: {e}")
         raise

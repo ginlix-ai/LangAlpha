@@ -2,10 +2,6 @@
 
 Provides sandbox resource stats, disk usage, installed packages,
 and package installation for a workspace's Daytona sandbox.
-
-Endpoints:
-- GET    /api/v1/workspaces/{workspace_id}/sandbox/stats
-- POST   /api/v1/workspaces/{workspace_id}/sandbox/packages
 """
 
 from __future__ import annotations
@@ -289,11 +285,7 @@ def _parse_du_output(
             continue
         size, path = parts
         # Convert absolute path to relative display name
-        stripped = path.rstrip("/")
-        if stripped.startswith(work_dir_prefix):
-            name = stripped[len(work_dir_prefix):]
-        else:
-            name = stripped.split(work_dir_prefix)[-1]
+        name = path.rstrip("/").removeprefix(work_dir_prefix)
         if name:
             results.append(DirectorySize(path=name, size=size))
     return results
@@ -377,14 +369,16 @@ async def _get_offline_sandbox_stats(
     """Get sandbox metadata for stopped/archived workspaces via Daytona API (no start)."""
     sandbox_id = workspace.get("sandbox_id")
     provider_kind = await _provider_kind(workspace_id)
+    from_row = SandboxStatsResponse(
+        workspace_id=workspace_id,
+        sandbox_id=sandbox_id or None,
+        state=workspace.get("status", "unknown"),
+        provider=provider_kind,
+        created_at=str(workspace.get("created_at", "")),
+        resources=SandboxResources(),
+    )
     if not sandbox_id:
-        return SandboxStatsResponse(
-            workspace_id=workspace_id,
-            state=workspace.get("status", "unknown"),
-            provider=provider_kind,
-            created_at=str(workspace.get("created_at", "")),
-            resources=SandboxResources(),
-        )
+        return from_row
 
     manager = WorkspaceManager.get_instance()
     provider = None
@@ -408,14 +402,7 @@ async def _get_offline_sandbox_stats(
         )
     except Exception as e:
         logger.warning(f"Failed to query sandbox provider for {sandbox_id}: {e}")
-        return SandboxStatsResponse(
-            workspace_id=workspace_id,
-            sandbox_id=sandbox_id,
-            state=workspace.get("status", "unknown"),
-            provider=provider_kind,
-            created_at=str(workspace.get("created_at", "")),
-            resources=SandboxResources(),
-        )
+        return from_row
     finally:
         if provider is not None:
             await provider.close()

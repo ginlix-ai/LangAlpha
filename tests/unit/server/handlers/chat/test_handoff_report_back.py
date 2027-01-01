@@ -1155,7 +1155,7 @@ async def test_permanently_missing_run_row_force_cleared_at_cap(monkeypatch):
 
 
 def test_completed_summary_with_report_back_id_enqueues_consumption_clear():
-    from src.server.database.runs.outbox import build_finalize_jobs
+    from src.server.database.runs.hook_jobs import build_finalize_jobs
 
     jobs = build_finalize_jobs(
         run_id="run-1",
@@ -1174,7 +1174,7 @@ def test_completed_summary_with_report_back_id_enqueues_consumption_clear():
 
 
 def test_completed_summary_without_report_back_id_skips_clear():
-    from src.server.database.runs.outbox import build_finalize_jobs
+    from src.server.database.runs.hook_jobs import build_finalize_jobs
 
     jobs = build_finalize_jobs(
         run_id="run-1",

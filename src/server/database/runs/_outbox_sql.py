@@ -253,7 +253,6 @@ _NOT_HELD_BY_RUN_SQL = "o.payload->>'steered_run_id' IS DISTINCT FROM %(run_id)s
 _TASK_STEER_SQL = (
     _steer_sql(_LIVE_STEER_SQL) + " AND " + _steer_sql(_TARGET_SQL) + " = 'task'"
 )
-_IS_USER_STEER_SQL = "COALESCE(o.payload->>'sender', 'user') = 'user'"
 
 
 async def _close_task_steers(
@@ -266,13 +265,13 @@ async def _close_task_steers(
     from src.server.database import replay_facts as facts_db
 
     outcome = (
-        f"(CASE WHEN {_IS_USER_STEER_SQL} THEN 'returned' ELSE 'dropped' END)"
+        f"(CASE WHEN {_IS_USER_SQL} THEN 'returned' ELSE 'dropped' END)"
     )
     await cur.execute(
         f"""
         UPDATE hook_outbox o
         SET {_closed_steer_set(outcome)}
-            || CASE WHEN {_IS_USER_STEER_SQL}
+            || CASE WHEN {_IS_USER_SQL}
                     THEN jsonb_build_object(
                         'returned_run_id', o.payload->>'task_run_id')
                     ELSE '{{}}'::jsonb END

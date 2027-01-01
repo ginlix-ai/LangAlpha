@@ -314,13 +314,10 @@ def install_middleware(app: FastAPI) -> None:
     # (src/server/utils/request_client.py).
     app.add_middleware(RequestClientMiddleware)
 
-    # Register request ID middleware (will be executed after CORS)
-    # Note: In FastAPI, middleware is executed in reverse order (last added = first executed)
-    # So we add RequestIDMiddleware first, then CORS, so CORS executes first
     app.add_middleware(RequestIDMiddleware)
 
-    # Add CORS middleware LAST (will be executed FIRST)
-    # This ensures CORS headers are properly set for all requests including OPTIONS preflight
+    # Outside the ones above, so every response carries CORS headers, an OPTIONS
+    # preflight's included.
     # Allowed origins loaded from config.yaml
     cors = cors_options(get_allowed_origins())
     # Logged by the lifespan: an INFO line logged while the app is built is dropped.

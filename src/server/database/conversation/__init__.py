@@ -7,16 +7,11 @@ submodule directly.
 """
 
 from src.server.database.conversation._sql import (
-    _SETTLED_ATTEMPTS,
     settled_attempts,
 )
 from src.server.database.conversation.errors import (
-    EXTERNAL_ID_CONFLICT_ERROR_TYPE,
     ExternalIdConflictError,
     QueryConflictError,
-    _EXTERNAL_ID_CONFLICT_MESSAGE,
-    _EXTERNAL_ID_INDEX,
-    _unique_violation_constraint,
     external_id_conflict_payload,
 )
 from src.server.database.conversation.threads_read import (
@@ -35,16 +30,13 @@ from src.server.database.conversation.threads_read import (
     lookup_thread_by_external_id,
 )
 from src.server.database.conversation.thread_existence import (
-    _EXISTS_TTL,
     ensure_thread_exists,
     forget_workspace_exists,
     thread_exists_key,
-    ws_exists_key,
 )
 from src.server.database.conversation.threads_write import (
     create_thread,
     delete_thread,
-    delete_unused_thread,
     stamp_thread_seen,
     truncate_thread_from_turn,
     update_thread_external_id,
@@ -68,7 +60,6 @@ from src.server.database.conversation.usage import (
     create_usage_record,
 )
 from src.server.database.conversation.feedback import (
-    delete_feedback,
     get_feedback_for_thread,
     upsert_feedback,
 )
@@ -83,15 +74,9 @@ __all__ = [
     "create_query",
     "create_thread",
     "create_usage_record",
-    "delete_feedback",
     "delete_thread",
-    "delete_unused_thread",
     "ensure_thread_exists",
-    "_EXISTS_TTL",
-    "EXTERNAL_ID_CONFLICT_ERROR_TYPE",
-    "_EXTERNAL_ID_CONFLICT_MESSAGE",
     "external_id_conflict_payload",
-    "_EXTERNAL_ID_INDEX",
     "ExternalIdConflictError",
     "get_feedback_for_thread",
     "get_latest_turn_index",
@@ -114,12 +99,10 @@ __all__ = [
     "get_thread_lifecycle_rows",
     "lookup_thread_by_external_id",
     "QueryConflictError",
-    "_SETTLED_ATTEMPTS",
     "settled_attempts",
     "_sync_provenance_for_response",
     "thread_exists_key",
     "truncate_thread_from_turn",
-    "_unique_violation_constraint",
     "update_thread_external_id",
     "update_thread_sharing",
     "touch_thread",
@@ -128,7 +111,6 @@ __all__ = [
     "update_thread_title_cas",
     "stamp_thread_seen",
     "upsert_feedback",
-    "ws_exists_key",
     "forget_workspace_exists",
 ]
 

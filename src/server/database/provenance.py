@@ -218,8 +218,8 @@ def extract_provenance(
         if not isinstance(entry, dict) or entry.get("event") != "provenance":
             continue
         data = entry.get("data")
-        # Flat-field events store fields on the entry itself; fall back to a
-        # nested "data" object if a producer ever wraps them.
+        # Producers nest the fields under "data"; an entry without it is read
+        # as holding them itself.
         source = data if isinstance(data, dict) else entry
 
         source_type = source.get("source_type")
@@ -421,36 +421,24 @@ async def sync_provenance_for_response(
     conversation_thread_id: str,
     turn_index: int,
     provenance: list[dict[str, Any]] | None,
-    strict: bool = False,
     lanes: Collection[str],
 ) -> int:
     """Extract provenance from ``provenance`` events and (re)write rows for
     one response.
 
-    Single entry point for both persistence hook sites. Best-effort by
-    default so a provenance failure can't break a standalone persist;
-    ``strict=True`` re-raises for transaction-bound callers, where a
-    swallowed SQL error would poison the enclosing transaction and turn its
-    commit into a silent rollback. ``lanes`` as in
+    Single entry point for both persistence hook sites. Errors reach the
+    caller: both hold a transaction, and a swallowed SQL error would poison
+    it and turn its commit into a silent rollback. ``lanes`` as in
     ``insert_provenance_records``.
     """
-    try:
-        records = extract_provenance(provenance)
-        return await insert_provenance_records(
-            conn,
-            conversation_response_id=conversation_response_id,
-            conversation_thread_id=conversation_thread_id,
-            turn_index=turn_index,
-            records=records,
-            lanes=lanes,
-        )
-    except Exception as e:
-        if strict:
-            raise
-        logger.warning(
-            f"[provenance] sync failed for response_id={conversation_response_id}: {e}"
-        )
-        return 0
+    return await insert_provenance_records(
+        conn,
+        conversation_response_id=conversation_response_id,
+        conversation_thread_id=conversation_thread_id,
+        turn_index=turn_index,
+        records=extract_provenance(provenance),
+        lanes=lanes,
+    )
 
 
 async def get_provenance_for_thread(

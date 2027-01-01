@@ -64,10 +64,6 @@ from ._shared import (
 from src.server.services.shared_workspaces.access import member_or_404, workspace_access
 
 
-def _owner_visible(client_path: str) -> bool:
-    return page_may_load(client_path)
-
-
 logger = logging.getLogger(__name__)
 
 
@@ -125,11 +121,6 @@ _WSFILES_CSP = html_document_csp()
 _PDF_GRANT_TTL_SECONDS = 5 * 60
 
 
-def _guess_content_type(path: str) -> str:
-    """Resolve a Content-Type for a served file via the canonical pinned map."""
-    return resolve_content_type(path)
-
-
 def _has_traversal(path: str) -> bool:
     """Reject `..` segments before they reach path resolution."""
     return ".." in (path or "").replace("\\", "/").split("/")
@@ -151,7 +142,7 @@ async def _resolve_serve_bytes(
     record otherwise. Two routes answering the same token with different bytes
     is the defect the single rule removes.
     """
-    extension_mime = _guess_content_type(normalized_path)
+    extension_mime = resolve_content_type(normalized_path)
 
     sandbox = warm_sandbox(workspace, workspace_id)
     if sandbox is None:
@@ -467,13 +458,13 @@ async def serve_workspace_file_endpoint(
             scale=scale,
             page_numbers=page_numbers,
             branding=branding,
-            visible=_owner_visible,
+            visible=page_may_load,
             serve_base=grant_prefix(render_grant),
         )
     response = await serve_workspace_file(
         workspace_id,
         path,
-        visible=_owner_visible,
+        visible=page_may_load,
         inject=variant_asked(inject, sec_fetch_dest),
         workspace=workspace,
     )

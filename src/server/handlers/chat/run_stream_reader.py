@@ -5,9 +5,9 @@ second tab, late subscriber). The run is a fire-and-forget producer writing
 to ``workflow:stream:{thread_id}:{run_id}``; consumers attach by stream key
 and read by cursor with no in-process state shared with the run.
 
-The stream stores pre-rendered SSE wire strings plus a terminal JSON
-sentinel (``{"event": ...}``) that closes attached consumers immediately at
-run end. The v1 per-subagent reader lives in legacy_task_sse_reader.py.
+The stream stores pre-rendered SSE wire strings; the ``run_end`` frame, its
+last, closes attached consumers immediately. The v1 per-subagent reader lives
+in legacy_task_sse_reader.py.
 """
 
 from __future__ import annotations
@@ -40,33 +40,6 @@ CAUGHT_UP_EVENT_TYPE = "caught_up"
 logger = logging.getLogger("src.server.handlers.chat_handler")
 
 
-# Pre-finalize stream-end sentinel written by pre-1.5 producers. Nothing on
-# this release writes it; the swallow in ``_stream_from_redis_log`` is
-# one-release deploy compat for streams the previous release produced
-# (bounded by the 24h stream TTL). Remove after the first deploy cycle.
-WORKFLOW_STREAM_END_EVENT = "workflow_stream_end"
-
-
-def _is_stream_end_sentinel(raw: str, sentinel_event: str) -> bool:
-    """True when ``raw`` is a terminal sentinel record ``{"event": <sentinel>}``.
-
-    Real payloads are SSE wire strings, so anything not starting with ``{``
-    bails before ``json.loads``. ``seq`` must be absent, mirroring
-    ``_classify_subagent_payload``'s sentinel shape.
-    """
-    if not raw or raw[0] != "{":
-        return False
-    try:
-        record = json.loads(raw)
-    except json.JSONDecodeError:
-        return False
-    return (
-        isinstance(record, dict)
-        and record.get("event") == sentinel_event
-        and "seq" not in record
-    )
-
-
 def _entry_id_key(entry_id: bytes | str) -> tuple[int, int]:
     """Order key for a Redis stream ID (``ms-seq``).
 
@@ -85,7 +58,7 @@ def _entry_id_key(entry_id: bytes | str) -> tuple[int, int]:
 def _first_available_seq(entries: list) -> Optional[int]:
     """Parse the seq of the first ``id: N``-prefixed entry, or None.
 
-    Auto-ID entries (run_end / legacy sentinels) have no seq and sort after
+    Auto-ID entries (run_end) have no seq and sort after
     every explicit ``seq-0`` ID, so the first parseable entry IS the oldest
     surviving real event.
     """
@@ -112,7 +85,6 @@ async def _stream_from_redis_log(
     last_event_id: Optional[int] = None,
     on_attach: Optional[Callable[[], Awaitable[None]]] = None,
     on_detach: Optional[Callable[[], Awaitable[None]]] = None,
-    sentinel_event: Optional[str] = None,
     close_event: Optional[str] = None,
     caught_up_event: Optional[str] = None,
 ) -> AsyncGenerator[str, None]:
@@ -138,16 +110,9 @@ async def _stream_from_redis_log(
     ``sse_consumer_count`` so cleanup waits for live readers to drain
     before DELing the stream.
 
-    ``sentinel_event`` (optional) names a producer-written stream-end
-    marker (``{"event": <name>}``): on reading it the generator returns
-    immediately without yielding it, skipping the handshake above. The
-    handshake stays as the fallback for sentinel-less streams (crashed
-    producers, pre-deploy buffers).
-
     ``close_event`` (optional) names an SSE event (wire-string entries
     starting ``event: <name>\\n``) that is YIELDED to the client and then
-    ends the stream — the visible ``run_end`` frame, vs the swallowed
-    legacy sentinel above.
+    ends the stream: the visible ``run_end`` frame.
 
     ``caught_up_event`` (optional) names a marker frame yielded exactly once,
     where the cursor first reaches the stream head sampled at attach: what
@@ -272,8 +237,6 @@ async def _stream_from_redis_log(
                         return
                     terminal_seen = True
                 continue
-            except (asyncio.CancelledError, GeneratorExit):
-                raise
             except Exception as exc:
                 logger.warning(
                     "[stream_from_log] XREAD failed on %s: %s",
@@ -337,12 +300,6 @@ async def _stream_from_redis_log(
                                 entry_id,
                             )
                             continue
-                    if sentinel_event is not None and _is_stream_end_sentinel(
-                        payload, sentinel_event
-                    ):
-                        # Legacy pre-finalize sentinel (pre-1.5 producers) —
-                        # close without yielding it to the wire.
-                        return
                     if close_event is not None and payload.startswith(
                         f"event: {close_event}\n"
                     ):
@@ -364,11 +321,6 @@ async def _stream_from_redis_log(
                 await on_detach()
             except Exception:
                 logger.exception("[stream_from_log] on_detach hook raised for %s", stream_key)
-
-
-# ---------------------------------------------------------------------------
-# Main-workflow consumer
-# ---------------------------------------------------------------------------
 
 
 async def stream_from_log(
@@ -437,7 +389,6 @@ async def stream_from_log(
         last_event_id=last_event_id,
         on_attach=on_attach,
         on_detach=on_detach,
-        sentinel_event=WORKFLOW_STREAM_END_EVENT,
         close_event=RUN_END_EVENT_TYPE,
         caught_up_event=CAUGHT_UP_EVENT_TYPE,
     ):

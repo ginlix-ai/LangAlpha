@@ -406,18 +406,6 @@ async def list_settled_since(
             return [dict(row) for row in await cur.fetchall()]
 
 
-async def count_executions(automation_id: str) -> int:
-    """How many runs an automation has: one index range, unlike a count
-    across every automation of a user."""
-    async with get_db_connection() as conn:
-        async with conn.cursor() as cur:
-            await cur.execute("""
-                SELECT COUNT(*) FROM automation_executions
-                WHERE automation_id = %s
-            """, (automation_id,))
-            return (await cur.fetchone())[0]
-
-
 # =============================================================================
 # Waiting for a busy thread
 # =============================================================================

@@ -162,21 +162,6 @@ async def test_create_user_already_exists(user_mock_db, mock_cursor):
 
 
 @pytest.mark.asyncio
-async def test_upsert_user(user_mock_db, mock_cursor):
-    """upsert_user uses ON CONFLICT DO UPDATE and returns user dict."""
-    from src.server.database.user import upsert_user
-
-    row = _user_row()
-    mock_cursor.fetchone.return_value = row
-
-    result = await upsert_user("user-1", email="test@example.com")
-
-    assert result["user_id"] == "user-1"
-    sql = mock_cursor.execute.call_args[0][0]
-    assert "ON CONFLICT" in sql
-
-
-@pytest.mark.asyncio
 async def test_claim_legacy_user_matches_only_one_untouched_pre_sign_in_row(
     user_mock_db, mock_cursor
 ):

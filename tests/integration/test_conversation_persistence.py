@@ -279,8 +279,8 @@ class TestQueryCRUD:
             query_type="follow_up",
         )
 
-        queries, total = await get_queries_for_thread(thread_id)
-        assert total == 2
+        queries = await get_queries_for_thread(thread_id)
+        assert len(queries) == 2
         assert queries[0]["content"] == "What is the PE ratio of AAPL?"
         assert queries[0]["type"] == "initial"
         assert queries[1]["content"] == "Compare it with MSFT"
@@ -314,7 +314,6 @@ class TestQueryCRUD:
             turn_index=0,
             content="Original",
             query_type="initial",
-            idempotent=True,
         )
 
         # Same (thread, turn_index, content) is a true no-op.
@@ -324,7 +323,6 @@ class TestQueryCRUD:
             turn_index=0,
             content="Original",
             query_type="initial",
-            idempotent=True,
         )
 
         # Same (thread, turn_index) with different content raises — the
@@ -337,11 +335,10 @@ class TestQueryCRUD:
                 turn_index=0,
                 content="Updated",
                 query_type="initial",
-                idempotent=True,
             )
 
-        queries, total = await get_queries_for_thread(thread_id)
-        assert total == 1
+        queries = await get_queries_for_thread(thread_id)
+        assert len(queries) == 1
         assert queries[0]["content"] == "Original"
 
 
@@ -462,7 +459,7 @@ class TestThreadLifecycle:
         assert deleted is True
 
         # Queries and responses should be cascade-deleted
-        queries, q_total = await get_queries_for_thread(thread_id)
+        queries = await get_queries_for_thread(thread_id)
         responses = await get_recent_responses_for_thread(thread_id)
-        assert q_total == 0
+        assert queries == []
         assert responses == []

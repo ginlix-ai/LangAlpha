@@ -672,7 +672,6 @@ async def _handle_send_message(
         from src.server.services.thread_agent import thread_resolver
         from src.server.services.report_back.handoff import carry
         from src.server.services.agent_profiles import TurnBot
-        from src.server.models.bot import conversation_bot_id
         from src.server.dependencies.usage_limits import enforce_credit_limit
         from harness.config.agent import CredentialSource
 

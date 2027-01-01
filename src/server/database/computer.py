@@ -38,7 +38,6 @@ from src.server.database.sql_fences import (
     computer_cols,
     FENCE_BINDABLE,
     advisory_key,
-    FENCE_LIVE_WORKSPACE,
     FENCE_NOT_DELETED,
     SHADOWED_IDS,
     START_FAILURES_SQL,
@@ -47,12 +46,6 @@ from src.server.database.sql_fences import (
     start_claim_fence,
 )
 from src.server.utils.pg_sanitize import normalize_uuid
-
-__all__ = [
-    "FENCE_BINDABLE",
-    "FENCE_LIVE_WORKSPACE",
-    "FENCE_NOT_DELETED",
-]
 
 logger = logging.getLogger(__name__)
 
@@ -1682,48 +1675,32 @@ async def _set_computer_scalar(
 async def stamp_computer_platform_secret_version(
     version: int,
     *,
-    computer_id: Optional[str] = None,
-    workspace_id: Optional[str] = None,
+    computer_id: str,
     expected_provider_ref: Optional[str],
     conn=None,
 ) -> int:
-    """The named entry row owns the CAS; the other table is its shadow.
+    """The computer row owns the CAS; its workspaces are its shadow.
 
     A zero count is fatal to the sweeper but may be ignored by best-effort resync.
     """
-    if (computer_id is None) == (workspace_id is None):
-        raise ValueError("Pass exactly one of computer_id or workspace_id")
-
-    guards = {
-        "computer_guard": (
+    sql = shadowed_write(
+        authority="computer",
+        computer_set="platform_secret_version = %(version)s",
+        workspace_set="platform_secret_version = %(version)s",
+        computer_returning="c.computer_id",
+        workspace_returning="w.workspace_id",
+        # Count comp, not shadow: the machine owns the generation, so a
+        # refused machine CAS is a failed stamp however the shadow landed.
+        select="SELECT count(*) AS stamped FROM comp",
+        computer_guard=(
             "\n                  AND c.provider_ref IS NOT DISTINCT FROM"
             " %(expected_ref)s"
         ),
-        "workspace_guard": (
+        workspace_guard=(
             "\n                  AND w.sandbox_id IS NOT DISTINCT FROM %(expected_ref)s"
         ),
-        "computer_set": "platform_secret_version = %(version)s",
-        "workspace_set": "platform_secret_version = %(version)s",
-        "workspace_fence": FENCE_NOT_DELETED,
-    }
-    if computer_id is not None:
-        sql = shadowed_write(
-            authority="computer",
-            computer_returning="c.computer_id",
-            workspace_returning="w.workspace_id",
-            select="SELECT count(*) AS stamped FROM comp",
-            **guards,
-        )
-    else:
-        sql = shadowed_write(
-            authority="workspace",
-            computer_returning="c.computer_id",
-            workspace_returning="w.workspace_id",
-            # Count comp, not shadow: the machine owns the generation, so a
-            # refused machine CAS is a failed stamp however the shadow landed.
-            select="SELECT count(*) AS stamped FROM comp",
-            **guards,
-        )
+        workspace_fence=FENCE_NOT_DELETED,
+    )
 
     async with _computer_cursor(conn) as cur:
         await cur.execute(
@@ -1731,7 +1708,6 @@ async def stamp_computer_platform_secret_version(
             {
                 "version": version,
                 "computer_id": computer_id,
-                "workspace_id": workspace_id,
                 "expected_ref": expected_provider_ref,
             },
         )

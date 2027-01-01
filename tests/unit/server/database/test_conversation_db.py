@@ -276,8 +276,7 @@ async def test_update_thread_status(mock_db_connection, mock_cursor):
     sql = mock_cursor.execute.call_args[0][0]
     assert "current_status = %s" in sql
     params = mock_cursor.execute.call_args[0][1]
-    assert params[0] == "completed"
-    assert params[1] == "t-1"
+    assert params == ("completed", None, "t-1")
 
 
 @pytest.mark.asyncio
@@ -614,7 +613,7 @@ async def test_create_thread_raises_any_other_unique_violation(mock_db_connectio
 
 @pytest.mark.asyncio
 async def test_create_query_idempotent(mock_db_connection, mock_cursor):
-    """create_query with idempotent=True uses ON CONFLICT DO UPDATE."""
+    """create_query uses ON CONFLICT DO UPDATE, so a retry is safe."""
     from src.server.database.conversation import create_query
 
     row = _query_row(query_id="q-1")
@@ -635,18 +634,14 @@ async def test_create_query_idempotent(mock_db_connection, mock_cursor):
 
 @pytest.mark.asyncio
 async def test_get_queries_for_thread(mock_db_connection, mock_cursor):
-    """get_queries_for_thread returns queries list and total count."""
+    """get_queries_for_thread returns the thread's rows."""
     from src.server.database.conversation import get_queries_for_thread
 
     q1 = _query_row(turn_index=0)
     q2 = _query_row(turn_index=1)
-    mock_cursor.fetchone.return_value = {"total": 2}
     mock_cursor.fetchall.return_value = [q1, q2]
 
-    queries, total = await get_queries_for_thread("t-1")
-
-    assert total == 2
-    assert len(queries) == 2
+    assert await get_queries_for_thread("t-1") == [q1, q2]
 
 
 @pytest.mark.asyncio

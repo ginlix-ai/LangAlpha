@@ -280,19 +280,6 @@ async def _upsert(
                 )
 
 
-async def _delete(
-    tier: _SchemaTier, owner_id: str, server_name: str, *, conn=None
-) -> int:
-    async with get_db_connection(conn) as db:
-        async with db.cursor() as cur:
-            await cur.execute(
-                f"DELETE FROM {tier.table} "
-                f"WHERE {tier.owner_col} = %s AND server_name = %s",
-                (owner_id, server_name),
-            )
-            return cur.rowcount
-
-
 def _row_to_dict(tier: _SchemaTier, row: dict[str, Any]) -> dict[str, Any]:
     out: dict[str, Any] = {
         tier.owner_col: str(row[tier.owner_col]),
@@ -354,13 +341,6 @@ async def upsert_tool_schemas(
     return write.row
 
 
-async def delete_tool_schemas(workspace_id: str, server_name: str) -> int:
-    """Drop a server's snapshots at EVERY hash — for invalidation that the
-    config fingerprint can't see, e.g. a vault secret discovery depends on
-    changing value."""
-    return await _delete(WORKSPACE_TIER, workspace_id, server_name)
-
-
 # ---------------------------------------------------------------------------
 # User tier — public API (host-side discovery for OAuth servers)
 # ---------------------------------------------------------------------------
@@ -416,12 +396,6 @@ async def upsert_user_tool_schemas(
         observed_meta=observed_meta, last_probe=last_probe,
         connection_id=connection_id, replaces=replaces, conn=conn,
     )
-
-
-async def delete_user_tool_schemas(
-    user_id: str, server_name: str, *, conn=None
-) -> int:
-    return await _delete(USER_TIER, user_id, server_name, conn=conn)
 
 
 async def delete_user_and_workspace_tool_schemas_and_bump(

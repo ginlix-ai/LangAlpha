@@ -679,8 +679,8 @@ async def test_whoever_resumes_owns_the_upload(space):
     agent = Actor(kind="agent", user_id=space.user_id, via="mount", sitting="call:2")
     found = await _find(space, actor=agent, report={"computer_id": "c", "call_id": "2", "path": "p"})
     assert found["upload_id"] == row["upload_id"]
-    assert rows.actor_of(found)["kind"] == "agent"
-    assert rows.report_of(found)["call_id"] == "2"
+    assert found["actor"]["kind"] == "agent"
+    assert found["report"]["call_id"] == "2"
 
 
 async def test_a_begin_does_not_resume_an_upload_that_ended_while_it_waited(space, test_db_pool):

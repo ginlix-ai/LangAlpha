@@ -175,7 +175,6 @@ async def test_finalize_is_one_cas_that_commits_the_notice_with_it(thread, test_
         "command_id": command_id, "tool": "Bash", "description": "Run 10-year backtest",
         "status": "completed", "failure_reason": None, "tool_call_id": "toolu_1",
     }
-    assert (await cr.get_command(command_id))["mcp_trace"] == [{"server": "fmp", "tool": "quote"}]
     shown = await cr.get_thread_command(thread.id, command_id, with_trace=True)
     assert shown["mcp_trace"] == [{"server": "fmp", "tool": "quote"}]
     assert "mcp_trace" not in await cr.get_thread_command(thread.id, command_id)
@@ -299,13 +298,13 @@ async def test_a_seen_end_is_stamped_once_and_never_mid_run_or_quietly_stopped(
     assert (listed[ended], listed[stopped]) == (True, False)
     other = (await _handoff(thread))["command_id"]
     await _end(other, Outcome("failed", "exit", 2, up=False))
-    assert (await cr.get_command(other))["reported"] is False
+    assert (await cr.get_thread_command(thread.id, other, with_trace=True))["reported"] is False
     async with test_db_pool.connection() as conn:
         await conn.execute(
             "UPDATE hook_outbox SET status = 'done' WHERE idempotency_key = %s",
             (cr.report_job_key(other),),
         )
-    assert (await cr.get_command(other))["reported"] is True
+    assert (await cr.get_thread_command(thread.id, other, with_trace=True))["reported"] is True
     assert (await cr.get_thread_command(thread.id, other))["reported"] is True
 
 
@@ -393,7 +392,7 @@ async def test_a_workspace_stop_supersedes_the_hours_mark_and_its_finalize(threa
 
     assert sorted(marked) == sorted([hour, fresh])
     assert await cr.finalize(judged, Outcome.exited(0, up=True)) is None
-    assert (await cr.get_command(asked))["stopped_by"] == "agent"
+    assert (await cr.get_thread_command(thread.id, asked, with_trace=True))["stopped_by"] == "agent"
 
 
 async def test_a_suspensions_stop_marks_only_commands_started_before_its_notice(thread):
@@ -487,14 +486,14 @@ async def test_a_notice_a_turn_holds_is_stamped_delivered_by_its_confirm(thread,
     assert await report_holds_db.held_notice_jobs([job_id], str(uuid.uuid4())) == []
 
     await steer._stamp_held_notices([job_id], run_id)
-    assert (await cr.get_command(command_id))["result_delivered_at"] is not None
+    assert (await cr.get_thread_command(thread.id, command_id, with_trace=True))["result_delivered_at"] is not None
 
 
 async def test_the_after_turn_mark_never_overwrites_a_stop_under_way(thread):
     command_id = (await _handoff(thread))["command_id"]
     assert await cr.request_stop(command_id, "user") is not None
     assert await cr.request_stop(command_id, "after_turn_limit", over=_read(command_id)) is None
-    assert (await cr.get_command(command_id))["stopped_by"] == "user"
+    assert (await cr.get_thread_command(thread.id, command_id, with_trace=True))["stopped_by"] == "user"
 
     fresh = (await _handoff(thread))["command_id"]
     marked = await cr.request_stop(fresh, "after_turn_limit", over=_read(fresh))
@@ -516,7 +515,7 @@ async def test_a_stop_that_lands_after_the_read_wins_the_finalize(thread):
     ended = (await _handoff(thread))["command_id"]
     await cr.request_stop(ended, "user")
     assert await _end(ended, Outcome("completed", exit_code=0)) is None
-    assert (await cr.get_command(ended))["status"] == "running"
+    assert (await cr.get_thread_command(thread.id, ended, with_trace=True))["status"] == "running"
 
 
 async def test_a_claim_of_new_commands_leaves_the_older_ones(thread, test_db_pool):
@@ -539,13 +538,13 @@ async def test_a_finished_look_sets_the_next_check_unless_a_stop_moved_it(thread
     }
     assert set(claimed) == {plain, marked}
     await cr.request_stop(marked, "user")
-    grace = (await cr.get_command(marked))["next_check_at"]
+    grace = (await cr.get_thread_command(thread.id, marked, with_trace=True))["next_check_at"]
 
     await cr.schedule_next_check(list(claimed.items()), 15)
 
-    soon = (await cr.get_command(plain))["next_check_at"]
+    soon = (await cr.get_thread_command(thread.id, plain, with_trace=True))["next_check_at"]
     assert soon < claimed[plain] - timedelta(seconds=60)
-    assert (await cr.get_command(marked))["next_check_at"] == grace
+    assert (await cr.get_thread_command(thread.id, marked, with_trace=True))["next_check_at"] == grace
 
 
 async def test_a_next_turn_notice_on_an_archived_thread_is_closed_by_the_sweep(
@@ -611,7 +610,7 @@ async def test_an_earlier_attempts_trace_recorded_at_hand_off_comes_before_the_j
         mcp_trace=earlier,
     )
     await _end(command_id, Outcome("completed", exit_code=0), trace=[{"server": "s", "tool": "rerun"}])
-    assert (await cr.get_command(command_id))["mcp_trace"] == [
+    assert (await cr.get_thread_command(thread.id, command_id, with_trace=True))["mcp_trace"] == [
         *earlier, {"server": "s", "tool": "rerun"},
     ]
 
@@ -619,7 +618,7 @@ async def test_an_earlier_attempts_trace_recorded_at_hand_off_comes_before_the_j
     # with none takes the job's.
     plain = (await _handoff(thread))["command_id"]
     await _end(plain, Outcome("completed", exit_code=0), trace=[{"tool": "t"}])
-    assert (await cr.get_command(plain))["mcp_trace"] == [{"tool": "t"}]
+    assert (await cr.get_thread_command(thread.id, plain, with_trace=True))["mcp_trace"] == [{"tool": "t"}]
 
 
 async def test_a_hand_off_on_a_thread_archived_meanwhile_is_written_marked_by_the_archive(
@@ -648,7 +647,7 @@ async def test_an_id_another_thread_holds_is_never_taken_for_this_ones(thread):
     command_id = (await _handoff(thread))["command_id"]
     with pytest.raises(RuntimeError):
         await _handoff(other, command_id)
-    assert str((await cr.get_command(command_id))["conversation_thread_id"]) == thread.id
+    assert str((await cr.get_thread_command(thread.id, command_id, with_trace=True))["conversation_thread_id"]) == thread.id
 
 
 async def test_a_plain_stop_goes_over_only_the_hours_mark(thread):
@@ -661,7 +660,7 @@ async def test_a_plain_stop_goes_over_only_the_hours_mark(thread):
 
     assert (await cr.request_stop(hour, "user"))["stopped_by"] == "user"
     assert await cr.request_stop(agents, "user") is None
-    assert (await cr.get_command(agents))["stopped_by"] == "agent"
+    assert (await cr.get_thread_command(thread.id, agents, with_trace=True))["stopped_by"] == "agent"
 
 
 async def test_a_running_command_holds_its_computers_folders(thread, test_db_pool):

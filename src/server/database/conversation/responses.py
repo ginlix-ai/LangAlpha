@@ -26,7 +26,6 @@ async def _sync_provenance_for_response(
     conversation_thread_id: str,
     turn_index: int,
     provenance: Optional[Any],
-    strict: bool = False,
     appended_only: bool = True,
     lanes: Collection[str],
 ) -> None:
@@ -34,8 +33,8 @@ async def _sync_provenance_for_response(
     caller's connection.
 
     Imported lazily to avoid a circular import (provenance imports this module).
-    Best-effort by default; ``strict=True`` re-raises so a transaction-bound
-    caller (the finalize CAS) aborts instead of committing over a poisoned txn.
+    A failure raises, so the caller's transaction (the finalize CAS) aborts
+    instead of committing over a poisoned one.
     ``lanes`` scopes the rewrite to those agents' rows.
     """
     # Most persists carry no provenance (a turn with no external data access, or
@@ -54,7 +53,6 @@ async def _sync_provenance_for_response(
         conversation_thread_id=conversation_thread_id,
         turn_index=turn_index,
         provenance=provenance,
-        strict=strict,
         lanes=lanes,
     )
 
@@ -92,7 +90,6 @@ async def replace_lane_provenance(
                 conversation_thread_id=str(row["conversation_thread_id"]),
                 turn_index=row["turn_index"],
                 provenance=events,
-                strict=True,
                 appended_only=False,
                 lanes=lanes,
             )

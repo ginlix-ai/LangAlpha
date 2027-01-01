@@ -115,6 +115,7 @@ from ._shared import (
     _virtual_file,
     _virtual_files_in_scope,
     folder_unmoved,
+    line_page,
     _build_download_response,
     _range_length,
     _ranges_response,
@@ -472,13 +473,7 @@ async def read_workspace_file(
     virtual = _virtual_file(normalized_path)
     if virtual:
         text_content = await _load_virtual_file(virtual, normalized_path, workspace["user_id"])
-        if unlimited:
-            content = text_content
-            truncated = False
-        else:
-            lines = text_content.splitlines()
-            content = "\n".join(lines[offset : offset + limit])
-            truncated = len(lines) > offset + limit
+        content, truncated = line_page(text_content, offset, limit, unlimited)
         return {
             "workspace_id": workspace_id,
             "path": normalized_path,
@@ -551,14 +546,7 @@ async def _read_live(
     vault_secrets = await get_vault_secrets_for_redaction(workspace["user_id"])
     text_content = get_redactor().redact(text_content, vault_secrets=vault_secrets)
 
-    # Apply line range (skip when unlimited=True for edit mode)
-    if unlimited:
-        content = text_content
-        truncated = False
-    else:
-        lines = text_content.splitlines()
-        content = "\n".join(lines[offset : offset + limit])
-        truncated = len(lines) > offset + limit
+    content, truncated = line_page(text_content, offset, limit, unlimited)
 
     if is_always_hidden_path(client_path):
         raise HTTPException(status_code=404, detail="File not found")
@@ -1384,17 +1372,14 @@ async def get_backup_status(
 
     paths = RoutePaths.of(workspace, x_user_id)
 
+    async def stored_only() -> dict[str, Any]:
+        total_size = await get_workspace_total_size(workspace_id)
+        backed_up = await paths.visible(list(db_meta.keys()))
+        return {**empty, "backed_up": backed_up, "total_backed_up_size": total_size}
+
     # If sandbox is stopped, everything in DB is "backed_up", nothing else
     if served_from_mirror(workspace.get("status")):
-        total_size = await get_workspace_total_size(workspace_id)
-        return {
-            "workspace_id": workspace_id,
-            "backed_up": await paths.visible(list(db_meta.keys())),
-            "modified": [],
-            "untracked": [],
-            "total_backed_up_size": total_size,
-            **choice,
-        }
+        return await stored_only()
 
     # Sandbox is running: compare sandbox files against DB. Not ready, folder
     # moving or a failed scan all return DB-only info.
@@ -1404,15 +1389,7 @@ async def get_backup_status(
                 sandbox, layout=owner_layout(workspace)
             )
     except Exception:
-        total_size = await get_workspace_total_size(workspace_id)
-        return {
-            "workspace_id": workspace_id,
-            "backed_up": await paths.visible(list(db_meta.keys())),
-            "modified": [],
-            "untracked": [],
-            "total_backed_up_size": total_size,
-            **choice,
-        }
+        return await stored_only()
 
     backed_up: list[str] = []
     modified: list[str] = []

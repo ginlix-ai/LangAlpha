@@ -411,19 +411,7 @@ async def release_claim(*, user_id: str, request_key: str) -> list[tuple[str, st
     async with get_db_connection() as conn:
         async with conn.transaction():
             async with conn.cursor() as cur:
-                await cur.execute(
-                    """
-                    SELECT comment_id::text, artifact_id::text FROM artifact_comments
-                     WHERE user_id = %s AND comment_id IN (
-                         SELECT comment_id FROM artifact_comment_messages
-                          WHERE request_key = %s
-                     )
-                     ORDER BY comment_id
-                       FOR UPDATE
-                    """,
-                    (user_id, request_key),
-                )
-                locked = [(r[1], r[0]) for r in await cur.fetchall()]
+                locked = await _lock_marked(cur, user_id, [request_key])
                 if not locked:
                     return []
                 if await request_key_has_run(conn, request_key) or (
@@ -432,6 +420,26 @@ async def release_claim(*, user_id: str, request_key: str) -> list[tuple[str, st
                     return []
                 await _unmark(cur, [request_key], [c for _, c in locked])
     return locked
+
+
+async def _lock_marked(
+    cur, user_id: str, request_keys: list[str]
+) -> list[tuple[str, str]]:
+    """Lock the user's comments the sends marked, in the order every writer
+    locks them, as ``(artifact_id, comment_id)``."""
+    await cur.execute(
+        """
+        SELECT comment_id::text, artifact_id::text FROM artifact_comments
+         WHERE user_id = %s AND comment_id IN (
+             SELECT comment_id FROM artifact_comment_messages
+              WHERE request_key = ANY(%s::uuid[])
+         )
+         ORDER BY comment_id
+           FOR UPDATE
+        """,
+        (user_id, request_keys),
+    )
+    return [(r[1], r[0]) for r in await cur.fetchall()]
 
 
 async def _unmark(cur, request_keys: list[str], comment_ids: list[str]) -> None:
@@ -458,19 +466,7 @@ async def release_unread(
     for each comment it touched.
     """
     async with conn.cursor(row_factory=tuple_row) as cur:
-        await cur.execute(
-            """
-            SELECT comment_id::text, artifact_id::text FROM artifact_comments
-             WHERE user_id = %s AND comment_id IN (
-                 SELECT comment_id FROM artifact_comment_messages
-                  WHERE request_key = ANY(%s::uuid[])
-             )
-             ORDER BY comment_id
-               FOR UPDATE
-            """,
-            (user_id, request_keys),
-        )
-        locked = [(r[1], r[0]) for r in await cur.fetchall()]
+        locked = await _lock_marked(cur, user_id, request_keys)
         if locked:
             await _unmark(cur, request_keys, [c for _, c in locked])
     return locked

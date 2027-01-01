@@ -119,8 +119,8 @@ class TestConversationQueryUserInput:
             metadata={"hint": "weird\x00paste"},
         )
 
-        queries, total = await get_queries_for_thread(thread_id)
-        assert total == 1
+        queries = await get_queries_for_thread(thread_id)
+        assert len(queries) == 1
         assert "\x00" not in queries[0]["content"]
         assert queries[0]["content"] == "What is going on?"
         # metadata JSONB also clean

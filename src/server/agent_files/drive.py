@@ -48,6 +48,7 @@ from src.server.database.drive.records import (
     read_only,
 )
 from src.server.database.shared_workspaces import is_holder
+from src.utils.byte_sizes import byte_size
 
 logger = structlog.get_logger(__name__)
 
@@ -978,12 +979,3 @@ def _grep_path(item: Any) -> str:
     if path is not None:
         return path
     return item[0] if isinstance(item, tuple) else item
-
-
-def byte_size(n: int) -> str:
-    size = float(n)
-    for unit in ("bytes", "KB", "MB", "GB"):
-        if size < 1024 or unit == "GB":
-            return f"{int(size)} {unit}" if unit == "bytes" else f"{size:.1f} {unit}"
-        size /= 1024
-    return f"{n} bytes"

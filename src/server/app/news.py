@@ -344,8 +344,6 @@ async def get_news(
                 sort=sort,
                 user_id=user_id,
             )
-        except HTTPException:
-            raise
         except Exception as e:  # noqa: BLE001
             # An upstream refusal (rate limit, outage) is not a server fault;
             # the client retries on its next poll, so say "unavailable".

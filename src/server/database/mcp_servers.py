@@ -600,21 +600,25 @@ async def list_enabled_user_servers(user_id: str) -> list[dict[str, Any]]:
 # ---------------------------------------------------------------------------
 
 
+async def _workspace_rows(cur, workspace_id: str) -> list[dict[str, Any]]:
+    await cur.execute(
+        """
+        SELECT workspace_mcp_server_id, workspace_id, name, source, enabled,
+               config, created_at, updated_at
+        FROM workspace_mcp_servers
+        WHERE workspace_id = %s
+        ORDER BY name
+        """,
+        (workspace_id,),
+    )
+    return [_workspace_row_to_dict(r) for r in await cur.fetchall()]
+
+
 async def list_workspace_servers(workspace_id: str) -> list[dict[str, Any]]:
     """List all MCP rows for a workspace (disable-markers and tombstones)."""
     async with get_db_connection() as conn:
         async with conn.cursor(row_factory=dict_row) as cur:
-            await cur.execute(
-                """
-                SELECT workspace_mcp_server_id, workspace_id, name, source, enabled,
-                       config, created_at, updated_at
-                FROM workspace_mcp_servers
-                WHERE workspace_id = %s
-                ORDER BY name
-                """,
-                (workspace_id,),
-            )
-            return [_workspace_row_to_dict(r) for r in await cur.fetchall()]
+            return await _workspace_rows(cur, workspace_id)
 
 
 async def list_scope_markers_for_user(user_id: str) -> list[dict[str, Any]]:
@@ -673,17 +677,7 @@ async def get_workspace_servers_and_version(
                     (workspace_id,),
                 )
                 ws = await cur.fetchone()
-                await cur.execute(
-                    """
-                    SELECT workspace_mcp_server_id, workspace_id, name, source, enabled,
-                           config, created_at, updated_at
-                    FROM workspace_mcp_servers
-                    WHERE workspace_id = %s
-                    ORDER BY name
-                    """,
-                    (rows_of or workspace_id,),
-                )
-                rows = [_workspace_row_to_dict(r) for r in await cur.fetchall()]
+                rows = await _workspace_rows(cur, rows_of or workspace_id)
     version = int((ws or {}).get("mcp_config_version") or 0)
     return rows, version
 
@@ -1021,19 +1015,16 @@ def _catalog_row_to_dict(row: dict[str, Any], added: Mapping[str, Any]) -> dict[
         "discovery_uses_secrets": bool(row["discovery_uses_secrets"]),
         "enabled": bool(row["enabled"]),
         "enabled_in_new_workspaces": bool(row["enabled_in_new_workspaces"]),
-        # .get(): rows built by tests and by the plugin planner predate the
-        # binding columns; an absent value is the untouched-row default. Read
-        # into the words the code speaks, whichever spelling the row holds.
-        "tool_binding": read_bindings(row.get("tool_binding") or {}),
-        "binding_preset": read_preset(row.get("binding_preset")),
+        # Read into the words the code speaks, whichever spelling the row holds.
+        "tool_binding": read_bindings(row["tool_binding"] or {}),
+        "binding_preset": read_preset(row["binding_preset"]),
         # Left as stored rather than filled out here: a row stores only the
         # modes a user set, and the rest are filled in under the level by the
         # one reader that knows the rule (``inputs_from_row``).
-        "order_approval": row.get("order_approval"),
+        "order_approval": row["order_approval"],
         **added,
         # When a probe was last claimed for this row, so a reader can tell a
-        # kick still in flight from one that never started. Indexed, not
-        # .get(): it is part of ``_CATALOG_SELECT``.
+        # kick still in flight from one that never started.
         "probe_kicked_at": (
             row["probe_kicked_at"].isoformat() if row["probe_kicked_at"] else None
         ),

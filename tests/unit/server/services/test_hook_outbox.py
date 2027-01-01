@@ -11,7 +11,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from src.server.contracts.status import TERMINAL_STATUSES
-from src.server.database.runs.outbox import (
+from src.server.database.runs.hook_jobs import (
     build_finalize_jobs,
     build_finalize_jobs_from_run_row,
 )

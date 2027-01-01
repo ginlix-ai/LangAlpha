@@ -266,25 +266,37 @@ def _requested(symbol: str) -> str:
 
 
 async def _get_daily(
-    symbol: str, user_id: str, from_date, to_date, *, is_index: bool = False,
-    echo: str | None = None,
+    asked: str, user_id: str, from_date, to_date, *, is_index: bool,
 ) -> DailyResponse:
-    service = DailyCacheService.get_instance()
-    result = await service.get_stock_daily(
-        symbol=symbol, from_date=from_date, to_date=to_date,
-        is_index=is_index, user_id=user_id,
+    """One daily series, spelled in its answer as :func:`_get_intraday`'s is."""
+    _window(from_date, to_date)
+    kind, plural = ("index", "indexes") if is_index else ("stock", "stocks")
+    _check_symbol_length(
+        asked, route=f"{router.prefix}/daily/{plural}/{{symbol}}", user_id=user_id
     )
-    if result.error:
-        logger.error("Error fetching daily data for %s: %s", symbol, result.error)
+    try:
+        symbol = _series_symbol(asked, is_index=is_index)
+        result = await DailyCacheService.get_instance().get_stock_daily(
+            symbol=symbol, from_date=from_date, to_date=to_date,
+            is_index=is_index, user_id=user_id,
+        )
+        if result.error:
+            logger.error("Error fetching daily data for %s: %s", symbol, result.error)
+            raise upstream_failure("daily data")
+        data_points = _convert_data_points(result.data)
+        meta = _series_meta(symbol, result, is_index=is_index, equity=not is_index)
+        return DailyResponse(
+            symbol=result.symbol if is_index else _requested(asked),
+            data=data_points, count=len(data_points),
+            **meta.fields,
+            freshness=measure_daily(symbol, result.data, is_index=is_index, source=meta.source),
+            cache=_cache_meta(result),
+        )
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error fetching daily {kind} data for {asked}: {e}")
         raise upstream_failure("daily data")
-    data_points = _convert_data_points(result.data)
-    meta = _series_meta(symbol, result, is_index=is_index, equity=not is_index)
-    return DailyResponse(
-        symbol=echo or result.symbol, data=data_points, count=len(data_points),
-        **meta.fields,
-        freshness=measure_daily(symbol, result.data, is_index=is_index, source=meta.source),
-        cache=_cache_meta(result),
-    )
 
 
 # =============================================================================
@@ -375,8 +387,6 @@ async def _get_batch_intraday(
             errors={symbol: "Failed to fetch intraday data" for symbol in errors},
             cache_stats=BatchCacheStats(**cache_stats),
         )
-    except HTTPException:
-        raise
     except Exception as e:
         kind = "index" if is_index else "stock"
         logger.error(f"Error fetching batch {kind} intraday data: {e}")
@@ -430,20 +440,7 @@ async def get_stock_daily(
     to_date: Optional[str] = Query(None, alias="to", description="End date (YYYY-MM-DD)"),
 ) -> DailyResponse:
     """Get daily historical data for a single stock."""
-    _window(from_date, to_date)
-    _check_symbol_length(
-        symbol, route=f"{router.prefix}/daily/stocks/{{symbol}}", user_id=user_id
-    )
-    try:
-        return await _get_daily(
-            _series_symbol(symbol, is_index=False), user_id, from_date, to_date,
-            echo=_requested(symbol),
-        )
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"Error fetching daily stock data for {symbol}: {e}")
-        raise upstream_failure("daily data")
+    return await _get_daily(symbol, user_id, from_date, to_date, is_index=False)
 
 
 @router.get(
@@ -459,19 +456,7 @@ async def get_index_daily(
     to_date: Optional[str] = Query(None, alias="to", description="End date (YYYY-MM-DD)"),
 ) -> DailyResponse:
     """Get daily historical data for a single index."""
-    _window(from_date, to_date)
-    _check_symbol_length(
-        symbol, route=f"{router.prefix}/daily/indexes/{{symbol}}", user_id=user_id
-    )
-    try:
-        return await _get_daily(
-            _series_symbol(symbol, is_index=True), user_id, from_date, to_date, is_index=True,
-        )
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"Error fetching daily index data for {symbol}: {e}")
-        raise upstream_failure("daily data")
+    return await _get_daily(symbol, user_id, from_date, to_date, is_index=True)
 
 
 @router.post(
@@ -639,8 +624,6 @@ async def get_company_overview(symbol: str, user_id: DataReadUserId) -> CompanyO
         await cache.set(cache_key, response.model_dump(), ttl=300)
         return response
 
-    except HTTPException:
-        raise
     except Exception as e:
         logger.error(f"Error fetching company overview for {symbol}: {e}")
         raise upstream_failure("company overview")
@@ -940,8 +923,6 @@ async def _get_batch_snapshots(
             )
         return SnapshotResponse(snapshots=snapshots, count=len(snapshots))
 
-    except HTTPException:
-        raise
     except Exception as e:
         logger.error("Error fetching %s snapshots: %s", asset_type, e)
         raise upstream_failure("snapshots")
@@ -1046,8 +1027,6 @@ async def get_market_status(
 
         return _with_overnight(response, market)
 
-    except HTTPException:
-        raise
     except Exception as e:
         logger.error(f"Error fetching market status: {e}")
         raise upstream_failure("market status")

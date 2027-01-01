@@ -23,21 +23,7 @@ from src.server.contracts.handoff_keys import (
     EARLIER_ANALYST_THREAD_FIELD,
 )
 from src.server.database import pool
-# Re-exported so the hook_jobs split stays invisible to every call site.
-from src.server.database.runs.hook_jobs import (  # noqa: F401
-    AWAITED_COMPUTER_SINCE,
-    AWAITS_COMPUTER,
-    BurstReleasePayload,
-    HookJob,
-    NeedsInputWakePayload,
-    RESTART_RESUME_HOOK,
-    ReportBackPayload,
-    SettleNewsPayload,
-    UserFeedPayload,
-    WatchClearPayload,
-    build_finalize_jobs,
-    build_finalize_jobs_from_run_row,
-)
+from src.server.database.runs.hook_jobs import AWAITS_COMPUTER, HookJob
 from src.server.contracts.status import computer_lost_sql
 from src.server.database.runs._outbox_sql import (
     _IS_PLATFORM_SQL,

@@ -118,11 +118,8 @@ class MoveRefused(Exception):
         self.workspace_name = workspace_name
 
 
-def _stale_projection(alias: str = "") -> str:
-    prefix = f"{alias}." if alias else ""
-    return (
-        f"({prefix}phase = ANY(%(active)s) AND {move_stale(prefix)}) AS stale"
-    )
+def _stale_projection() -> str:
+    return f"(phase = ANY(%(active)s) AND {move_stale()}) AS stale"
 
 
 async def claim_workspace_move(

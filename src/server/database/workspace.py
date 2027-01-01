@@ -2107,31 +2107,6 @@ async def get_running_workspace_ids_for_user(user_id: str) -> List[str]:
             return [str(r[0]) for r in await cur.fetchall()]
 
 
-async def get_workspaces_by_status(
-    status: str,
-    limit: int = 100,
-    conn=None,
-) -> List[Dict[str, Any]]:
-    try:
-        async with _ws_cursor(conn) as cur:
-            await cur.execute(
-                f"""
-                SELECT {_WS_COLS}
-                FROM workspaces
-                WHERE status = %s
-                ORDER BY last_activity_at ASC NULLS FIRST
-                LIMIT %s
-                """,
-                (status, limit),
-            )
-            results = await cur.fetchall()
-        return [dict(r) for r in results]
-
-    except Exception as e:
-        logger.error(f"Error getting workspaces by status {status}: {e}")
-        raise
-
-
 _PREVIEW_JSONB = """artifacts = jsonb_set(
                         COALESCE({alias}.artifacts, '{{}}'::jsonb),
                         '{{preview_servers}}',

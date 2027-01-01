@@ -91,8 +91,8 @@ def decode_cursor(cursor: str | None) -> tuple[datetime, str] | None:
         raise ValueError("malformed cursor") from exc
 
 
-def encode_cursor(row: dict[str, Any]) -> str:
-    raw = f"{row['occurred_at'].isoformat()}|{row['event_id']}"
+def encode_cursor(at: datetime, row_id: Any) -> str:
+    raw = f"{at.isoformat()}|{row_id}"
     return urlsafe_b64encode(raw.encode()).decode().rstrip("=")
 
 
@@ -130,4 +130,6 @@ async def list_for_org(
             rows = await cur.fetchall()
     more = len(rows) > limit
     rows = rows[:limit]
-    return rows, encode_cursor(rows[-1]) if rows else (cursor or None), more
+    if rows:
+        cursor = encode_cursor(rows[-1]["occurred_at"], rows[-1]["event_id"])
+    return rows, cursor or None, more

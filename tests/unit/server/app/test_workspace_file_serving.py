@@ -24,9 +24,7 @@ import pytest
 from fastapi import HTTPException
 
 from src.server.app.workspace_files.serve import (
-    _guess_content_type,
     _has_traversal,
-    _owner_visible,
     render_workspace_file_pdf,
     serve_workspace_file,
     serve_workspace_file_endpoint,
@@ -41,6 +39,7 @@ from src.server.services.served_paths import (
     may_be_artifact,
     shared_path_visible,
 )
+from src.utils.mime import resolve_content_type
 
 WS_ID = "ws-test-0001"
 OWNER = "user-test-1"
@@ -82,7 +81,7 @@ _GRANT_PREFIX_RE = re.compile(
 async def _serve(workspace_id: str, path: str, **kwargs):
     """The core as the owner's route calls it."""
     return await serve_workspace_file(
-        workspace_id, path, visible=_owner_visible, **kwargs
+        workspace_id, path, visible=page_may_load, **kwargs
     )
 
 
@@ -160,18 +159,18 @@ def _running_sandbox(returns: bytes | None) -> MagicMock:
 
 
 def test_mime_mapping_common_web_types():
-    assert _guess_content_type("results/report.html") == "text/html; charset=utf-8"
-    assert _guess_content_type("app.js") == "text/javascript; charset=utf-8"
-    assert _guess_content_type("style.css") == "text/css; charset=utf-8"
-    assert _guess_content_type("data.json") == "application/json; charset=utf-8"
-    assert _guess_content_type("icon.svg") == "image/svg+xml"
-    assert _guess_content_type("chart.png") == "image/png"
-    assert _guess_content_type("photo.jpg") == "image/jpeg"
-    assert _guess_content_type("font.woff2") == "font/woff2"
+    assert resolve_content_type("results/report.html") == "text/html; charset=utf-8"
+    assert resolve_content_type("app.js") == "text/javascript; charset=utf-8"
+    assert resolve_content_type("style.css") == "text/css; charset=utf-8"
+    assert resolve_content_type("data.json") == "application/json; charset=utf-8"
+    assert resolve_content_type("icon.svg") == "image/svg+xml"
+    assert resolve_content_type("chart.png") == "image/png"
+    assert resolve_content_type("photo.jpg") == "image/jpeg"
+    assert resolve_content_type("font.woff2") == "font/woff2"
 
 
 def test_mime_mapping_unknown_extension_is_octet_stream():
-    assert _guess_content_type("blob.zzz") == "application/octet-stream"
+    assert resolve_content_type("blob.zzz") == "application/octet-stream"
 
 
 # --- Scrollbar in the bridge splice ---------------------------------------
@@ -393,7 +392,7 @@ async def test_unbound_home_returns_uniform_404(mock_ws, _wd):
 # Both routes that resolve a serve root before reading anything.
 async def _render_under_a_grant(workspace_id: str, path: str):
     return await render_workspace_file_pdf(
-        workspace_id, path, visible=_owner_visible, serve_base="/g/x/"
+        workspace_id, path, visible=page_may_load, serve_base="/g/x/"
     )
 
 

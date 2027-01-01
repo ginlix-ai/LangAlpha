@@ -144,7 +144,6 @@ async def test_the_sync_entry_point_passes_its_lanes_through(
         conversation_thread_id=THREAD_ID,
         turn_index=0,
         provenance=events,
-        strict=True,
         lanes=("task:k7",),
     )
     assert n == 1

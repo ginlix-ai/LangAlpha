@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+from functools import partial
 from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response
@@ -1235,24 +1236,6 @@ async def get_computer_session(computer_id: str, x_user_id: ReadUserId):
 async def computer_status_events(computer_id: str, x_user_id: ReadUserId):
     computer = await _reached_computer(computer_id, x_user_id)
 
-    def _frame(
-        status: str,
-        sandbox_state: str | None = None,
-        error: str | None = None,
-        stage: str | None = None,
-        start_failure: dict | None = None,
-        runtime_progress: dict | None = None,
-    ) -> str:
-        return sse_status_event(
-            {"computer_id": computer_id},
-            status,
-            sandbox_state,
-            error,
-            stage,
-            start_failure,
-            runtime_progress,
-        )
-
     async def _read_status() -> str | None:
         row = await get_computer(computer_id)
         return row["status"] if row else None
@@ -1262,7 +1245,7 @@ async def computer_status_events(computer_id: str, x_user_id: ReadUserId):
             initial_status=computer["status"],
             read_status=_read_status,
             subscribe=lambda: subscribe_to_computer_status(computer_id),
-            frame=_frame,
+            frame=partial(sse_status_event, {"computer_id": computer_id}),
         ),
         media_type="text/event-stream",
         headers=SSE_HEADERS,

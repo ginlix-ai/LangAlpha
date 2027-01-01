@@ -10,13 +10,13 @@ another can take over.
 
 from __future__ import annotations
 
-import json
 from datetime import timedelta
 from typing import Any
 
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
+from src.server.database.drive.reads import fetch
 from src.server.database.pool import get_db_connection
 from src.server.services.store_multipart import extend_params, extend_sql
 
@@ -45,12 +45,6 @@ async def _one(sql: str, params: dict[str, Any], conn=None) -> dict[str, Any] | 
     async with get_db_connection(conn) as c, c.cursor(row_factory=dict_row) as cur:
         await cur.execute(sql, params)
         return await cur.fetchone()
-
-
-async def _all(sql: str, params: dict[str, Any]) -> list[dict[str, Any]]:
-    async with get_db_connection() as c, c.cursor(row_factory=dict_row) as cur:
-        await cur.execute(sql, params)
-        return list(await cur.fetchall())
 
 
 async def create(row: dict[str, Any], *, max_open: int) -> dict[str, Any]:
@@ -276,7 +270,7 @@ async def mark_cleaned(upload_id: str) -> None:
 
 async def expired(limit: int) -> list[dict[str, Any]]:
     """Open uploads past their deadline, ended as ``aborted`` here."""
-    return await _all(
+    return await fetch(
         "UPDATE drive_uploads SET state = 'aborted', updated_at = now() WHERE upload_id IN ("
         " SELECT upload_id FROM drive_uploads WHERE state = 'uploading'"
         " AND expires_at <= now() LIMIT %(limit)s)"
@@ -289,7 +283,7 @@ async def expired(limit: int) -> list[dict[str, Any]]:
 
 async def lapsed(limit: int) -> list[str]:
     """``verifying`` rows whose worker stopped renewing them."""
-    rows = await _all(
+    rows = await fetch(
         "SELECT upload_id::text AS upload_id FROM drive_uploads"
         " WHERE state = 'verifying' AND lease_until < now() LIMIT %(limit)s",
         {"limit": limit},
@@ -299,7 +293,7 @@ async def lapsed(limit: int) -> list[str]:
 
 async def uncleaned(limit: int) -> list[dict[str, Any]]:
     """Ended uploads whose store bytes are still to be removed."""
-    return await _all(
+    return await fetch(
         f"SELECT {_COLUMNS} FROM drive_uploads WHERE NOT cleaned"
         " AND state IN ('done', 'failed', 'aborted') LIMIT %(limit)s",
         {"limit": limit},
@@ -308,19 +302,9 @@ async def uncleaned(limit: int) -> list[dict[str, Any]]:
 
 async def prune(older_than: timedelta) -> int:
     """Forget ended, cleaned uploads long after anyone polls them."""
-    rows = await _all(
+    rows = await fetch(
         "DELETE FROM drive_uploads WHERE cleaned AND state IN ('done', 'failed', 'aborted')"
         " AND updated_at < now() - %(age)s RETURNING 1",
         {"age": older_than},
     )
     return len(rows)
-
-
-def actor_of(row: dict[str, Any]) -> dict[str, Any]:
-    actor = row["actor"]
-    return json.loads(actor) if isinstance(actor, str) else actor
-
-
-def report_of(row: dict[str, Any]) -> dict[str, Any] | None:
-    report = row.get("report")
-    return json.loads(report) if isinstance(report, str) else report

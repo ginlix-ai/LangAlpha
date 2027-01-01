@@ -46,6 +46,7 @@ import time
 from fastapi import APIRouter
 from fastapi.responses import StreamingResponse
 
+from src.server.app.status_stream import SSE_HEADERS
 from src.server.database.conversation import get_thread_lifecycle_rows
 from src.server.database.conversation.viewer_threads import shared_lifecycle_rows
 from src.server.database.runs.running_work import count_running
@@ -65,11 +66,6 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/v1/users/me", tags=["Thread lifecycle"])
 
-_SSE_HEADERS = {
-    "Cache-Control": "no-cache",
-    "X-Accel-Buffering": "no",
-    "Connection": "keep-alive",
-}
 _KEEPALIVE_S = 30.0
 _RECONCILE_S = 30.0
 _MAX_DURATION_S = 600.0
@@ -335,5 +331,5 @@ async def user_thread_events(x_user_id: CurrentUserId):
     return StreamingResponse(
         event_generator(),
         media_type="text/event-stream",
-        headers=_SSE_HEADERS,
+        headers=SSE_HEADERS,
     )

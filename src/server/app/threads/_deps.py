@@ -6,6 +6,8 @@ import os
 
 from fastapi import APIRouter
 
+from src.server.app.status_stream import SSE_HEADERS  # noqa: F401
+
 # Pinned to the pre-split module path so log routing/filtering keys keep working.
 logger = logging.getLogger("src.server.app.threads")
 
@@ -33,9 +35,3 @@ def _track_task(task: asyncio.Task) -> None:
 
 # Single router for all thread operations
 router = APIRouter(prefix="/api/v1/threads", tags=["Threads"])
-
-SSE_HEADERS = {
-    "Cache-Control": "no-cache",
-    "X-Accel-Buffering": "no",
-    "Connection": "keep-alive",
-}

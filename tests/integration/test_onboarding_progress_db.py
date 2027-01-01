@@ -77,14 +77,14 @@ async def test_the_row_follows_its_user_to_a_new_id_and_goes_with_them(patched_g
     """A legacy user with nothing else stored, since several older tables
     refuse a new id for a user they hold rows for."""
     from src.server.database.onboarding_progress import get_onboarding_progress, patch_onboarding_progress
-    from src.server.database.user import migrate_user_id
 
     user = "legacy-onboarding-135"
     moved = f"{user}-moved"
     async with patched_get_db_connection() as conn:
         await conn.execute("INSERT INTO users (user_id, email) VALUES (%s, %s)", (user, "legacy@example.com"))
     await patch_onboarding_progress(user, {"models": "langalpha_models"})
-    await migrate_user_id(user, moved)
+    async with patched_get_db_connection() as conn:
+        await conn.execute("UPDATE users SET user_id = %s WHERE user_id = %s", (moved, user))
     try:
         assert (await get_onboarding_progress(moved))["models"] == "langalpha_models"
         assert await get_onboarding_progress(user) is None

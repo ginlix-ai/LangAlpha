@@ -311,20 +311,6 @@ class TestFences:
         )
 
     @pytest.mark.asyncio
-    async def test_the_platform_secret_stamp_needs_exactly_one_authority(self, db):
-        with pytest.raises(ValueError, match="exactly one"):
-            await C.stamp_computer_platform_secret_version(
-                1, expected_provider_ref=None
-            )
-        with pytest.raises(ValueError, match="exactly one"):
-            await C.stamp_computer_platform_secret_version(
-                1,
-                computer_id=COMPUTER_ID,
-                workspace_id=WORKSPACE_ID,
-                expected_provider_ref=None,
-            )
-
-    @pytest.mark.asyncio
     async def test_the_activity_cooldown_is_the_predicate_not_the_caller(
         self, db, cursor
     ):

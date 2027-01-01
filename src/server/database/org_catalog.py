@@ -8,16 +8,14 @@ the caller's rights are rechecked against the rows the change commits with.
 
 from __future__ import annotations
 
-from base64 import urlsafe_b64decode, urlsafe_b64encode
 from collections.abc import AsyncIterator, Collection, Iterable
 from contextlib import asynccontextmanager
-from datetime import datetime
 from typing import Any
-from uuid import UUID
 
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
+from src.server.database.activity_events import decode_cursor, encode_cursor
 from src.server.database.pool import get_db_connection
 from src.server.database.user_skills import _LIVE_SCOPE as LIVE_SKILL_SCOPE
 from src.server.database.user_skills import _PLUGIN_JOIN, _SKILL_COLUMNS_JOINED, _row_to_dict
@@ -311,27 +309,6 @@ async def delivered_versions(
 # --- the console ----------------------------------------------------------------
 
 
-def decode_cursor(cursor: str | None) -> tuple[datetime, str] | None:
-    """The ``(published_at, item_id)`` keyset a cursor names. Malformed
-    raises, so a bad cursor is a 400 rather than the first page again."""
-    if not cursor:
-        return None
-    try:
-        raw = urlsafe_b64decode(cursor + "=" * (-len(cursor) % 4)).decode()
-        published, _, item_id = raw.partition("|")
-        stamp = datetime.fromisoformat(published)
-        if stamp.tzinfo is None:
-            raise ValueError("naive timestamp")
-        return stamp, str(UUID(item_id))
-    except (ValueError, UnicodeDecodeError) as exc:
-        raise ValueError("malformed cursor") from exc
-
-
-def _encode_cursor(row: dict[str, Any]) -> str:
-    raw = f"{row['published_at'].isoformat()}|{row['item_id']}"
-    return urlsafe_b64encode(raw.encode()).decode().rstrip("=")
-
-
 async def live_page(
     org_id: str, *, cursor: str | None = None, limit: int = CONSOLE_PAGE
 ) -> tuple[list[dict[str, Any]], str | None]:
@@ -362,7 +339,7 @@ async def live_page(
         rows = await cur.fetchall()
     more = len(rows) > limit
     rows = rows[:limit]
-    return rows, _encode_cursor(rows[-1]) if more else None
+    return rows, encode_cursor(rows[-1]["published_at"], rows[-1]["item_id"]) if more else None
 
 
 # --- writes ---------------------------------------------------------------------

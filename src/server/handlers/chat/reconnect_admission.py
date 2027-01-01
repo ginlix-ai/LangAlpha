@@ -20,11 +20,6 @@ from .run_stream_reader import stream_from_log
 logger = logging.getLogger("src.server.handlers.chat_handler")
 
 
-# ---------------------------------------------------------------------------
-# Reconnect to a running or completed agent workflow
-# ---------------------------------------------------------------------------
-
-
 async def _probe_stream(thread_id: str, run_id: str | None) -> bool | None:
     """Tri-state stream presence: True/False = confirmed, None = unknowable.
 
@@ -33,9 +28,6 @@ async def _probe_stream(thread_id: str, run_id: str | None) -> bool | None:
     a confirmed EXISTS=0, or when the deployment doesn't use Redis streams at
     all (then absence is permanent truth, not an outage).
     """
-    from src.server.services.runs.executor import (
-        LocalRunExecutor,
-    )
     from src.server.services.runs.stream_writer import stream_key
     from src.utils.cache.redis_cache import get_cache_client
 

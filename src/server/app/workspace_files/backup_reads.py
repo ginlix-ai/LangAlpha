@@ -43,6 +43,7 @@ from ._shared import (
     http_file_byte_range,
     http_file_bytes,
     http_file_text,
+    line_page,
 )
 
 
@@ -83,6 +84,17 @@ async def backup_paths_named(workspace_id: str, name: str) -> list[str]:
     return [f["path"] for f in file_tree if f["path"].rsplit("/", 1)[-1] == name]
 
 
+def _stored_path(path: str, work_dir: str, previous_dirs: Sequence[str]) -> str:
+    """The stored path *path* names: 400 when it names none, 404 when that
+    file is always hidden."""
+    normalized_path = normalize_requested_path(path, work_dir, previous_dirs)
+    if not normalized_path:
+        raise HTTPException(status_code=400, detail="File path is required")
+    if is_always_hidden_path(normalized_path):
+        raise HTTPException(status_code=404, detail="File not found")
+    return normalized_path
+
+
 async def read_from_backup(
     workspace_id: str,
     workspace: dict[str, Any],
@@ -93,11 +105,7 @@ async def read_from_backup(
     limit: int,
     unlimited: bool,
 ) -> dict[str, Any]:
-    normalized_path = normalize_requested_path(path, work_dir, previous_dirs)
-    if not normalized_path:
-        raise HTTPException(status_code=400, detail="File path is required")
-    if is_always_hidden_path(normalized_path):
-        raise HTTPException(status_code=404, detail="File not found")
+    normalized_path = _stored_path(path, work_dir, previous_dirs)
 
     # Parallel: fetch vault secrets + file content in one round-trip window
     vault_secrets, file_record = await asyncio.gather(
@@ -118,13 +126,7 @@ async def read_from_backup(
     # handed None.
     text_content = await http_file_text(file_record, user_id=workspace["user_id"])
     text_content = get_redactor().redact(text_content, vault_secrets=vault_secrets)
-    if unlimited:
-        content = text_content
-        truncated = False
-    else:
-        lines = text_content.splitlines()
-        content = "\n".join(lines[offset : offset + limit])
-        truncated = len(lines) > offset + limit
+    content, truncated = line_page(text_content, offset, limit, unlimited)
     mime = file_record.get("mime_type") or "text/plain"
 
     return {
@@ -190,11 +192,7 @@ async def download_from_backup(
     request: Request,
     disposition: str,
 ) -> Response:
-    normalized_path = normalize_requested_path(path, work_dir, previous_dirs)
-    if not normalized_path:
-        raise HTTPException(status_code=400, detail="File path is required")
-    if is_always_hidden_path(normalized_path):
-        raise HTTPException(status_code=404, detail="File not found")
+    normalized_path = _stored_path(path, work_dir, previous_dirs)
 
     if ranges is None:
         # Parallel: fetch vault secrets + file content in one round-trip window
@@ -239,9 +237,5 @@ async def download_from_backup(
 async def backup_download_link(
     workspace: dict[str, Any], path: str, work_dir: str, previous_dirs: Sequence[str]
 ) -> str | None:
-    normalized_path = normalize_requested_path(path, work_dir, previous_dirs)
-    if not normalized_path:
-        raise HTTPException(status_code=400, detail="File path is required")
-    if is_always_hidden_path(normalized_path):
-        raise HTTPException(status_code=404, detail="File not found")
+    normalized_path = _stored_path(path, work_dir, previous_dirs)
     return await mirror_download_link(workspace, normalized_path)

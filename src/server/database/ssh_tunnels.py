@@ -888,11 +888,7 @@ async def gateway_beat(tunnel_ids: Iterable[str]) -> Set[str]:
             return {row["tunnel_id"] for row in await cur.fetchall()}
 
 
-_ALL_DOWN = (
-    "UPDATE ssh_tunnels SET disconnected_at = NOW() "
-    "WHERE connected_at IS NOT NULL "
-    "AND (disconnected_at IS NULL OR connected_at > disconnected_at)"
-)
+_ALL_DOWN = f"UPDATE ssh_tunnels SET disconnected_at = NOW() WHERE {CONNECTED_SQL}"
 
 
 async def gateway_started() -> int:

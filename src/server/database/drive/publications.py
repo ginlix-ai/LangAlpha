@@ -266,7 +266,7 @@ async def live_entries(
     found = found[:limit]
     last = found[-1] if more and found else None
     return found, encode_cursor(
-        {"occurred_at": last["last_published_at"], "event_id": last["root_entry_id"]}
+        last["last_published_at"], last["root_entry_id"]
     ) if last else None
 
 
@@ -377,14 +377,6 @@ async def sources_differ(
         },
     )
     return {r["root"]: r["differs"] for r in found}
-
-
-async def source_differs(
-    space_id: str, root_entry_id: str, source_space_id: str, source_entry_id: str
-) -> bool | None:
-    """``sources_differ`` for one entry."""
-    found = await sources_differ(space_id, [(root_entry_id, source_space_id, source_entry_id)])
-    return found.get(str(uuid.UUID(root_entry_id)))
 
 
 # --- taking down what a shared workspace's change no longer lets be shared -------------

@@ -323,7 +323,7 @@ async def set_shared(thread_id: str, user_id: str, shared: bool) -> SetResult:
                         {"shared": shared, "user": user_id, "thread": thread_id},
                     )
                     if not shared and row["is_shared"]:
-                        link_off = _permissions(row["share_permissions"])
+                        link_off = share_permissions(row["share_permissions"])
                     if not shared:
                         # Nothing it fed stays published: owed with the flip,
                         # under this row's lock (``owe_takedown_of_thread``).
@@ -335,7 +335,8 @@ async def set_shared(thread_id: str, user_id: str, shared: bool) -> SetResult:
                 return outcome, await _visibility(cur, thread_id), link_off
 
 
-def _permissions(value: object) -> dict:
+def share_permissions(value: object) -> dict:
+    """What a thread's ``share_permissions`` column holds, as a dict."""
     if isinstance(value, str):
         value = json.loads(value)
     return value if isinstance(value, dict) else {}

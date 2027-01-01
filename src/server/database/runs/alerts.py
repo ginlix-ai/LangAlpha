@@ -134,7 +134,6 @@ class AlertTable:
     #: The types something here can deliver: the base's and the running packs'.
     running: frozenset[str]
     types: tuple[str, ...] = field(init=False)
-    running_types: tuple[str, ...] = field(init=False)
     #: Every alert type, and those that run, as an SQL list.
     types_sql: str = field(init=False)
     running_types_sql: str = field(init=False)
@@ -178,7 +177,6 @@ class AlertTable:
         }
         report_types = "hook_type IN " + sql_list((*REPORT_HOOK_TYPES, *types))
         put("types", types)
-        put("running_types", running)
         put("types_sql", sql_list(types))
         put("running_types_sql", sql_list(running))
         put(

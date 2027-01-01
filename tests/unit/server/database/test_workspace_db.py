@@ -727,24 +727,6 @@ async def test_batch_update_sort_order_empty(ws_mock_db, mock_cursor):
 
 
 @pytest.mark.asyncio
-async def test_get_workspaces_by_status(ws_mock_db, mock_cursor):
-    """get_workspaces_by_status filters by status and returns list."""
-    from src.server.database.workspace import get_workspaces_by_status
-
-    ws1 = _workspace_row(status="stopped")
-    mock_cursor.fetchall.return_value = [ws1]
-
-    result = await get_workspaces_by_status("stopped", limit=50)
-
-    assert len(result) == 1
-    sql = mock_cursor.execute.call_args[0][0]
-    assert "WHERE status = %s" in sql
-    params = mock_cursor.execute.call_args[0][1]
-    assert params[0] == "stopped"
-    assert params[1] == 50
-
-
-@pytest.mark.asyncio
 async def test_update_workspace_activity(ws_mock_db, mock_cursor):
     """update_workspace_activity uses conditional UPDATE (skip if <60s)."""
     from src.server.database.workspace import update_workspace_activity

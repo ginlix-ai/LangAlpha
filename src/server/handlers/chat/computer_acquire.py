@@ -235,12 +235,8 @@ async def _acquire_once(
         )
 
         try:
-
-            async def _wait_for_session():
-                return await asyncio.shield(session_task)
-
             state_waiter = asyncio.create_task(state_event.wait())
-            session_waiter = asyncio.create_task(_wait_for_session())
+            session_waiter = asyncio.shield(session_task)
             stop_waiter = asyncio.create_task(stopped.wait())
             try:
                 done, pending = await asyncio.wait(

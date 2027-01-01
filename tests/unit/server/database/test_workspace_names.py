@@ -8,7 +8,6 @@ from src.server.database.workspace_names import (
     WorkspaceNameInvalid,
     checked_workspace_name,
     copy_name,
-    first_free_name,
     candidate_dir_names,
     placeholder_dir_name,
     suffixed_name,
@@ -72,13 +71,6 @@ def test_a_suffix_survives_the_folders_byte_cut():
     name = "😀" * 64
     assert workspace_name_key(suffixed_name(name, " (copy)")) != workspace_name_key(name)
     assert copy_name(name, {workspace_name_key(name)}).endswith(" (copy)")
-    assert first_free_name(name, {workspace_name_key(name)}).endswith(" (2)")
-
-
-def test_the_first_free_name_counts_past_every_taken_one():
-    taken = {"research", "research (2)"}
-    assert first_free_name("Research", set()) == "Research"
-    assert first_free_name("Research", taken) == "Research (3)"
 
 
 def test_a_copy_is_named_copy_then_counts_on():

@@ -1,7 +1,5 @@
 """
 Sessions endpoint — active session stats.
-
-Moved from /api/v1/chat/sessions to /api/v1/sessions.
 """
 
 from fastapi import APIRouter

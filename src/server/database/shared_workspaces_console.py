@@ -3,13 +3,11 @@ time, newest first."""
 
 from __future__ import annotations
 
-from base64 import urlsafe_b64decode, urlsafe_b64encode
-from datetime import datetime
 from typing import Any, Optional
-from uuid import UUID
 
 from psycopg.rows import dict_row
 
+from src.server.database.activity_events import decode_cursor, encode_cursor
 from src.server.database.pool import get_db_connection
 from src.server.database.runs.lifecycle import live_runs_exist
 from src.server.database.shared_workspaces import SHARED_COLS
@@ -17,27 +15,6 @@ from src.server.utils.pg_sanitize import normalize_uuid
 
 CONSOLE_PAGE_SIZE = 25
 _CONSOLE_MAX_PAGE = 100
-
-
-def decode_console_cursor(cursor: Optional[str]) -> Optional[tuple[datetime, str]]:
-    """The ``(created_at, workspace_id)`` keyset a cursor names. Malformed
-    raises, so a bad cursor is a 400 rather than the first page again."""
-    if not cursor:
-        return None
-    try:
-        raw = urlsafe_b64decode(cursor + "=" * (-len(cursor) % 4)).decode()
-        created, _, workspace_id = raw.partition("|")
-        stamp = datetime.fromisoformat(created)
-        if stamp.tzinfo is None:
-            raise ValueError("naive timestamp")
-        return stamp, str(UUID(workspace_id))
-    except (ValueError, UnicodeDecodeError) as exc:
-        raise ValueError("malformed cursor") from exc
-
-
-def _console_cursor(row: dict[str, Any]) -> str:
-    raw = f"{row['created_at'].isoformat()}|{row['workspace_id']}"
-    return urlsafe_b64encode(raw.encode()).decode().rstrip("=")
 
 
 async def list_for_org(
@@ -54,7 +31,7 @@ async def list_for_org(
     limit = max(1, min(int(limit or CONSOLE_PAGE_SIZE), _CONSOLE_MAX_PAGE))
     params: dict[str, Any] = {"org": org_id, "limit": limit + 1}
     after = ""
-    keyset = decode_console_cursor(cursor)
+    keyset = decode_cursor(cursor)
     if keyset is not None:
         after = "AND (s.created_at, s.workspace_id) < (%(after_at)s, %(after_id)s::uuid)"
         params["after_at"], params["after_id"] = keyset
@@ -114,4 +91,4 @@ async def list_for_org(
                 by_workspace.setdefault(m.pop("workspace_id"), []).append(dict(m))
             for r in rows:
                 r["members"] = by_workspace.get(r["workspace_id"], [])
-    return rows, _console_cursor(rows[-1]) if more else None
+    return rows, encode_cursor(rows[-1]["created_at"], rows[-1]["workspace_id"]) if more else None

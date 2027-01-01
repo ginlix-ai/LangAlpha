@@ -37,20 +37,6 @@ def test_hook_jobs_imports_without_the_pool_module():
     assert "ok" in proc.stdout
 
 
-def test_outbox_still_re_exports_the_table():
-    """The split is invisible to call sites: every existing
-    ``from ...runs.outbox import build_finalize_jobs`` keeps resolving."""
-    from src.server.database.runs import hook_jobs, outbox
-
-    for name in (
-        "HookJob",
-        "UserFeedPayload",
-        "build_finalize_jobs",
-        "build_finalize_jobs_from_run_row",
-    ):
-        assert getattr(outbox, name) is getattr(hook_jobs, name)
-
-
 def test_runs_package_root_re_exports_only_the_pure_table():
     from src.server.database import runs
     from src.server.database.runs import hook_jobs

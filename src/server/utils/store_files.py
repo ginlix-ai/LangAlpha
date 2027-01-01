@@ -64,6 +64,15 @@ def validate_key(key: str) -> None:
         raise HTTPException(status_code=400, detail=f"Invalid key: {exc}") from exc
 
 
+async def _bounded(op: Awaitable[Any]) -> Any:
+    try:
+        return await asyncio.wait_for(op, timeout=STORE_OP_TIMEOUT_S)
+    except asyncio.TimeoutError as exc:
+        raise HTTPException(
+            status_code=504, detail="Long-term store timed out. Retry shortly."
+        ) from exc
+
+
 async def asearch(
     store: Any, namespace: tuple[str, ...], *, limit: int, offset: int
 ) -> list[Any]:
@@ -74,60 +83,24 @@ async def asearch(
     enough — sibling tiers must avoid being string prefixes of each other.
     See ``langgraph.store.postgres.base._namespace_to_text``.
     """
-    try:
-        return await asyncio.wait_for(
-            store.asearch(namespace, limit=limit, offset=offset),
-            timeout=STORE_OP_TIMEOUT_S,
-        )
-    except asyncio.TimeoutError as exc:
-        raise HTTPException(
-            status_code=504,
-            detail="Long-term store timed out. Retry shortly.",
-        ) from exc
+    return await _bounded(store.asearch(namespace, limit=limit, offset=offset))
 
 
 async def aget(store: Any, namespace: tuple[str, ...], key: str) -> Any:
     """store.aget with a bounded timeout. 504 if the store is slow."""
-    try:
-        return await asyncio.wait_for(
-            store.aget(namespace, key),
-            timeout=STORE_OP_TIMEOUT_S,
-        )
-    except asyncio.TimeoutError as exc:
-        raise HTTPException(
-            status_code=504,
-            detail="Long-term store timed out. Retry shortly.",
-        ) from exc
+    return await _bounded(store.aget(namespace, key))
 
 
 async def aput(
     store: Any, namespace: tuple[str, ...], key: str, value: Any
 ) -> None:
     """store.aput with a bounded timeout. 504 if the store is slow."""
-    try:
-        await asyncio.wait_for(
-            store.aput(namespace, key, value),
-            timeout=STORE_OP_TIMEOUT_S,
-        )
-    except asyncio.TimeoutError as exc:
-        raise HTTPException(
-            status_code=504,
-            detail="Long-term store timed out. Retry shortly.",
-        ) from exc
+    await _bounded(store.aput(namespace, key, value))
 
 
 async def adelete(store: Any, namespace: tuple[str, ...], key: str) -> None:
     """store.adelete with a bounded timeout. 504 if the store is slow."""
-    try:
-        await asyncio.wait_for(
-            store.adelete(namespace, key),
-            timeout=STORE_OP_TIMEOUT_S,
-        )
-    except asyncio.TimeoutError as exc:
-        raise HTTPException(
-            status_code=504,
-            detail="Long-term store timed out. Retry shortly.",
-        ) from exc
+    await _bounded(store.adelete(namespace, key))
 
 
 def text_value(content: str, was: Any = None) -> dict[str, Any]:

@@ -1022,8 +1022,8 @@ async def apply_consent_to_active_grants(connection_id: str, *, conn=None) -> in
     created right now holds no grant, appears in no enumeration, and its first
     sync is exactly the writer that has read the old consent and not yet
     committed. There is no later pass to correct it, since the version bump has
-    already gone out. Every grant sync takes this lock before its own
-    per-workspace one, so the order is fixed and no cycle can form.
+    already gone out. It is the only lock a grant sync takes, so no cycle can
+    form.
 
     ``conn`` joins the caller's transaction. The connect callback passes the one
     it wrote the connection row on, so the consent and the policy enforcing it

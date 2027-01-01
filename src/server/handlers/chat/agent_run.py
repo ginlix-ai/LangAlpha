@@ -386,9 +386,6 @@ async def astream_agent_workflow(
             )
         identity.refuse_other_roles(request)
 
-        # =====================================================================
-        # Admission gate
-        # =====================================================================
         # Per-thread asyncio.Lock that serializes the
         # ``wait_or_steer → start_run → start_run`` window.
         # Without this, two simultaneous cold POSTs on an idle thread both
@@ -549,10 +546,6 @@ async def astream_agent_workflow(
                 # A workspace bot's model is its editors', as the route's check reads it.
                 thread_id, config, fall_back=from_server or dispatched or identity.bot_conversation
             )
-
-            # =====================================================================
-            # Database Persistence Setup
-            # =====================================================================
 
             if comments.made_thread:
                 prior_thread = PriorThread()
@@ -916,10 +909,6 @@ async def astream_agent_workflow(
 
         await picks.after_admission(thread_id, user_id, workspace_id)
 
-        # =====================================================================
-        # Token and Tool Tracking
-        # =====================================================================
-
         token_callback, tool_tracker = init_tracking(thread_id)
         # Whatever servers are configured now, so calls left by one the
         # operator since turned off or removed are still charged; one indexed
@@ -941,10 +930,6 @@ async def astream_agent_workflow(
 
         _mark_phase("db_setup")
 
-        # =====================================================================
-        # Session and Graph Setup
-        # =====================================================================
-
         # Propagate fetch model override to tool context
         apply_fetch_override(config)
 
@@ -956,11 +941,6 @@ async def astream_agent_workflow(
         # the pre-steering stale-cancel hook. Reuse them — recomputing here
         # would race with a concurrent reconnect that could flip the state.
         #
-        # The branch below emits an early "Starting workspace..." SSE pair so
-        # the frontend can show a spinner instead of a silent wait. This is
-        # broader than the old `ws_status == "stopped"` check — it also fires
-        # on server-restart cold starts (workspace running in Daytona but no
-        # session in memory). The extra "starting/ready" SSE pair is harmless.
         # A cancel during the wait ends it here, on whichever worker the
         # cancel lands, rather than once the provider answers, and so does
         # this process's drain, which leaves the turn to the next process.
@@ -1338,10 +1318,6 @@ async def astream_agent_workflow(
             except Exception:
                 pass  # normalize_path is sync, can still throw
 
-        # =====================================================================
-        # LangSmith Tracing Configuration
-        # =====================================================================
-
         graph_config = build_graph_config(
             thread_id=thread_id,
             user_id=user_id,
@@ -1410,14 +1386,6 @@ async def astream_agent_workflow(
             and inputs.bot.shows_only_posts(query_type, request.platform),
         )
 
-        # =====================================================================
-        # Background Execution with Completion Callback
-        # =====================================================================
-
-        # ``manager`` was acquired at the top of this handler for the early
-        # steering-routing check; reuse it here. ``cancel_stale_workflow``
-        # already ran there so steering routed against live state.
-
         # Runs inside _finalize_run, before the terminal txn that records
         # what it captured.
         capture_artifacts = _artifact_hook(
@@ -1429,11 +1397,6 @@ async def astream_agent_workflow(
         # _finalize_run before this callback fires. A failure here is logged
         # by the caller and never changes the run's outcome.
         async def on_background_workflow_complete(task_info):
-            # Report-back moved to the hook outbox (1.7): finalize
-            # enqueues a durable report_back job, so a crash right here can
-            # no longer drop the dispatch. This callback keeps only
-            # best-effort sandbox housekeeping.
-
             # Post-completion sandbox housekeeping. Reconcile BEFORE the
             # backup — the reconcile mutates the skills ledger and dirs, and
             # the file backup should capture the converged state.
@@ -1665,8 +1628,6 @@ def _announced_model(name: str | None, effort: str | None = None) -> dict[str, s
     (``none`` is off), left out for a model with no levels."""
     if not name:
         return {}
-    from src.llms.llm import LLM
-
     entry = LLM.get_model_config().get_model_config(name) or {}
     named = {"model": name, "model_name": entry.get("display_name") or name}
     return {**named, "reasoning_effort": effort} if effort else named

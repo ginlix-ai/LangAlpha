@@ -6,7 +6,6 @@ personal one, as far as the workspace's managers allow
 holder's organization, as its visitors are (members of it only, never
 anyone)."""
 
-import json
 from datetime import datetime, timezone
 
 
@@ -24,6 +23,7 @@ from src.server.database.conversation import (
     get_thread_by_id,
     update_thread_sharing,
 )
+from src.server.database.conversation.thread_reach import share_permissions
 from src.server.database.shared_workspaces import is_holder
 from src.server.models.bot import conversation_bot_id
 from src.server.services import activity
@@ -49,15 +49,9 @@ from ._deps import router
 # =============================================================================
 
 
-def _perms(perms) -> dict:
-    if isinstance(perms, str):
-        perms = json.loads(perms)
-    return perms if isinstance(perms, dict) else {}
-
-
 def _share_flags(perms) -> dict[str, bool]:
     """What a link lets a visitor do, its yes-or-no permissions only."""
-    return {k: v for k, v in _perms(perms).items() if isinstance(v, bool)}
+    return {k: v for k, v in share_permissions(perms).items() if isinstance(v, bool)}
 
 
 def _record_share_change(
@@ -75,8 +69,8 @@ def _record_share_change(
     elif was_on and not is_on:
         action, detail = Action.THREAD_LINK_OFF, after
     elif is_on:
-        before_perms = _perms(thread.get("share_permissions"))
-        after_perms = _perms(updated.get("share_permissions"))
+        before_perms = share_permissions(thread.get("share_permissions"))
+        after_perms = share_permissions(updated.get("share_permissions"))
         before = _share_flags(before_perms)
         detail = {k: v for k, v in after.items() if before.get(k, False) != v}
         # The folder a link opens is a path, so only that it moved is kept.
@@ -129,7 +123,7 @@ async def update_thread_share(
         request.permissions.audience
         if request.permissions is not None
         and "audience" in request.permissions.model_fields_set
-        else thread_audience(_perms(thread.get("share_permissions")))
+        else thread_audience(share_permissions(thread.get("share_permissions")))
     )
     if chosen == ORGANIZATION:
         if request.permissions is not None and "audience" in request.permissions.model_fields_set:
@@ -144,9 +138,7 @@ async def update_thread_share(
         kwargs["shared_at"] = datetime.now(timezone.utc)
 
     # Merge permissions: start from existing, overlay provided fields
-    existing_perms = thread.get("share_permissions") or {}
-    if isinstance(existing_perms, str):
-        existing_perms = json.loads(existing_perms)
+    existing_perms = share_permissions(thread.get("share_permissions"))
 
     if request.permissions is not None:
         # ``exclude_unset``: a request that speaks only about the flags must not
@@ -164,16 +156,14 @@ async def update_thread_share(
     _record_share_change(x_user_id, thread_id, thread, updated)
 
     share_token = updated.get("share_token")
-    perms = updated.get("share_permissions") or {}
-    if isinstance(perms, str):
-        perms = json.loads(perms)
+    perms = share_permissions(updated.get("share_permissions"))
 
     return ThreadShareResponse(
         is_shared=updated["is_shared"],
         share_token=share_token if updated["is_shared"] else None,
         share_url=f"/s/{share_token}" if updated["is_shared"] and share_token else None,
-        permissions=SharePermissions(**(perms if isinstance(perms, dict) else {})),
-        audiences=await offered(owner_id, thread_audience(_perms(perms))),
+        permissions=SharePermissions(**perms),
+        audiences=await offered(owner_id, thread_audience(perms)),
     )
 
 
@@ -188,14 +178,12 @@ async def get_thread_share(thread_id: str, x_user_id: CurrentUserId):
 
     share_token = thread.get("share_token")
     is_shared = thread.get("is_shared", False)
-    perms = thread.get("share_permissions") or {}
-    if isinstance(perms, str):
-        perms = json.loads(perms)
+    perms = share_permissions(thread.get("share_permissions"))
 
     return ThreadShareResponse(
         is_shared=is_shared,
         share_token=share_token if is_shared else None,
         share_url=f"/s/{share_token}" if is_shared and share_token else None,
-        permissions=SharePermissions(**(perms if isinstance(perms, dict) else {})),
-        audiences=await offered(owner_id, thread_audience(_perms(perms))),
+        permissions=SharePermissions(**perms),
+        audiences=await offered(owner_id, thread_audience(perms)),
     )

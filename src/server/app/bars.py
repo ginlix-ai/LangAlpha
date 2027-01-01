@@ -36,7 +36,7 @@ from market_protocol.intervals import is_intraday_schema, legacy_for_schema
 from src.data_client.freshness import measure_daily
 from src.data_client.instrument_clock import clock_for
 from src.packs.finance.chart_freshness import measure_chart
-from src.server.services.cache._ohlcv_envelope import series_publisher
+from src.server.services.cache._ohlcv_envelope import _bar_time, series_publisher
 from src.server.services.cache.daily_cache_service import DailyCacheService
 from src.server.services.cache.intraday_cache_service import IntradayCacheService
 from src.server.dependencies.principal import DataReadUserId
@@ -78,11 +78,6 @@ def resolve_instrument(instrument: str, asset_class: Optional[AssetClass] = None
         return to_canonical(instrument, asset_class=asset_class)
     except ValueError:
         raise HTTPException(status_code=422, detail=f"Invalid instrument: {instrument!r}") from None
-
-
-def _bar_time(bar: dict[str, Any]) -> int:
-    """Bar anchor ms: ``ts_event`` (protocol) with legacy ``time`` fallback."""
-    return bar.get("ts_event") or bar.get("time") or 0
 
 
 def _period_start(right_edge: date, schema: str) -> date:

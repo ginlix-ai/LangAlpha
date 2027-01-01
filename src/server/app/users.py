@@ -208,6 +208,17 @@ async def _fill_missing_name(user_id: str, stored: str | None, sign_in: str | No
             await invalidate_user_profile_cache(user_id)
 
 
+async def _synced(user_id: str) -> UserWithPreferencesResponse:
+    result = await get_user_with_preferences(user_id)
+    if not result:
+        raise_not_found("User")
+    user_resp = UserResponse.model_validate(result["user"])
+    pref_resp = None
+    if result.get("preferences"):
+        pref_resp = UserPreferencesResponse.model_validate(result["preferences"])
+    return UserWithPreferencesResponse(user=user_resp, preferences=pref_resp)
+
+
 @router.post("/auth/sync", response_model=UserWithPreferencesResponse)
 @handle_api_exceptions("sync user", logger)
 async def sync_user(
@@ -280,26 +291,12 @@ async def sync_user(
         if updates:
             await db_update_user(user_id=user_id, **updates)
 
-        result = await get_user_with_preferences(user_id)
-        if not result:
-            raise_not_found("User")
-        user_resp = UserResponse.model_validate(result["user"])
-        pref_resp = None
-        if result.get("preferences"):
-            pref_resp = UserPreferencesResponse.model_validate(result["preferences"])
-        return UserWithPreferencesResponse(user=user_resp, preferences=pref_resp)
+        return await _synced(user_id)
 
     # 2. A pre-sign-in account registered under the token's email?
     if email and (claimed := await claim_legacy_user(email, user_id, auth_provider)):
         await _fill_missing_name(user_id, claimed.get("name"), body.name)
-        result = await get_user_with_preferences(user_id)
-        if not result:
-            raise_not_found("User")
-        user_resp = UserResponse.model_validate(result["user"])
-        pref_resp = None
-        if result.get("preferences"):
-            pref_resp = UserPreferencesResponse.model_validate(result["preferences"])
-        return UserWithPreferencesResponse(user=user_resp, preferences=pref_resp)
+        return await _synced(user_id)
 
     # 3. Brand-new user. `locale` is left NULL — only set when the user
     # explicitly picks a language in Settings. The frontend detector handles
@@ -1015,7 +1012,6 @@ async def upload_avatar(
     # Validate file type
     allowed_types = {"image/jpeg", "image/png", "image/gif", "image/webp"}
     if file.content_type not in allowed_types:
-        from fastapi import HTTPException
         raise HTTPException(status_code=400, detail=f"Invalid file type: {file.content_type}")
 
     content = await read_capped(file, MAX_UPLOAD_SIZE)
@@ -1028,7 +1024,6 @@ async def upload_avatar(
     # the event loop during the network round-trip to object storage.
     success = await asyncio.to_thread(upload_bytes, key, content, content_type=file.content_type)
     if not success:
-        from fastapi import HTTPException
         raise HTTPException(status_code=500, detail="Failed to upload avatar")
 
     avatar_url = get_public_url(key)

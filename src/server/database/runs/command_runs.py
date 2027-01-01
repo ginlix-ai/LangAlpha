@@ -717,19 +717,6 @@ async def stamp_delivered(command_ids: Sequence[str]) -> List[str]:
             return [str(r["command_id"]) for r in await cur.fetchall()]
 
 
-async def get_command(command_id: str) -> Optional[Dict[str, Any]]:
-    """One command's whole row, its MCP trace included, and ``reported``."""
-    async with pool.get_db_connection() as conn:
-        async with conn.cursor(row_factory=dict_row) as cur:
-            await cur.execute(
-                f"SELECT c.*, {_REPORTED_SQL} AS reported FROM command_runs c"
-                " WHERE c.command_id = %s",
-                (command_id,),
-            )
-            row = await cur.fetchone()
-            return dict(row) if row else None
-
-
 async def get_thread_command(
     thread_id: str, command_id: str, *, with_trace: bool = False
 ) -> Optional[Dict[str, Any]]:

@@ -145,39 +145,33 @@ async def _fetch_link(cur) -> Optional[ShareLink]:
     return _link(record) if record else None
 
 
-async def _insert_or_select(
-    insert_sql: str, insert_params: tuple, select_sql: str, select_params: tuple
-) -> ShareLink:
-    """The inserted row, or the one a racing writer committed first.
+async def ensure_app_link(workspace_id: str, port: int) -> ShareLink:
+    """The app's one link, as it stands; see ``describe_app_link`` to rename it.
 
     The INSERT is ON CONFLICT DO NOTHING against the item's unique index, so
     two writers for the same item both land on one row and one code.
     """
     async with get_db_connection() as conn:
         async with conn.cursor(row_factory=dict_row) as cur:
-            await cur.execute(insert_sql, insert_params)
-            created = await _fetch_link(cur)
-            if created is not None:
-                return created
-            await cur.execute(select_sql, select_params)
-            existing = await _fetch_link(cur)
-    if existing is None:
+            await cur.execute(
+                "INSERT INTO share_links AS l (code, workspace_id, kind, port) "
+                "VALUES (%s, %s, 'app', %s) "
+                "ON CONFLICT (workspace_id, port) WHERE kind = 'app' DO NOTHING "
+                f"RETURNING {_COLUMNS}",
+                (mint_share_code(), workspace_id, port),
+            )
+            link = await _fetch_link(cur)
+            if link is None:
+                # A racing writer committed first.
+                await cur.execute(
+                    f"SELECT {_COLUMNS} FROM share_links l "
+                    "WHERE l.workspace_id = %s AND l.kind = 'app' AND l.port = %s",
+                    (workspace_id, port),
+                )
+                link = await _fetch_link(cur)
+    if link is None:
         raise RuntimeError("share link vanished between insert and read")
-    return existing
-
-
-async def ensure_app_link(workspace_id: str, port: int) -> ShareLink:
-    """The app's one link, as it stands; see ``describe_app_link`` to rename it."""
-    return await _insert_or_select(
-        "INSERT INTO share_links AS l (code, workspace_id, kind, port) "
-        "VALUES (%s, %s, 'app', %s) "
-        "ON CONFLICT (workspace_id, port) WHERE kind = 'app' DO NOTHING "
-        f"RETURNING {_COLUMNS}",
-        (mint_share_code(), workspace_id, port),
-        f"SELECT {_COLUMNS} FROM share_links l "
-        "WHERE l.workspace_id = %s AND l.kind = 'app' AND l.port = %s",
-        (workspace_id, port),
-    )
+    return link
 
 
 async def describe_app_link(

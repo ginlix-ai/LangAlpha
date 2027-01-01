@@ -818,26 +818,10 @@ async def _get_live_sandbox(workspace_id: str, workspace: dict) -> Any | None:
 
 def _settled_and_fresh(row: dict[str, Any]) -> bool:
     """Debounce acceptance: a still-pending probe is never worth returning."""
-    return row.get("status") != "pending" and _is_fresh(row.get("discovered_at"))
-
-
-def _is_fresh(discovered_at: Any) -> bool:
-    """True if ``discovered_at`` (ISO string or datetime) is within the debounce."""
-    if not discovered_at:
+    if row.get("status") == "pending":
         return False
-    if isinstance(discovered_at, str):
-        try:
-            dt = datetime.fromisoformat(discovered_at)
-        except ValueError:
-            return False
-    elif isinstance(discovered_at, datetime):
-        dt = discovered_at
-    else:
-        return False
-    if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=timezone.utc)
-    age = (datetime.now(timezone.utc) - dt).total_seconds()
-    return age < _DISCOVER_DEBOUNCE_SECONDS
+    age = datetime.now(timezone.utc) - datetime.fromisoformat(row["discovered_at"])
+    return age.total_seconds() < _DISCOVER_DEBOUNCE_SECONDS
 
 
 def _discovery_status(raw: Any) -> str:

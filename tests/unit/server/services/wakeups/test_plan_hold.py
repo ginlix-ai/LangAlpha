@@ -81,7 +81,7 @@ def refused(monkeypatch):
     )
     monkeypatch.setattr(notify_turn, "post_notification_turn", post)
     hold = AsyncMock(return_value=True)
-    monkeypatch.setattr(outbox_alerts_db, "hold_alert_for_plan", hold)
+    monkeypatch.setattr(outbox_alerts_db, "exhaust_alert", hold)
     return hold
 
 
@@ -144,9 +144,7 @@ async def test_a_held_wake_that_came_due_gets_a_fresh_wake_s_retries(
     # retried under backoff rather than held for the thread's next turn,
     # however many tries it took before the hold.
     ended = AsyncMock(return_value=True)
-    exhaust = AsyncMock(return_value=True)
     monkeypatch.setattr(outbox_alerts_db, "end_plan_hold", ended)
-    monkeypatch.setattr(outbox_alerts_db, "exhaust_alert", exhaust)
 
     async def capped(**kw):
         return "cap", None
@@ -159,7 +157,7 @@ async def test_a_held_wake_that_came_due_gets_a_fresh_wake_s_retries(
     with pytest.raises(RuntimeError, match="not admitted"):
         await delivery._deliver(wake)
     ended.assert_awaited_once_with(HELD["hook_outbox_id"], attempts=attempts)
-    exhaust.assert_not_awaited()
+    refused.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -170,11 +168,9 @@ async def test_a_wake_with_no_room_for_another_claude_code_turn_asks_again_by_th
     # nothing on this one, so it is neither held for this thread's next turn
     # nor spent at its attempts ceiling.
     room = AsyncMock(return_value=True)
-    exhaust = AsyncMock(return_value=True)
     unfreeze = AsyncMock()
     rider = {**JOB, "hook_outbox_id": "88888888-8888-8888-8888-888888888888"}
     monkeypatch.setattr(outbox_alerts_db, "wait_for_room", room)
-    monkeypatch.setattr(outbox_alerts_db, "exhaust_alert", exhaust)
     monkeypatch.setattr(riders_db, "gather_wakeup_riders", AsyncMock(return_value=[rider]))
     monkeypatch.setattr(riders_db, "unfreeze_wakeup_riders", unfreeze)
 
@@ -191,7 +187,6 @@ async def test_a_wake_with_no_room_for_another_claude_code_turn_asks_again_by_th
     room.assert_awaited_once_with(JOB["hook_outbox_id"], attempts=MAX_ATTEMPTS, wait_s=notify_turn.TURN_ROOM_WAIT_S)
     unfreeze.assert_awaited_once_with(JOB["hook_outbox_id"], attempts=MAX_ATTEMPTS)
     assert wake.riders == []
-    exhaust.assert_not_awaited()
     refused.assert_not_awaited()
 
 
@@ -200,9 +195,7 @@ async def test_a_suspended_accounts_wake_asks_again_each_hour_still_owed(monkeyp
     """Not held for the thread's next turn, which a suspended account cannot
     start: a reinstated account wakes as it would have, within the hour."""
     room = AsyncMock(return_value=True)
-    exhaust = AsyncMock(return_value=True)
     monkeypatch.setattr(outbox_alerts_db, "wait_for_room", room)
-    monkeypatch.setattr(outbox_alerts_db, "exhaust_alert", exhaust)
     monkeypatch.setattr(riders_db, "gather_wakeup_riders", AsyncMock(return_value=[]))
 
     async def suspended(**kw):
@@ -219,7 +212,6 @@ async def test_a_suspended_accounts_wake_asks_again_each_hour_still_owed(monkeyp
         JOB["hook_outbox_id"], attempts=MAX_ATTEMPTS, wait_s=notify_turn.SUSPENDED_WAIT_S
     )
     assert notify_turn.SUSPENDED_WAIT_S == 3600
-    exhaust.assert_not_awaited()
     refused.assert_not_awaited()
 
 

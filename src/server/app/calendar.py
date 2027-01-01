@@ -92,8 +92,6 @@ async def get_economic_calendar(
         finally:
             await fmp_client.close()
 
-    except HTTPException:
-        raise
     except Exception as e:
         logger.error("Error fetching economic calendar: %s", e)
         raise upstream_failure("the economic calendar")
@@ -142,8 +140,6 @@ async def get_earnings_calendar(
         finally:
             await fmp_client.close()
 
-    except HTTPException:
-        raise
     except Exception as e:
         logger.error("Error fetching earnings calendar: %s", e)
         raise upstream_failure("the earnings calendar")

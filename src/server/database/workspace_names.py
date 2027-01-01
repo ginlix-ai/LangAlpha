@@ -185,16 +185,3 @@ def copy_name(name: str, taken_keys: Iterable[str]) -> str:
         if workspace_name_key(candidate) not in taken:
             return candidate
         n += 1
-
-
-def first_free_name(name: str, taken_keys: Iterable[str], *, pattern: str = " ({n})") -> str:
-    """``name`` if free, else the first ``name (2)``-style spelling nobody holds."""
-    taken = set(taken_keys)
-    if workspace_name_key(name) not in taken:
-        return name
-    n = 2
-    while True:
-        candidate = suffixed_name(name, pattern.format(n=n))
-        if workspace_name_key(candidate) not in taken:
-            return candidate
-        n += 1

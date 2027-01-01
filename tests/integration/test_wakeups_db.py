@@ -373,8 +373,8 @@ async def test_a_wake_the_claude_plan_refused_waits_for_the_reset_then_comes_due
     reset = (datetime.now(timezone.utc) + timedelta(hours=2)).replace(microsecond=0)
     hold = {"reset_at": reset.isoformat(), "window": "five_hour"}
 
-    assert not await outbox_alerts.hold_alert_for_plan(head_id, attempts=attempts + 1, plan_hold=hold)
-    assert await outbox_alerts.hold_alert_for_plan(head_id, attempts=attempts, plan_hold=hold)
+    assert not await outbox_alerts.exhaust_alert(head_id, attempts=attempts + 1, plan_hold=hold)
+    assert await outbox_alerts.exhaust_alert(head_id, attempts=attempts, plan_hold=hold)
 
     async def jobs():
         cur = await db_conn.execute(
@@ -477,7 +477,7 @@ async def test_the_close_sweep_makes_a_wake_held_for_the_plan_due_on_an_archived
     ]
     reset = datetime.now(timezone.utc) + timedelta(days=3)
     hold = {"reset_at": reset.isoformat(), "window": "seven_day", "known": True}
-    assert await outbox_alerts.hold_alert_for_plan(str(head["hook_outbox_id"]), attempts=head["attempts"], plan_hold=hold)
+    assert await outbox_alerts.exhaust_alert(str(head["hook_outbox_id"]), attempts=head["attempts"], plan_hold=hold)
     await db_conn.execute(
         "UPDATE conversation_threads SET archived_at = NOW() WHERE conversation_thread_id = %s",
         (thread.id,),
@@ -705,7 +705,7 @@ async def test_a_full_rider_batch_leaves_the_excluded_fill_owed(thread, db_conn)
     excluded = riders[-1]
     reset = datetime.now(timezone.utc) + timedelta(hours=2)
     hold = {"reset_at": reset.isoformat(), "window": "five_hour"}
-    assert await outbox_alerts.hold_alert_for_plan(head_id, attempts=attempts, plan_hold=hold)
+    assert await outbox_alerts.exhaust_alert(head_id, attempts=attempts, plan_hold=hold)
 
     await _fill(db_conn, attempt, 100, final=True)
     fresh = await _claim_notice(thread)

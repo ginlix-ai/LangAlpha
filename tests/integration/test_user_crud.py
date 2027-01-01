@@ -450,38 +450,6 @@ class TestUpdateUser:
         assert updated is not None
         assert updated["onboarding_completed"] is True
 
-    async def test_upsert_user_creates_if_missing(
-        self, patched_get_db_connection
-    ):
-        from src.server.database.user import get_user, upsert_user
-
-        result = await upsert_user(
-            user_id="upsert-new-user",
-            email="upsert@example.com",
-            name="Upsert User",
-        )
-
-        assert result["user_id"] == "upsert-new-user"
-        assert result["email"] == "upsert@example.com"
-
-        # Should be retrievable
-        fetched = await get_user("upsert-new-user")
-        assert fetched is not None
-
-    async def test_upsert_user_updates_if_exists(
-        self, seed_user, patched_get_db_connection
-    ):
-        from src.server.database.user import upsert_user
-
-        result = await upsert_user(
-            user_id=seed_user["user_id"],
-            name="Upserted Name",
-        )
-
-        assert result["name"] == "Upserted Name"
-        # Email should be preserved (COALESCE)
-        assert result["email"] == "test@example.com"
-
 
 class TestUserPreferences:
     """Test user preferences CRUD."""

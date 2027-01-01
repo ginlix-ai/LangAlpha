@@ -21,6 +21,7 @@ from psycopg.types.json import Jsonb
 
 from src.server.database import conversation as qr_db
 from src.server.database.conversation._sql import current_handle_join
+from src.server.database.conversation.errors import _unique_violation_constraint as _violated_constraint
 from src.server.database import pool
 from src.server.database import bot_chat_messages
 from src.server.database import thread_transcripts as tt_db
@@ -28,11 +29,9 @@ from src.server.database.runs import resume_input
 from src.server.database.runs import subagent_repair
 from src.server.database.runs import subagent_runs as sr_db
 from src.server.services import pending_work
+from src.server.database.runs.hook_jobs import build_finalize_jobs_from_run_row
 from src.server.database.runs.notification_parking import release_deferred_notifications
-from src.server.database.runs.outbox import (
-    build_finalize_jobs_from_run_row,
-    enqueue_hooks,
-)
+from src.server.database.runs.outbox import enqueue_hooks
 from src.server.database.runs.report_holds import drop_reported_messages, unhold_run_reports
 from src.server.database.runs.steers import (
     cancel_run_steers,
@@ -283,11 +282,6 @@ async def allocate_turn_index(conn, thread_id: str) -> int:
         )
         row = await cur.fetchone()
         return row["next_turn"]
-
-
-def _violated_constraint(exc: Exception) -> Optional[str]:
-    diag = getattr(exc, "diag", None)
-    return getattr(diag, "constraint_name", None) if diag else None
 
 
 async def _run_by_request_key(conn, request_key: str) -> Optional[Dict[str, Any]]:
@@ -708,10 +702,6 @@ async def start_run(
             "uq_responses_request_key",
             "uq_responses_thread_turn_attempt",
             "uq_responses_retry_of",
-            # Legacy (thread, turn_index) uniqueness — exists only in the
-            # 017→018 expand/contract window; a retry tripping it degrades to
-            # a clean conflict instead of an unclassified re-raise.
-            "unique_turn_index_per_thread_response",
         ):
             raise
 
@@ -946,7 +936,6 @@ async def finalize_run(
                     conversation_thread_id=thread_id,
                     turn_index=run_row["turn_index"],
                     provenance=record.provenance,
-                    strict=True,
                     lanes=(MAIN_PROVENANCE_LANE,),
                 )
 
@@ -1703,54 +1692,42 @@ async def get_continued_runs(thread_id: str, run_id: str) -> List[str]:
     return chain[::-1]
 
 
+async def _run_column(run_ids: List[str], column: str) -> Dict[str, Any]:
+    """run_id -> ``column``, for the ids that HAVE a row."""
+    normalized = [nid for nid in (normalize_uuid(r) for r in run_ids) if nid]
+    if not normalized:
+        return {}
+    async with pool.get_db_connection() as conn:
+        async with conn.cursor(row_factory=dict_row) as cur:
+            await cur.execute(
+                f"""
+                SELECT conversation_response_id, {column}
+                FROM conversation_responses
+                WHERE conversation_response_id = ANY(%s)
+                """,
+                (normalized,),
+            )
+            return {
+                str(r["conversation_response_id"]): r[column] for r in await cur.fetchall()
+            }
+
+
 async def get_run_statuses(run_ids: List[str]) -> Dict[str, str]:
     """run_id -> status, for the ids that HAVE a row.
 
-    Absence means the row does not exist — load-bearing for the retention
+    Absence means the row does not exist, which matters to the retention
     sweeper, which treats a missing root run as garbage. That inference is
     only sound because the row is inserted before the run's first XADD.
     Non-UUID ids are dropped pre-bind so one malformed key can't 22P02 the
     whole batch.
     """
-    normalized = [nid for nid in (normalize_uuid(r) for r in run_ids) if nid]
-    if not normalized:
-        return {}
-    async with pool.get_db_connection() as conn:
-        async with conn.cursor(row_factory=dict_row) as cur:
-            await cur.execute(
-                """
-                SELECT conversation_response_id, status
-                FROM conversation_responses
-                WHERE conversation_response_id = ANY(%s)
-                """,
-                (normalized,),
-            )
-            rows = await cur.fetchall()
-            return {
-                str(r["conversation_response_id"]): str(r["status"]) for r in rows
-            }
+    return {k: str(v) for k, v in (await _run_column(run_ids, "status")).items()}
 
 
 async def get_run_seqs(run_ids: List[str]) -> Dict[str, int]:
     """run_id -> run_seq, for the ids that HAVE a row; orders runs a caller
     gathered from more than one source."""
-    normalized = [nid for nid in (normalize_uuid(r) for r in run_ids) if nid]
-    if not normalized:
-        return {}
-    async with pool.get_db_connection() as conn:
-        async with conn.cursor(row_factory=dict_row) as cur:
-            await cur.execute(
-                """
-                SELECT conversation_response_id, run_seq
-                FROM conversation_responses
-                WHERE conversation_response_id = ANY(%s)
-                """,
-                (normalized,),
-            )
-            rows = await cur.fetchall()
-            return {
-                str(r["conversation_response_id"]): int(r["run_seq"]) for r in rows
-            }
+    return {k: int(v) for k, v in (await _run_column(run_ids, "run_seq")).items()}
 
 
 async def pointer_pinned_by_fork(
