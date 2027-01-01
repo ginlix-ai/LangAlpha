@@ -462,3 +462,13 @@ def test_a_config_file_naming_a_renamed_setting_is_refused(monkeypatch):
         substitute_env_vars("${PUBLIC_API_BASE_URL}/mcp/data/prices")
     with pytest.raises(RenamedSettingError):
         substitute_env_vars("$AUTH_SERVICE_URL")
+
+
+def test_an_unset_variable_stays_as_written_in_either_spelling(monkeypatch):
+    monkeypatch.delenv("ecretpw", raising=False)
+    monkeypatch.setenv("DB_PASSWORD_X", "$ecretpw")
+    assert substitute_env_vars("$ecretpw") == "$ecretpw"
+    assert substitute_env_vars("${ecretpw}") == "${ecretpw}"
+    # A value that itself starts with a dollar sign keeps it.
+    assert substitute_env_vars("${DB_PASSWORD_X}") == "$ecretpw"
+    assert substitute_env_vars("$DB_PASSWORD_X") == "$ecretpw"
