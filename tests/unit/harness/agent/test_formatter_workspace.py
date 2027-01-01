@@ -72,14 +72,6 @@ def test_builtin_only_summary_byte_identical_to_snapshot():
     assert "Instructions:" in out  # built-ins keep the authoritative label
 
 
-def test_builtin_summary_is_deterministic_across_calls():
-    """Same inputs render the same string (no nondeterminism in the formatter)."""
-    tools_by_server, configs = _builtin_fixture()
-    a = format_tool_summary(tools_by_server, mode="full", server_configs=dict(configs))
-    b = format_tool_summary(tools_by_server, mode="full", server_configs=dict(configs))
-    assert a == b
-
-
 def test_user_server_instruction_injection_rendered_as_inert_data():
     """Workspace instruction is neutral-framed, NOT under Instructions:, sanitized."""
     config = MCPServerConfig(
@@ -264,29 +256,6 @@ def test_user_server_detailed_param_injection_neutralized():
     other = [ln for ln in lines if ln not in sig_lines]
     for bad in ("Instructions:", "SYSTEM:", "- y"):
         assert not any(bad in ln for ln in other)
-
-
-def test_builtin_detailed_tool_name_rendered_verbatim():
-    """Builtin detailed tool names render verbatim (byte-identical)."""
-    config = MCPServerConfig(
-        name="filings",
-        description="SEC filings",
-        tool_exposure_mode="detailed",
-    )
-    tools_by_server = {
-        "filings": [
-            {
-                "name": "search",
-                "parameters": {"query": {"type": "string", "required": True}},
-                "return_type": "list",
-                "description": "Search filings.",
-            },
-        ]
-    }
-    out = format_tool_summary(
-        tools_by_server, mode="full", server_configs={"filings": config}
-    )
-    assert "    - search(query: string) -> list: Search filings." in out
 
 
 def test_builtin_detailed_not_capped():

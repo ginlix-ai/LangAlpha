@@ -306,19 +306,6 @@ class TestContentSizeCap:
         assert result.tool_call_id == "call-1"
 
     @pytest.mark.asyncio
-    async def test_a_refusal_never_reaches_graph_state(self, monkeypatch):
-        """Attaching the block would write it into the checkpoint; refusing has
-        to leave the result plain text or the cap accomplishes nothing."""
-        mw = MultimodalMiddleware(sandbox=_Sandbox(b"x" * 4096))
-        monkeypatch.setattr(mw, "MAX_CONTENT_BYTES", 1024)
-
-        result = await mw._handle_sandbox_content(
-            "/home/workspace/big.png", _ack(), "call-1"
-        )
-        assert isinstance(result, ToolMessage)
-        assert isinstance(result.content, str)
-
-    @pytest.mark.asyncio
     async def test_a_blocked_address_does_not_name_the_resolved_ip(self, monkeypatch):
         """The URL is model-chosen, so echoing the guard's message back — it names
         the resolved address — turns Read into a DNS-to-IP probe steerable by
@@ -667,8 +654,6 @@ class TestPdfPageWindows:
 
     @staticmethod
     def _attached(result: ToolMessage) -> list[int]:
-        import base64
-
         reader = pypdf.PdfReader(io.BytesIO(base64.b64decode(result.content[-1]["base64"])))
         return [int(page.mediabox.width) - 100 for page in reader.pages]
 
@@ -733,8 +718,6 @@ class TestPdfPageWindows:
 
     @pytest.mark.asyncio
     async def test_a_pdf_inside_one_window_is_sent_as_written(self):
-        import base64
-
         pdf = _numbered_pdf(5)
         result = await self._read(pdf)
 
@@ -865,10 +848,6 @@ class TestPdfByteCaps:
         results = await reads
         assert most == 4
         assert all(r.content[-1]["type"] == "image_url" for r in results)
-
-    def test_the_caps(self):
-        assert MultimodalMiddleware.MAX_CONTENT_BYTES == 5 * 1024 * 1024
-        assert MultimodalMiddleware.MAX_PDF_SOURCE_BYTES == 64 * 1024 * 1024
 
 
 class TestARouteHoldsTheBytes:

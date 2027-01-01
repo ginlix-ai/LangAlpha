@@ -49,11 +49,6 @@ def _config(thread_id: str = "test-thread") -> dict:
     return {"configurable": {"thread_id": thread_id}}
 
 
-# ---------------------------------------------------------------------------
-# _pending_steer_senders
-# ---------------------------------------------------------------------------
-
-
 class TestPendingSteerSenders:
     """Tests for _pending_steer_senders helper."""
 
@@ -105,11 +100,6 @@ class TestPendingSteerSenders:
             new=AsyncMock(return_value=checker),
         ):
             assert await orch._pending_steer_senders(_config()) == []
-
-
-# ---------------------------------------------------------------------------
-# _reinvoke_for_steering
-# ---------------------------------------------------------------------------
 
 
 class TestReinvokeForSteering:
@@ -317,11 +307,6 @@ class TestAinvokeGapD:
         # ainvoke called twice (initial + re-invocation)
         assert agent.ainvoke.await_count == 2
         agent.aupdate_state.assert_awaited_once()
-
-
-# ---------------------------------------------------------------------------
-# max_iterations guard
-# ---------------------------------------------------------------------------
 
 
 class TestMaxIterationsGuard:

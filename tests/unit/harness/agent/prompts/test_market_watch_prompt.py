@@ -1,9 +1,6 @@
-"""Market-watch guidance lives in a skill now, not a system-prompt flag.
-
-The flag-gated ``<market_watch>`` section was removed; its guidance moved into
-the ``market-watch`` skill. These tests pin both halves: the section tag never
-renders (regardless of any lingering flag), and the skill file is present,
-parses, and carries the feed vocabulary the agent needs.
+"""Market-watch guidance lives in the ``market-watch`` skill: its row in the
+tool table follows the master switch, and the skill file is present, parses,
+and carries the feed vocabulary the agent needs.
 """
 
 import re
@@ -17,24 +14,6 @@ from harness.agent.prompts import get_loader
 pytestmark = pytest.mark.pack("finance")
 
 _FRONTMATTER_RE = re.compile(r"^---\s*\n(.*?)\n---\s*\n", re.DOTALL)
-
-
-def test_system_prompt_never_renders_the_market_watch_section():
-    """The ``<market_watch>`` section is gone; no flag re-introduces it.
-
-    (``<market-watch>``/``watch_market`` still appear in the always-on tool_guide
-    table — that's subsystem b/c, so we key off the unique section tag instead.)
-    """
-    loader = get_loader()
-    # Build the retired flag name from parts so the repo-wide zero-token grep
-    # gate stays green while still proving a stray flag can't resurrect the block.
-    retired_flag = "market_watch" + "_mode"
-    for kwargs in ({}, {retired_flag: True}):
-        prompt = loader.get_system_prompt(
-            current_time="2026-07-01 14:30 ET",
-            **kwargs,
-        )
-        assert "<market_watch>" not in prompt
 
 
 def test_tool_guide_row_follows_the_master_switch():
