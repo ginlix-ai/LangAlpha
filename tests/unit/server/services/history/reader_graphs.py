@@ -8,6 +8,7 @@ from types import SimpleNamespace
 
 from langchain_core.messages import AIMessage, HumanMessage
 from langgraph.graph import START, StateGraph
+from langgraph.types import interrupt
 
 from harness.agent.state import DeltaAgentState
 
@@ -28,6 +29,29 @@ def _echo_graph(checkpointer):
         StateGraph(DeltaAgentState)
         .add_node("agent", agent)
         .add_edge(START, "agent")
+        .compile(checkpointer=checkpointer)
+    )
+
+
+def _ask_then_reply_graph(checkpointer, *, asks=True):
+    """``ask`` waits on the user, ``reply`` follows. ``asks=False`` is another
+    agent holding the same node, one that runs without asking."""
+
+    def ask(state):
+        if not asks:
+            return {"messages": [AIMessage(content="refused", id="ai-refused")]}
+        answer = interrupt({"action_requests": [{"description": "go?"}]})
+        return {"messages": [AIMessage(content=f"asked: {answer}", id="ai-asked")]}
+
+    def reply(state):
+        return {"messages": [AIMessage(content="reply", id=f"ai-{len(state['messages'])}")]}
+
+    return (
+        StateGraph(DeltaAgentState)
+        .add_node("ask", ask)
+        .add_node("reply", reply)
+        .add_edge(START, "ask")
+        .add_edge("ask", "reply")
         .compile(checkpointer=checkpointer)
     )
 

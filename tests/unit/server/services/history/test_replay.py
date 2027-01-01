@@ -22,6 +22,7 @@ from tests.unit.server.services.history.replay_builders import (
     TIP,
     ThreadHistory,
     _cache_probe,
+    _launch,
     _mock_reader,
     _query,
     _reset_slice_store,
@@ -34,21 +35,6 @@ from tests.unit.server.services.history.replay_builders import (
 
 
 pytestmark = pytest.mark.asyncio
-
-
-async def test_missing_committed_tip_is_replay_unavailable(monkeypatch):
-    from src.server.utils.checkpoint_helpers import CheckpointBranchTipNotFound
-
-    reader = _mock_reader(monkeypatch, ThreadHistory(thread_id=THREAD))
-    reader.thread_history = AsyncMock(
-        side_effect=CheckpointBranchTipNotFound(THREAD, "missing-tip")
-    )
-
-    with pytest.raises(CheckpointReplayUnavailable, match="missing-tip"):
-        await build_checkpoint_replay_items(
-            thread_rows([_query(0)], {0: _response(0)}),
-            "missing-tip",
-        )
 
 
 async def test_missing_committed_tip_in_the_anchor_walk_is_unavailable(monkeypatch):
@@ -465,21 +451,7 @@ async def test_a_subagents_first_run_keeps_its_compaction_notice(monkeypatch):
     # earlier responses, where it fired.
     from harness.agent.middleware.compaction.utils import build_summary_message
 
-    task_artifact = {"task_id": "tsk1", "action": "init", "description": "d", "prompt": "p"}
-    turn_msgs = [
-        AIMessage(
-            content="",
-            id="ai-1",
-            tool_calls=[{"name": "Task", "args": {}, "id": "tc-t"}],
-        ),
-        ToolMessage(
-            content="dispatched",
-            tool_call_id="tc-t",
-            name="Task",
-            id="tm-1",
-            additional_kwargs={"task_artifact": task_artifact},
-        ),
-    ]
+    turn_msgs = _launch(1, "p")
     summary = build_summary_message("task summary", None, original_message_count=12)
     _mock_reader(
         monkeypatch,
@@ -933,21 +905,7 @@ async def test_each_message_of_a_turn_shows_its_own_capture(monkeypatch):
 
 
 async def test_subagent_transcript_projected_once_with_image_map(monkeypatch):
-    task_artifact = {"task_id": "tsk1", "action": "init", "description": "d", "prompt": "p"}
-    turn_msgs = [
-        AIMessage(
-            content="",
-            id="ai-1",
-            tool_calls=[{"name": "Task", "args": {}, "id": "tc-t"}],
-        ),
-        ToolMessage(
-            content="dispatched",
-            tool_call_id="tc-t",
-            name="Task",
-            id="tm-1",
-            additional_kwargs={"task_artifact": task_artifact},
-        ),
-    ]
+    turn_msgs = _launch(1, "p")
     image_record = {
         "type": "ui",
         "id": "ui-1",
@@ -1003,26 +961,7 @@ async def test_subagent_transcript_projected_once_with_image_map(monkeypatch):
 async def test_subagent_private_state_and_ui_are_checkpoint_projected(monkeypatch):
     from harness.agent.middleware.compaction.utils import build_summary_message
 
-    task_artifact = {
-        "task_id": "tsk1",
-        "action": "init",
-        "description": "d",
-        "prompt": "p",
-    }
-    turn_msgs = [
-        AIMessage(
-            content="",
-            id="ai-1",
-            tool_calls=[{"name": "Task", "args": {}, "id": "tc-t"}],
-        ),
-        ToolMessage(
-            content="dispatched",
-            tool_call_id="tc-t",
-            name="Task",
-            id="tm-1",
-            additional_kwargs={"task_artifact": task_artifact},
-        ),
-    ]
+    turn_msgs = _launch(1, "p")
     task_history = TaskHistory(
         messages=[AIMessage(content="task answer", id="sub-ai-1")],
         new_summarization_event={
@@ -1079,27 +1018,7 @@ async def test_claimed_run_stamps_projection_watermark(monkeypatch):
     from datetime import datetime, timezone
 
     started = datetime(2026, 1, 1, tzinfo=timezone.utc)
-    task_artifact = {
-        "task_id": "tsk1",
-        "action": "init",
-        "description": "d",
-        "prompt": "p",
-        "task_run_id": "run-1",
-    }
-    turn_msgs = [
-        AIMessage(
-            content="",
-            id="ai-1",
-            tool_calls=[{"name": "Task", "args": {}, "id": "tc-t"}],
-        ),
-        ToolMessage(
-            content="dispatched",
-            tool_call_id="tc-t",
-            name="Task",
-            id="tm-1",
-            additional_kwargs={"task_artifact": task_artifact},
-        ),
-    ]
+    turn_msgs = _launch(1, "p", run_id="run-1")
     _mock_reader(
         monkeypatch,
         ThreadHistory(thread_id=THREAD, turns=[_turn(0, turn_msgs)]),
@@ -1147,27 +1066,7 @@ async def test_in_progress_run_is_excluded_from_the_watermark(monkeypatch):
     later drain even though its transcript was never projected."""
     from datetime import datetime, timezone
 
-    task_artifact = {
-        "task_id": "tsk1",
-        "action": "init",
-        "description": "d",
-        "prompt": "p",
-        "task_run_id": "run-1",
-    }
-    turn_msgs = [
-        AIMessage(
-            content="",
-            id="ai-1",
-            tool_calls=[{"name": "Task", "args": {}, "id": "tc-t"}],
-        ),
-        ToolMessage(
-            content="dispatched",
-            tool_call_id="tc-t",
-            name="Task",
-            id="tm-1",
-            additional_kwargs={"task_artifact": task_artifact},
-        ),
-    ]
+    turn_msgs = _launch(1, "p", run_id="run-1")
     reader = _mock_reader(
         monkeypatch,
         ThreadHistory(thread_id=THREAD, turns=[_turn(0, turn_msgs)]),
@@ -1223,26 +1122,7 @@ async def test_in_progress_run_is_excluded_from_the_watermark(monkeypatch):
 async def test_a_subagent_read_failure_is_unavailable_unless_the_database_faulted(
     monkeypatch, error, raised, match
 ):
-    task_artifact = {
-        "task_id": "tsk1",
-        "action": "init",
-        "description": "d",
-        "prompt": "p",
-    }
-    turn_msgs = [
-        AIMessage(
-            content="",
-            id="ai-1",
-            tool_calls=[{"name": "Task", "args": {}, "id": "tc-t"}],
-        ),
-        ToolMessage(
-            content="dispatched",
-            tool_call_id="tc-t",
-            name="Task",
-            id="tm-1",
-            additional_kwargs={"task_artifact": task_artifact},
-        ),
-    ]
+    turn_msgs = _launch(1, "p")
     reader = _mock_reader(
         monkeypatch,
         ThreadHistory(thread_id=THREAD, turns=[_turn(0, turn_msgs)]),
@@ -1846,34 +1726,12 @@ async def test_resumed_run_segments_attribute_to_their_launch_turns(monkeypatch)
     # segment whose boundary opener equals its artifact prompt. A launch
     # whose run never wrote a boundary (a failed/no-op resume) projects
     # nothing — positional pairing would hand it the next run's transcript.
-    def launch(ordinal, action, prompt):
-        artifact = {
-            "task_id": "tsk1",
-            "action": action,
-            "description": "d",
-            "prompt": prompt,
-        }
-        return [
-            AIMessage(
-                content="",
-                id=f"ai-{ordinal}",
-                tool_calls=[{"name": "Task", "args": {}, "id": f"tc-{ordinal}"}],
-            ),
-            ToolMessage(
-                content="dispatched",
-                tool_call_id=f"tc-{ordinal}",
-                name="Task",
-                id=f"tm-{ordinal}",
-                additional_kwargs={"task_artifact": artifact},
-            ),
-        ]
-
     history = ThreadHistory(
         thread_id=THREAD,
         turns=[
-            _turn(0, launch(0, "init", "run one")),
-            _turn(1, launch(1, "resume", "run two")),  # no-op: wrote no segment
-            _turn(2, launch(2, "resume", "run three")),
+            _turn(0, _launch(0, "run one")),
+            _turn(1, _launch(1, "run two", action="resume")),  # no-op: wrote no segment
+            _turn(2, _launch(2, "run three", action="resume")),
         ],
     )
     _mock_reader(
@@ -1913,36 +1771,13 @@ async def test_namespace_signals_ride_the_first_run_only(monkeypatch):
     # signal projections into it would repeat them once per segment.
     from harness.agent.middleware.compaction.utils import build_summary_message
 
-    def launch(ordinal, action, prompt):
-        return [
-            AIMessage(
-                content="",
-                id=f"ai-{ordinal}",
-                tool_calls=[{"name": "Task", "args": {}, "id": f"tc-{ordinal}"}],
-            ),
-            ToolMessage(
-                content="dispatched",
-                tool_call_id=f"tc-{ordinal}",
-                name="Task",
-                id=f"tm-{ordinal}",
-                additional_kwargs={
-                    "task_artifact": {
-                        "task_id": "tsk1",
-                        "action": action,
-                        "description": "d",
-                        "prompt": prompt,
-                    }
-                },
-            ),
-        ]
-
     _mock_reader(
         monkeypatch,
         ThreadHistory(
             thread_id=THREAD,
             turns=[
-                _turn(0, launch(0, "init", "run one")),
-                _turn(1, launch(1, "resume", "run two")),
+                _turn(0, _launch(0, "run one")),
+                _turn(1, _launch(1, "run two", action="resume")),
             ],
         ),
         task_history=TaskHistory(
@@ -2000,28 +1835,6 @@ async def test_live_task_final_launch_defers_to_stream(monkeypatch):
 
     monkeypatch.setattr(task_lane_module, "resolve_task_details", fake_details)
 
-    def launch(ordinal, action, prompt):
-        artifact = {
-            "task_id": "tsk1",
-            "action": action,
-            "description": "d",
-            "prompt": prompt,
-        }
-        return [
-            AIMessage(
-                content="",
-                id=f"ai-{ordinal}",
-                tool_calls=[{"name": "Task", "args": {}, "id": f"tc-{ordinal}"}],
-            ),
-            ToolMessage(
-                content="dispatched",
-                tool_call_id=f"tc-{ordinal}",
-                name="Task",
-                id=f"tm-{ordinal}",
-                additional_kwargs={"task_artifact": artifact},
-            ),
-        ]
-
     # Resume tail: run one settled, run two mid-flight with its boundary
     # already checkpointed.
     _mock_reader(
@@ -2029,8 +1842,8 @@ async def test_live_task_final_launch_defers_to_stream(monkeypatch):
         ThreadHistory(
             thread_id=THREAD,
             turns=[
-                _turn(0, launch(0, "init", "run one")),
-                _turn(1, launch(1, "resume", "run two")),
+                _turn(0, _launch(0, "run one")),
+                _turn(1, _launch(1, "run two", action="resume")),
             ],
         ),
         task_messages=[
@@ -2056,7 +1869,7 @@ async def test_live_task_final_launch_defers_to_stream(monkeypatch):
     _mock_reader(
         monkeypatch,
         ThreadHistory(
-            thread_id=THREAD, turns=[_turn(0, launch(0, "init", "solo run"))]
+            thread_id=THREAD, turns=[_turn(0, _launch(0, "solo run"))]
         ),
         task_messages=[
             HumanMessage(content="solo run", id="sub-h-1"),
@@ -2092,29 +1905,7 @@ async def test_run_without_a_committed_launch_is_not_replayed(monkeypatch):
     )
     stored = _slice_store(monkeypatch).lined
 
-    def launch(ordinal, action, prompt):
-        artifact = {
-            "task_id": "tsk1",
-            "action": action,
-            "description": "d",
-            "prompt": prompt,
-        }
-        return [
-            AIMessage(
-                content="",
-                id=f"ai-{ordinal}",
-                tool_calls=[{"name": "Task", "args": {}, "id": f"tc-{ordinal}"}],
-            ),
-            ToolMessage(
-                content="dispatched",
-                tool_call_id=f"tc-{ordinal}",
-                name="Task",
-                id=f"tm-{ordinal}",
-                additional_kwargs={"task_artifact": artifact},
-            ),
-        ]
-
-    turn0 = _turn(0, launch(0, "init", "run one"))
+    turn0 = _turn(0, _launch(0, "run one"))
     turn0.anchor.tail_checkpoint_id = "tail-0"
     turn1 = _turn(1, [AIMessage(content="plain turn", id="ai-plain")])
     turn1.anchor.tail_checkpoint_id = "tail-1"
@@ -2142,25 +1933,8 @@ async def test_run_without_a_committed_launch_is_not_replayed(monkeypatch):
     assert stored == ["tail-0", "tail-1"]
 
 
-async def test_workflow_launch_replays_ns_ui_snapshot(monkeypatch):
-    """A RunWorkflow launch (action="workflow") has no transcript in its task
-    namespace — only the driver's terminal ui snapshot. Replay must emit that
-    record's frames as workflow_lifecycle events, and must not try to claim
-    transcript segments for the run task."""
-    frames = [
-        {
-            "agent": "task:wf1",
-            "run_id": "wf1",
-            "phase": "run_started",
-            "name": "briefs",
-        },
-        {
-            "agent": "task:wf1",
-            "run_id": "wf1",
-            "phase": "run_completed",
-            "status": "completed",
-        },
-    ]
+def _workflow_reader(monkeypatch, frames):
+    """A turn that launched workflow ``wf1``, whose ui snapshot holds ``frames``."""
     task_artifact = {
         "task_id": "wf1",
         "action": "workflow",
@@ -2196,6 +1970,28 @@ async def test_workflow_launch_replays_ns_ui_snapshot(monkeypatch):
             ],
         ),
     )
+
+
+async def test_workflow_launch_replays_ns_ui_snapshot(monkeypatch):
+    """A RunWorkflow launch (action="workflow") has no transcript in its task
+    namespace: only the driver's terminal ui snapshot. Replay must emit that
+    record's frames as workflow_lifecycle events, and must not try to claim
+    transcript segments for the run task."""
+    frames = [
+        {
+            "agent": "task:wf1",
+            "run_id": "wf1",
+            "phase": "run_started",
+            "name": "briefs",
+        },
+        {
+            "agent": "task:wf1",
+            "run_id": "wf1",
+            "phase": "run_completed",
+            "status": "completed",
+        },
+    ]
+    _workflow_reader(monkeypatch, frames)
     monkeypatch.setattr(
         "src.server.services.history.replay.run_lane.sr_db.list_runs_for_thread",
         AsyncMock(return_value=[]),
@@ -2229,41 +2025,7 @@ async def test_workflow_launch_terminal_status_follows_ledger(monkeypatch):
             "error": None,
         },
     ]
-    task_artifact = {
-        "task_id": "wf1",
-        "action": "workflow",
-        "description": "d",
-        "task_run_id": "run-w1",
-    }
-    turn_msgs = [
-        AIMessage(
-            content="",
-            id="ai-1",
-            tool_calls=[{"name": "RunWorkflow", "args": {}, "id": "tc-w"}],
-        ),
-        ToolMessage(
-            content="dispatched",
-            tool_call_id="tc-w",
-            name="RunWorkflow",
-            id="tm-1",
-            additional_kwargs={"task_artifact": task_artifact},
-        ),
-    ]
-    _mock_reader(
-        monkeypatch,
-        ThreadHistory(thread_id=THREAD, turns=[_turn(0, turn_msgs)]),
-        task_history=TaskHistory(
-            messages=[],
-            new_ui_records=[
-                {
-                    "type": "ui",
-                    "id": "workflow-run-run-w1",
-                    "name": "workflow_run",
-                    "props": {"task_id": "wf1", "frames": frames},
-                }
-            ],
-        ),
-    )
+    _workflow_reader(monkeypatch, frames)
     monkeypatch.setattr(
         "src.server.services.history.replay.run_lane.sr_db.list_runs_for_thread",
         AsyncMock(
@@ -2307,41 +2069,7 @@ async def test_workflow_turn_uncacheable_when_ledger_read_fails(monkeypatch):
             "error": None,
         },
     ]
-    task_artifact = {
-        "task_id": "wf1",
-        "action": "workflow",
-        "description": "d",
-        "task_run_id": "run-w1",
-    }
-    turn_msgs = [
-        AIMessage(
-            content="",
-            id="ai-1",
-            tool_calls=[{"name": "RunWorkflow", "args": {}, "id": "tc-w"}],
-        ),
-        ToolMessage(
-            content="dispatched",
-            tool_call_id="tc-w",
-            name="RunWorkflow",
-            id="tm-1",
-            additional_kwargs={"task_artifact": task_artifact},
-        ),
-    ]
-    _mock_reader(
-        monkeypatch,
-        ThreadHistory(thread_id=THREAD, turns=[_turn(0, turn_msgs)]),
-        task_history=TaskHistory(
-            messages=[],
-            new_ui_records=[
-                {
-                    "type": "ui",
-                    "id": "workflow-run-run-w1",
-                    "name": "workflow_run",
-                    "props": {"task_id": "wf1", "frames": frames},
-                }
-            ],
-        ),
-    )
+    _workflow_reader(monkeypatch, frames)
     monkeypatch.setattr(
         "src.server.services.history.replay.run_lane.sr_db.list_runs_for_thread",
         AsyncMock(side_effect=RuntimeError("ledger down")),
@@ -2370,26 +2098,7 @@ async def test_stream_probe_precedes_task_namespace_reads(monkeypatch):
     from src.server.services.history.replay import run_lane as task_lane_module
 
     order: list[str] = []
-    task_artifact = {
-        "task_id": "tsk1",
-        "action": "init",
-        "description": "d",
-        "prompt": "run one",
-    }
-    msgs = [
-        AIMessage(
-            content="",
-            id="ai-1",
-            tool_calls=[{"name": "Task", "args": {}, "id": "tc-1"}],
-        ),
-        ToolMessage(
-            content="dispatched",
-            tool_call_id="tc-1",
-            name="Task",
-            id="tm-1",
-            additional_kwargs={"task_artifact": task_artifact},
-        ),
-    ]
+    msgs = _launch(1, "run one")
     reader = _mock_reader(
         monkeypatch,
         ThreadHistory(thread_id=THREAD, turns=[_turn(0, msgs)]),

@@ -24,6 +24,7 @@ from src.server.services.history.reader import CheckpointHistoryReader, TaskHist
 from src.server.utils.checkpoint_helpers import CheckpointBranchTipNotFound
 from tests.unit.server.services.history.reader_graphs import (
     THREAD,
+    _ask_then_reply_graph,
     _cfg,
     _echo_graph,
     _history,
@@ -290,25 +291,15 @@ async def test_task_namespace_transcript():
     assert len(history.turns) == 1
 
 
-async def test_project_task_transcript_shows_each_image_as_captured(monkeypatch):
-    # Regression: a subagent's text keeps the sandbox path and records its
-    # capture, and the drill-in read the path, which names the file as it is now.
+async def _task_lane(monkeypatch, reply):
+    """A one-turn thread whose task ``wf1`` answered ``reply``, served by the
+    reader replay looks up."""
     saver = InMemorySaver()
     graph = _echo_graph(saver)
     await _run_turns(graph, 1)
     sub_graph = (
         StateGraph(MainAgentState)
-        .add_node(
-            "agent",
-            lambda s: {
-                "messages": [AIMessage(
-                    content="![chart](charts/a.png)", id="sub-ai-1",
-                    response_metadata={
-                        "captured_images": {"charts/a.png": "https://cdn/a.png"}
-                    },
-                )]
-            },
-        )
+        .add_node("agent", lambda s: {"messages": [reply]})
         .add_edge(START, "agent")
         .compile(checkpointer=saver)
     )
@@ -326,6 +317,16 @@ async def test_project_task_transcript_shows_each_image_as_captured(monkeypatch)
     monkeypatch.setattr(
         CheckpointHistoryReader, "get_instance", classmethod(lambda cls: reader)
     )
+
+
+async def test_project_task_transcript_shows_each_image_as_captured(monkeypatch):
+    # Regression: a subagent's text keeps the sandbox path and records its
+    # capture, and the drill-in read the path, which names the file as it is now.
+    reply = AIMessage(
+        content="![chart](charts/a.png)", id="sub-ai-1",
+        response_metadata={"captured_images": {"charts/a.png": "https://cdn/a.png"}},
+    )
+    await _task_lane(monkeypatch, reply)
     from src.server.services.history.replay import run_lane as task_lane
     from src.server.services.history.replay.run_lane import (
         project_task_transcript,
@@ -357,34 +358,7 @@ async def test_project_task_transcript_serves_unprojected_lanes(monkeypatch):
     monkeypatch.setattr(
         "src.server.services.forks.tasks.carried_lane", AsyncMock(return_value=None)
     )
-    saver = InMemorySaver()
-    graph = _echo_graph(saver)
-    await _run_turns(graph, 1)
-    sub_graph = (
-        StateGraph(MainAgentState)
-        .add_node(
-            "agent",
-            lambda s: {
-                "messages": [AIMessage(content="child reply", id="sub-ai-1")]
-            },
-        )
-        .add_edge(START, "agent")
-        .compile(checkpointer=saver)
-    )
-    await sub_graph.ainvoke(
-        {"messages": [HumanMessage(content="child prompt", id="sub-h-1")]},
-        {
-            "configurable": {
-                "thread_id": THREAD,
-                "checkpoint_ns": "task:wf1",
-                CONFIG_KEY_TASK_ID: "parent-task",
-            }
-        },
-    )
-    reader = CheckpointHistoryReader(saver)
-    monkeypatch.setattr(
-        CheckpointHistoryReader, "get_instance", classmethod(lambda cls: reader)
-    )
+    await _task_lane(monkeypatch, AIMessage(content="child reply", id="sub-ai-1"))
     from src.server.services.history.replay import run_lane as task_lane
     from src.server.services.history.replay.run_lane import (
         project_task_transcript,
@@ -420,32 +394,7 @@ async def test_project_task_transcript_gates_on_a_settled_task(monkeypatch):
     # running task's segment to its live stream. The gate has to sit here, not
     # in the browser: a checkpoint read of a live task freezes a partial
     # transcript the live writes never reconcile.
-    saver = InMemorySaver()
-    graph = _echo_graph(saver)
-    await _run_turns(graph, 1)
-    sub_graph = (
-        StateGraph(MainAgentState)
-        .add_node(
-            "agent",
-            lambda s: {"messages": [AIMessage(content="partial", id="sub-ai-1")]},
-        )
-        .add_edge(START, "agent")
-        .compile(checkpointer=saver)
-    )
-    await sub_graph.ainvoke(
-        {"messages": [HumanMessage(content="child prompt", id="sub-h-1")]},
-        {
-            "configurable": {
-                "thread_id": THREAD,
-                "checkpoint_ns": "task:wf1",
-                CONFIG_KEY_TASK_ID: "parent-task",
-            }
-        },
-    )
-    reader = CheckpointHistoryReader(saver)
-    monkeypatch.setattr(
-        CheckpointHistoryReader, "get_instance", classmethod(lambda cls: reader)
-    )
+    await _task_lane(monkeypatch, AIMessage(content="partial", id="sub-ai-1"))
     from src.server.services.history.replay import run_lane as task_lane
 
     monkeypatch.setattr(
@@ -528,29 +477,6 @@ async def test_resume_boundary_tail_is_the_interrupt_checkpoint():
     anchors, tip_id = await reader.aget_turn_anchors(THREAD)
     assert anchors[0].tail_checkpoint_id == interrupt_tip
     assert anchors[1].tail_checkpoint_id == tip_id
-
-
-def _ask_then_reply_graph(checkpointer, *, asks=True):
-    """``ask`` waits on the user, ``reply`` follows. ``asks=False`` is another
-    agent holding the same node, one that runs without asking."""
-
-    def ask(state):
-        if not asks:
-            return {"messages": [AIMessage(content="refused", id="ai-refused")]}
-        answer = interrupt({"action_requests": [{"description": "go?"}]})
-        return {"messages": [AIMessage(content=f"asked: {answer}", id="ai-asked")]}
-
-    def reply(state):
-        return {"messages": [AIMessage(content="reply", id=f"ai-{len(state['messages'])}")]}
-
-    return (
-        StateGraph(DeltaAgentState)
-        .add_node("ask", ask)
-        .add_node("reply", reply)
-        .add_edge(START, "ask")
-        .add_edge("ask", "reply")
-        .compile(checkpointer=checkpointer)
-    )
 
 
 async def _interrupted_turn(graph):

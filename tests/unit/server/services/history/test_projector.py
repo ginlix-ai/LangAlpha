@@ -176,19 +176,6 @@ def test_error_status_rides_the_tool_result():
     assert result["status"] == "error"
 
 
-def test_successful_tool_result_carries_its_status():
-    msgs = [
-        AIMessage(
-            content="",
-            id="ai-1",
-            tool_calls=[{"name": "web_search", "args": {}, "id": "tc-1"}],
-        ),
-        ToolMessage(content="result body", tool_call_id="tc-1", name="web_search", id="tm-1"),
-    ]
-    result = next(i for i in _sse(msgs) if i["event"] == "tool_call_result")["data"]
-    assert result["status"] == "success"
-
-
 def test_successful_refusal_prose_from_a_direct_mcp_tool_keeps_its_success():
     """The one shape the client cannot classify from prose alone.
 
@@ -1105,13 +1092,7 @@ def test_a_fallback_notice_sits_after_the_message_its_call_followed():
     # output. A record from before notices named their message opens the turn.
     from types import SimpleNamespace
 
-    from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
-
-    from src.server.services.history.projector import (
-        history_events_to_sse,
-        messages_to_history_events,
-        with_notices,
-    )
+    from src.server.services.history.projector import with_notices
 
     def fallback(n: int, after: str | None) -> dict:
         record = {

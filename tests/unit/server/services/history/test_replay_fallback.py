@@ -20,6 +20,7 @@ from tests.unit.server.services.history.replay_builders import (
     TIP,
     ThreadHistory,
     _mock_reader,
+    _slice_store,
     _query,
     _response,
     _turn,
@@ -229,6 +230,11 @@ async def test_a_turn_that_cannot_project_costs_only_itself(monkeypatch, caplog)
     (record,) = [r for r in caplog.records if r.levelno == logging.ERROR]
     assert "without their answer" in record.getMessage()
     assert isinstance(record.exc_info[1], ValueError)
+    # The stub is never stored as the turn's lines: the next read projects
+    # it again.
+    assert "resp-1" not in _slice_store(monkeypatch).turns or not (
+        _slice_store(monkeypatch).turns["resp-1"].get("lines")
+    )
 
 
 async def test_a_page_that_cannot_project_logs_the_turns_it_loses(
