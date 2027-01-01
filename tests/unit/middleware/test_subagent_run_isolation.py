@@ -132,7 +132,7 @@ async def test_a_follow_up_launched_from_a_resumed_turn_reaches_the_subagent(
     from unittest.mock import MagicMock
 
     from harness.agent.middleware.background_subagent import subagent as sa
-    from harness.agent.middleware.background_subagent.middleware import (
+    from harness.agent.middleware.background_subagent.context import (
         current_background_tool_call_id,
     )
 
@@ -197,7 +197,7 @@ async def test_tasks_launched_from_one_graph_task_each_write_their_own_namespace
     from unittest.mock import MagicMock
 
     from harness.agent.middleware.background_subagent import subagent as sa
-    from harness.agent.middleware.background_subagent.middleware import (
+    from harness.agent.middleware.background_subagent.context import (
         current_background_tool_call_id,
     )
 

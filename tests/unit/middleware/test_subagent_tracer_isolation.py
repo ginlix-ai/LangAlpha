@@ -89,7 +89,7 @@ async def test_subagent_does_not_inherit_parent_token_tracker(monkeypatch):
     against the same usage row). The per-subagent tracker is wired in
     via the current_background_token_tracker ContextVar."""
     from harness.agent.middleware.background_subagent import subagent as sa
-    from harness.agent.middleware.background_subagent.middleware import (
+    from harness.agent.middleware.background_subagent.context import (
         current_background_token_tracker,
     )
     from src.utils.tracking.per_call_token_tracker import PerCallTokenTracker

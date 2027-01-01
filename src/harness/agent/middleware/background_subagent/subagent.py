@@ -1,36 +1,29 @@
 """Middleware for providing subagents to an agent via a `Task` tool."""
 
 import time
-from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import aclosing, contextmanager
 from functools import partial
-from typing import Any, NotRequired, TypedDict, cast
+from typing import Any, NotRequired, TypedDict
 
 import structlog
 from langchain.agents import create_agent
 from langchain.agents.middleware import HumanInTheLoopMiddleware, InterruptOnConfig
-from langchain.agents.middleware.types import (
-    AgentMiddleware,
-    ModelRequest,
-    ModelResponse,
-)
+from langchain.agents.middleware.types import AgentMiddleware
 from langchain.tools import BaseTool, ToolRuntime
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import HumanMessage, ToolMessage
 from langchain_core.runnables import Runnable
 from langchain_core.runnables.config import var_child_runnable_config
-from langchain_core.tools import StructuredTool
 from langgraph.config import get_config
 from langgraph.errors import GraphInterrupt
 from langgraph.types import Command
 
 from harness.agent.middleware.background_subagent.context import (
-    steer_resume_for,
-    steer_resume_held,
-)
-from harness.agent.middleware.background_subagent.middleware import (
     current_background_token_tracker,
     current_background_tool_call_id,
+    steer_resume_for,
+    steer_resume_held,
 )
 from harness.agent.middleware.background_subagent.outcomes import (
     SubagentTimeLimitError,
@@ -46,13 +39,12 @@ from harness.agent.middleware.background_subagent.task import (
 from harness.agent.middleware.background_subagent.token_forwarder import (
     _SubagentTokenForwarder,
 )
-from harness.agent.middleware.utils import append_to_system_message
 from harness.agent.middleware.runtime_context.turn import (
     TURN_DEADLINE_KEY,
     TURN_TIME_LIMIT_KEY,
 )
 from harness.agent.state import DeltaAgentState
-from harness.agent.tools.turn_tool import input_schema
+from harness.agent.tools.turn_tool import turn_tool
 from harness.config.agent import Admitted, RunOn, RunModel, TaskModel
 from src.llms.claude_code import ClaudeCodeTarget
 from src.llms.llm import narrow_prompt_cache_key
@@ -144,40 +136,6 @@ class SubAgent(TypedDict):
     """Configure human-in-the-loop for specific tools."""
 
 
-class CompiledSubAgent(TypedDict):
-    """A pre-compiled agent spec.
-
-    !!! note
-
-        The runnable's state schema must include a 'messages' key.
-
-        This is required for the subagent to communicate results back to the main agent.
-
-    When the subagent completes, the final message in the 'messages' list will be
-    extracted and returned as a `ToolMessage` to the parent agent.
-    """
-
-    name: str
-    """Unique identifier for the subagent."""
-
-    description: str
-    """What this subagent does."""
-
-    runnable: Runnable
-    """A custom agent implementation.
-
-    Create a custom agent using either:
-
-    1. LangChain's [`create_agent()`](https://docs.langchain.com/oss/python/langchain/quickstart)
-    2. A custom graph using [`langgraph`](https://docs.langchain.com/oss/python/langgraph/quickstart)
-
-    If you're creating a custom graph, make sure the state schema includes a 'messages' key.
-    This is required for the subagent to communicate results back to the main agent.
-    """
-
-
-DEFAULT_SUBAGENT_PROMPT = "In order to complete the objective that the user asks of you, you have access to a number of standard tools."
-
 # State keys that are excluded when passing state to subagents and when returning
 # updates from subagents.
 # When returning updates:
@@ -242,57 +200,6 @@ class SubagentGraphs(Mapping[str, Any]):
         return len(self._builds)
 
 
-def _get_subagents(
-    *,
-    default_model: str | BaseChatModel,
-    default_tools: Sequence[BaseTool | Callable | dict[str, Any]],
-    default_middleware: list[AgentMiddleware] | None,
-    default_interrupt_on: dict[str, bool | InterruptOnConfig] | None,
-    subagents: list[SubAgent | CompiledSubAgent],
-    general_purpose_agent: bool,
-    build: Callable[[SubAgent], Any],
-    checkpointer: Any | None = None,
-) -> tuple[SubagentGraphs, list[str]]:
-    """The roster's graphs, each spec compiled through ``build`` when first
-    used, and its descriptions."""
-    # Use empty list if None (no default middleware)
-    default_subagent_middleware = default_middleware or []
-
-    builds: dict[str, Callable[[], Any]] = {}
-    subagent_descriptions = []
-
-    # Create general-purpose agent if enabled
-    if general_purpose_agent:
-        general_purpose_middleware = [*default_subagent_middleware]
-        if default_interrupt_on:
-            general_purpose_middleware.append(
-                HumanInTheLoopMiddleware(interrupt_on=default_interrupt_on)
-            )
-        builds["general-purpose"] = partial(
-            create_agent,
-            narrow_prompt_cache_key(default_model, "general-purpose"),
-            system_prompt=DEFAULT_SUBAGENT_PROMPT,
-            tools=default_tools,
-            middleware=general_purpose_middleware,
-            name="general-purpose",
-            checkpointer=checkpointer,
-            state_schema=DeltaAgentState,
-        )
-        subagent_descriptions.append(
-            "- general-purpose: General-purpose agent with access to all tools."
-        )
-
-    # Process custom subagents
-    for agent_ in subagents:
-        subagent_descriptions.append(f"- {agent_['name']}: {agent_['description']}")
-        if "runnable" in agent_:
-            runnable = cast("CompiledSubAgent", agent_)["runnable"]
-            builds[agent_["name"]] = lambda runnable=runnable: runnable
-            continue
-        builds[agent_["name"]] = partial(build, cast("SubAgent", agent_))
-    return SubagentGraphs(builds), subagent_descriptions
-
-
 def claude_code_target(spec: SubAgent, default_model: Any) -> ClaudeCodeTarget | None:
     """The Claude Code row a spec runs on, None where it runs another model."""
     model = spec.get("model", default_model)
@@ -300,7 +207,7 @@ def claude_code_target(spec: SubAgent, default_model: Any) -> ClaudeCodeTarget |
 
 
 def run_on_by_type(
-    specs: Iterable[SubAgent | CompiledSubAgent],
+    specs: Iterable[SubAgent],
     *,
     default_model: Any,
     models: Mapping[str, RunModel],
@@ -314,8 +221,7 @@ def run_on_by_type(
         spec["name"]: target
         for spec in specs
         if claude_code is not None
-        and "runnable" not in spec
-        and (target := claude_code_target(cast("SubAgent", spec), default_model)) is not None
+        and (target := claude_code_target(spec, default_model)) is not None
     }
     return {
         name: RunOn(
@@ -683,7 +589,7 @@ def _create_task_tool(
     checkpointer: Any | None = None,
     graph_on: Callable[[str, TaskModel], Runnable] | None = None,
 ) -> BaseTool:
-    """Build a StructuredTool that dispatches Task tool calls to compiled subagents.
+    """Build the tool that dispatches Task tool calls to compiled subagents.
 
     ``subagent_graphs`` is the caller's roster (``SubAgentMiddleware``), shared
     with any direct dispatch path so both invoke the same graph instances.
@@ -692,15 +598,6 @@ def _create_task_tool(
     gated before admitting the run; the call's own ``model`` argument is only
     ever read there.
     """
-
-    async def _arun_subagent_streaming(
-        subagent: Runnable,
-        state: dict,
-        config: dict,
-    ) -> dict:
-        return await arun_subagent_streaming(
-            subagent, state, config, registry=registry
-        )
 
     def _background_task() -> BackgroundTask | None:
         bg_tool_call_id = current_background_tool_call_id.get()
@@ -750,93 +647,6 @@ def _create_task_tool(
         if bg_task is not None and bg_task.task_run_id:
             md["task_run_id"] = bg_task.task_run_id
         return md
-
-    def task(
-        description: str | None = None,
-        prompt: str | None = None,
-        subagent_type: str | None = None,
-        action: TaskAction = "init",
-        task_id: str | None = None,
-        model: str | None = None,
-        effort: DelegatedEffort | None = None,
-        runtime: ToolRuntime = None,  # type: ignore[assignment]
-    ) -> str | ToolMessage | Command:
-        prompt = prompt or ""
-        # Resolve subagent_type based on action
-        effective_type = subagent_type
-        if action == "update" or action == "resume":
-            # For resume/follow-up, type is inferred; validate if explicitly provided
-            _bg_checkpoint_ns, resume_type = _get_background_task_context()
-            effective_type = effective_type or resume_type or "general-purpose"
-            if effective_type not in subagent_graphs:
-                return _launch_refusal(
-                    _unknown_type_refusal(
-                        effective_type, subagent_graphs, resuming=action == "resume"
-                    ),
-                    runtime,
-                )
-        else:
-            # action == "init" (default)
-            if effective_type is None:
-                return _launch_refusal(
-                    "Error: subagent_type is required for new tasks.", runtime
-                )
-            if effective_type not in subagent_graphs:
-                return _launch_refusal(
-                    _unknown_type_refusal(effective_type, subagent_graphs, resuming=False),
-                    runtime,
-                )
-
-        subagent, subagent_state = _validate_and_prepare_state(
-            effective_type, prompt, runtime
-        )
-
-        # Build config: use parent's thread_id + checkpoint_ns for isolation.
-        # Only the background tracker is named explicitly; the launcher's
-        # callbacks are kept out by detaching, as on the async path.
-        raw_parent_config = get_config()
-        parent_config = {k: v for k, v in raw_parent_config.items() if k != "callbacks"}
-        parent_configurable = {
-            k: v
-            for k, v in parent_config.get("configurable", {}).items()
-            if k not in PARENT_RUN_STATE_KEYS
-        }
-
-        if checkpointer:
-            # Get task_id from BackgroundTask via ContextVar
-            bg_tool_call_id = current_background_tool_call_id.get()
-            bg_task = (
-                registry.get_by_tool_call_id(bg_tool_call_id)
-                if bg_tool_call_id and registry
-                else None
-            )
-            checkpoint_ns = f"task:{bg_task.task_id}" if bg_task else ""
-            config = {
-                **parent_config,
-                "configurable": {
-                    **parent_configurable,
-                    "thread_id": parent_configurable.get("thread_id", ""),
-                    "checkpoint_ns": checkpoint_ns,
-                },
-                "metadata": _subagent_run_metadata(effective_type, prompt),
-            }
-        else:
-            config = {}
-
-        bg_tracker = current_background_token_tracker.get(None)
-        if bg_tracker is not None:
-            if not config:
-                config = {}
-            config["callbacks"] = [bg_tracker]
-
-        with _detached_from_launcher():
-            result = subagent.invoke(
-                subagent_state, _without_stream_tee(with_run_tracer(config))
-            )
-        if not runtime.tool_call_id:
-            value_error_msg = "Tool call ID is required for subagent invocation"
-            raise ValueError(value_error_msg)
-        return return_command_with_state_update(result, runtime.tool_call_id)
 
     async def atask(
         description: str | None = None,
@@ -927,7 +737,9 @@ def _create_task_tool(
                 parent_thread_id=parent_configurable.get("thread_id", ""),
                 subagent_type=effective_type,
             )
-            result = await _arun_subagent_streaming(subagent, invoke_state, config)
+            result = await arun_subagent_streaming(
+                subagent, invoke_state, config, registry=registry
+            )
         else:
             # New task: use parent's thread_id + checkpoint_ns for isolation
             _subagent, subagent_state = _validate_and_prepare_state(
@@ -960,20 +772,16 @@ def _create_task_tool(
                     config = {}
                 config["callbacks"] = callbacks
 
-            result = await _arun_subagent_streaming(subagent, subagent_state, config)
+            result = await arun_subagent_streaming(
+                subagent, subagent_state, config, registry=registry
+            )
 
         if not runtime.tool_call_id:
             value_error_msg = "Tool call ID is required for subagent invocation"
             raise ValueError(value_error_msg)
         return return_command_with_state_update(result, runtime.tool_call_id)
 
-    return StructuredTool.from_function(
-        name="Task",
-        func=task,
-        args_schema=input_schema("Task", task),
-        coroutine=atask,
-        description=task_description,
-    )
+    return turn_tool("Task", description=task_description)(atask)
 
 
 class SubAgentMiddleware(AgentMiddleware):
@@ -989,26 +797,19 @@ class SubAgentMiddleware(AgentMiddleware):
     Subagents are also great for different domains of expertise that require a narrower
     subset of tools and focus.
 
-    This middleware comes with a default general-purpose subagent that can be used to
-    handle the same tasks as the main agent, but with isolated context.
-
     Args:
         default_model: The model to use for subagents.
 
             Can be a `LanguageModelLike` or a dict for `init_chat_model`.
-        default_tools: The tools to use for the default general-purpose subagent.
+        default_tools: The tools of a subagent whose spec names none.
         default_middleware: Default middleware to apply to all subagents.
 
             If `None`, no default middleware is applied.
 
             Pass a list to specify custom middleware.
-        default_interrupt_on: The tool configs to use for the default general-purpose subagent.
-
-            These are also the fallback for any subagents that don't specify their own tool configs.
-        subagents: A list of additional subagents to provide to the agent.
-        system_prompt: Additional system prompt to append. When provided, appended to
-            the agent's system message via middleware.
-        general_purpose_agent: Whether to include the general-purpose agent.
+        default_interrupt_on: The fallback for any subagents that don't specify their own
+            tool configs.
+        subagents: The whole roster: no agent is added to it.
         task_description: Description for the Task tool.
         claude_code: Builds the graph of a subagent whose model is a Claude
             Code row; without it every subagent runs on ``create_agent``.
@@ -1016,35 +817,6 @@ class SubAgentMiddleware(AgentMiddleware):
             named for it; without it a Task names none.
         claude_code_on: ``claude_code`` for a task on a Claude Code row a
             Task named, from where its admission placed the CLI.
-
-    Example:
-        ```python
-        from harness.agent.middleware.background_subagent.subagent_middleware import SubAgentMiddleware
-        from langchain.agents import create_agent
-
-        # Basic usage with defaults (no default middleware)
-        agent = create_agent(
-            "openai:gpt-4o",
-            middleware=[
-                SubAgentMiddleware(
-                    default_model="openai:gpt-4o",
-                    subagents=[],
-                )
-            ],
-        )
-
-        # Add custom middleware to subagents
-        agent = create_agent(
-            "openai:gpt-4o",
-            middleware=[
-                SubAgentMiddleware(
-                    default_model="openai:gpt-4o",
-                    default_middleware=[TodoListMiddleware()],
-                    subagents=[],
-                )
-            ],
-        )
-        ```
     """
 
     def __init__(
@@ -1054,9 +826,7 @@ class SubAgentMiddleware(AgentMiddleware):
         default_tools: Sequence[BaseTool | Callable | dict[str, Any]] | None = None,
         default_middleware: list[AgentMiddleware] | None = None,
         default_interrupt_on: dict[str, bool | InterruptOnConfig] | None = None,
-        subagents: list[SubAgent | CompiledSubAgent] | None = None,
-        system_prompt: str | None = None,
-        general_purpose_agent: bool = True,
+        subagents: list[SubAgent] | None = None,
         task_description: str = TASK_TOOL_DESCRIPTION,
         registry: BackgroundTaskRegistry | None = None,
         checkpointer: Any | None = None,
@@ -1065,7 +835,6 @@ class SubAgentMiddleware(AgentMiddleware):
         claude_code_on: Callable[[Admitted], ClaudeCodeSubagent] | None = None,
     ) -> None:
         super().__init__()
-        self.system_prompt = system_prompt
         # One assembly for every subagent graph, the roster's and a task's on
         # a model its call names, so the two differ only in their spec.
         self._build_graph = partial(
@@ -1079,15 +848,11 @@ class SubAgentMiddleware(AgentMiddleware):
         # Compiled on first use and shared: the Task tool and any direct
         # dispatch path (e.g. the workflow driver) must invoke the SAME graph
         # instances so model resolution and middleware wiring are identical.
-        self.subagent_graphs, _ = _get_subagents(
-            default_model=default_model,
-            default_tools=default_tools or [],
-            default_middleware=default_middleware,
-            default_interrupt_on=default_interrupt_on,
-            subagents=subagents or [],
-            general_purpose_agent=general_purpose_agent,
-            build=partial(self._build_graph, claude_code=claude_code),
-            checkpointer=checkpointer,
+        self.subagent_graphs = SubagentGraphs(
+            {
+                spec["name"]: partial(self._build_graph, spec, claude_code=claude_code)
+                for spec in subagents or []
+            }
         )
         # A task's graph on a model or effort its call names, built once per
         # type, model and effort. This middleware is built per turn, on the
@@ -1119,27 +884,3 @@ class SubAgentMiddleware(AgentMiddleware):
                 self._compile_on(subagent_type, on), claude_code=claude_code
             )
         return self._model_graphs[key]
-
-    def wrap_model_call(
-        self,
-        request: ModelRequest,
-        handler: Callable[[ModelRequest], ModelResponse],
-    ) -> ModelResponse:
-        if self.system_prompt is not None:
-            new_system_message = append_to_system_message(
-                request.system_message, self.system_prompt
-            )
-            return handler(request.override(system_message=new_system_message))
-        return handler(request)
-
-    async def awrap_model_call(
-        self,
-        request: ModelRequest,
-        handler: Callable[[ModelRequest], Awaitable[ModelResponse]],
-    ) -> ModelResponse:
-        if self.system_prompt is not None:
-            new_system_message = append_to_system_message(
-                request.system_message, self.system_prompt
-            )
-            return await handler(request.override(system_message=new_system_message))
-        return await handler(request)

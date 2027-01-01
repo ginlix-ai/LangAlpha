@@ -24,7 +24,7 @@ from langchain.agents.middleware.types import (
     ModelResponse,
 )
 
-from harness.agent.middleware.background_subagent.middleware import current_background_tool_call_id
+from harness.agent.middleware.background_subagent.context import current_background_tool_call_id
 from harness.agent.middleware.background_subagent.registry import (
     BackgroundTaskRegistry,
 )

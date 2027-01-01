@@ -106,7 +106,6 @@ from .background_subagent.steering import (
 
 # Subagent middleware
 from .background_subagent.subagent import (
-    CompiledSubAgent,
     SubAgent,
     SubAgentMiddleware,
 )
@@ -164,7 +163,6 @@ __all__ = [
     # Stream heartbeat
     "StreamHeartbeatMiddleware",
     # Subagent middleware
-    "CompiledSubAgent",
     "SubAgent",
     "SubAgentMiddleware",
 ]

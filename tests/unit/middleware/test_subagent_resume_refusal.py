@@ -9,7 +9,7 @@ import pytest
 from langchain_core.messages import ToolMessage
 
 from harness.agent.middleware.background_subagent import subagent as sa
-from harness.agent.middleware.background_subagent.middleware import (
+from harness.agent.middleware.background_subagent.context import (
     current_background_tool_call_id,
 )
 from harness.config.agent import TaskModel
@@ -46,19 +46,14 @@ def test_a_resume_is_refused_differently_from_a_launch():
     )
 
 
-async def _call(tool, path: str, **kwargs):
-    return await tool.coroutine(**kwargs) if path == "async" else tool.func(**kwargs)
-
-
 @pytest.mark.asyncio
-@pytest.mark.parametrize("path", ["sync", "async"])
 @pytest.mark.parametrize(("action", "resuming"), [("resume", True), ("update", False), ("init", False)])
-async def test_the_task_tool_refuses_a_type_off_the_roster(path, action, resuming):
+async def test_the_task_tool_refuses_a_type_off_the_roster(action, resuming):
     graphs = _graphs()
     tool = sa._create_task_tool(subagent_graphs=graphs, registry=None, checkpointer=None)
 
-    reply = await _call(
-        tool, path, description="d", prompt="p", subagent_type="gone-desk", action=action,
+    reply = await tool.coroutine(
+        description="d", prompt="p", subagent_type="gone-desk", action=action,
         task_id=None if action == "init" else "task-1", runtime=_runtime(),
     )
 

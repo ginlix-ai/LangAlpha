@@ -158,9 +158,6 @@ def task_middleware(
         default_tools=list(tools),
         subagents=subagents,
         default_middleware=middleware,
-        # The roster is the whole list: an implicit general-purpose
-        # agent would outlive the user turning theirs off.
-        general_purpose_agent=False,
         registry=registry,
         checkpointer=checkpointer,
         claude_code=claude_code,
