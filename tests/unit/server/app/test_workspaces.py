@@ -12,6 +12,7 @@ workspace id, never the computer id, and answers from what it returns.
 
 import asyncio
 import uuid
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import ANY, AsyncMock, MagicMock, patch
@@ -617,11 +618,7 @@ async def test_get_workspace_quota_back_from_the_plan_page_reads_the_plan_again(
 @pytest.mark.asyncio
 async def test_get_workspace_quota_oss_all_null(client):
     """OSS mode: every capability is None, so the response fields are null."""
-    with patch(
-        "src.server.services.platform_client.platform_gating_active",
-        return_value=False,
-    ):
-        resp = await client.get("/api/v1/workspaces/quota")
+    resp = await client.get("/api/v1/workspaces/quota")
 
     assert resp.status_code == 200
     assert resp.json() == {
@@ -872,7 +869,6 @@ async def test_start_workspace_from_stopped(client):
         patch("src.server.app.workspaces.WorkspaceManager") as MockWM,
     ):
         mock_manager = AsyncMock()
-        mock_manager.get_session_for_workspace = AsyncMock()
         MockWM.get_instance.return_value = mock_manager
 
         resp = await client.post(
@@ -1113,7 +1109,6 @@ async def test_start_workspace_running_attaches_before_it_answers(client):
         patch("src.server.app.workspaces.WorkspaceManager") as MockWM,
     ):
         mock_manager = AsyncMock()
-        mock_manager.get_session_for_workspace = AsyncMock()
         MockWM.get_instance.return_value = mock_manager
 
         resp = await client.post(f"/api/v1/workspaces/{ws['workspace_id']}/start")
@@ -1162,7 +1157,6 @@ async def test_start_workspace_lazy_already_starting_short_circuits(client):
         patch("src.server.app.workspaces.WorkspaceManager") as MockWM,
     ):
         mock_manager = AsyncMock()
-        mock_manager.get_session_for_workspace = AsyncMock()
         MockWM.get_instance.return_value = mock_manager
 
         resp = await client.post(
@@ -1327,7 +1321,6 @@ async def test_always_on_enable_on_running_does_not_start(client):
     ):
         mock_manager = AsyncMock()
         mock_manager.set_workspace_always_on = AsyncMock(return_value=persisted)
-        mock_manager.get_session_for_workspace = AsyncMock()
         MockWM.get_instance.return_value = mock_manager
 
         resp = await client.post(
@@ -1356,7 +1349,6 @@ async def test_always_on_disable_does_not_start(client):
     ):
         mock_manager = AsyncMock()
         mock_manager.set_workspace_always_on = AsyncMock(return_value=persisted)
-        mock_manager.get_session_for_workspace = AsyncMock()
         MockWM.get_instance.return_value = mock_manager
 
         resp = await client.post(
@@ -1545,34 +1537,34 @@ async def _collect_sse_events(client, url, *, want_events: int, timeout: float =
     return events
 
 
+def _deliver_once(payload, subscribed=None):
+    """A ``subscribe_to_status`` that delivers ``payload`` once, then times out,
+    noting each subscription in ``subscribed``."""
+
+    @asynccontextmanager
+    async def fake_subscribe(workspace_id, *, computer_id=None):
+        if subscribed is not None:
+            subscribed.append((workspace_id, computer_id))
+        messages = iter([("message", payload)])
+
+        async def wait(timeout):
+            return next(messages, ("timeout", None))
+
+        yield wait
+
+    return fake_subscribe
+
+
 @pytest.mark.asyncio
 async def test_workspace_events_emits_initial_status_then_pubsub_transition(client):
     """SSE endpoint sends current status immediately, then each pub/sub transition."""
-    from contextlib import asynccontextmanager
-
     ws = _ws(status="starting")
     ws_running = {**ws, "status": "running"}
     # 1st DB read (initial event), 2nd DB read (post-subscribe), 3rd DB read after notify
     db_seq = iter([ws, ws, ws_running])
 
     async def fake_db(workspace_id, conn=None):
-        try:
-            return next(db_seq)
-        except StopIteration:
-            return ws_running
-
-    @asynccontextmanager
-    async def fake_subscribe(workspace_id, *, computer_id=None):
-        sent = False
-
-        async def wait(timeout):
-            nonlocal sent
-            if not sent:
-                sent = True
-                return ("message", {"workspace_id": workspace_id, "status": "running"})
-            return ("timeout", None)
-
-        yield wait
+        return next(db_seq, ws_running)
 
     with (
         patch(
@@ -1581,7 +1573,7 @@ async def test_workspace_events_emits_initial_status_then_pubsub_transition(clie
         ),
         patch(
             "src.server.app.workspaces.subscribe_to_status",
-            new=fake_subscribe,
+            new=_deliver_once({"workspace_id": ws["workspace_id"], "status": "running"}),
         ),
     ):
         events = await _collect_sse_events(
@@ -1612,10 +1604,7 @@ async def test_workspace_events_forwards_archived_sandbox_state(client):
     db_seq = iter([ws, ws, ws_running])
 
     async def fake_db(workspace_id, conn=None):
-        try:
-            return next(db_seq)
-        except StopIteration:
-            return ws_running
+        return next(db_seq, ws_running)
 
     @asynccontextmanager
     async def fake_subscribe(workspace_id, *, computer_id=None):
@@ -1714,39 +1703,20 @@ async def test_workspace_events_subscribes_by_computer_and_frames_both_ids(clien
     """The route subscribes on the machine's channel -- where every writer
     publishes -- and names both ids in each frame, so a client holding only a
     workspace id learns its computer from the stream."""
-    from contextlib import asynccontextmanager
-
     ws = _ws(status="starting", computer_id="comp-9")
     ws_running = {**ws, "status": "running"}
     db_seq = iter([ws, ws, ws_running])
     subscribed: list[tuple[str, str | None]] = []
 
     async def fake_db(workspace_id, conn=None):
-        try:
-            return next(db_seq)
-        except StopIteration:
-            return ws_running
-
-    @asynccontextmanager
-    async def fake_subscribe(workspace_id, *, computer_id=None):
-        subscribed.append((workspace_id, computer_id))
-        sent = False
-
-        async def wait(timeout):
-            nonlocal sent
-            if not sent:
-                sent = True
-                return ("message", {"computer_id": computer_id, "status": "running"})
-            return ("timeout", None)
-
-        yield wait
+        return next(db_seq, ws_running)
 
     with (
         patch(
             "src.server.app.workspaces.db_get_workspace",
             new=AsyncMock(side_effect=fake_db),
         ),
-        patch("src.server.app.workspaces.subscribe_to_status", new=fake_subscribe),
+        patch("src.server.app.workspaces.subscribe_to_status", new=_deliver_once({"computer_id": "comp-9", "status": "running"}, subscribed)),
     ):
         events = await _collect_sse_events(
             client,
@@ -1766,39 +1736,20 @@ async def test_workspace_events_subscribes_by_computer_and_frames_both_ids(clien
 async def test_workspace_events_falls_back_to_the_workspace_channel(client):
     """A workspace with no machine keeps its own channel, and frames a null
     computer_id rather than dropping the key."""
-    from contextlib import asynccontextmanager
-
     ws = _ws(status="stopped", computer_id=None)
     ws_running = {**ws, "status": "running"}
     db_seq = iter([ws, ws, ws_running])
     subscribed: list[tuple[str, str | None]] = []
 
     async def fake_db(workspace_id, conn=None):
-        try:
-            return next(db_seq)
-        except StopIteration:
-            return ws_running
-
-    @asynccontextmanager
-    async def fake_subscribe(workspace_id, *, computer_id=None):
-        subscribed.append((workspace_id, computer_id))
-        sent = False
-
-        async def wait(timeout):
-            nonlocal sent
-            if not sent:
-                sent = True
-                return ("message", {"workspace_id": workspace_id, "status": "running"})
-            return ("timeout", None)
-
-        yield wait
+        return next(db_seq, ws_running)
 
     with (
         patch(
             "src.server.app.workspaces.db_get_workspace",
             new=AsyncMock(side_effect=fake_db),
         ),
-        patch("src.server.app.workspaces.subscribe_to_status", new=fake_subscribe),
+        patch("src.server.app.workspaces.subscribe_to_status", new=_deliver_once({"workspace_id": ws["workspace_id"], "status": "running"}, subscribed)),
     ):
         events = await _collect_sse_events(
             client,
@@ -1958,7 +1909,6 @@ async def test_delete_workspace_success(client, query, delete_files):
         patch("src.server.app.workspaces.WorkspaceManager") as MockWM,
     ):
         mock_manager = AsyncMock()
-        mock_manager.delete_workspace = AsyncMock()
         MockWM.get_instance.return_value = mock_manager
 
         resp = await client.delete(
