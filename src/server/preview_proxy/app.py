@@ -22,7 +22,7 @@ from opentelemetry.context import _SUPPRESS_INSTRUMENTATION_KEY
 from src.server.preview_proxy.activity import PreviewActivity
 from src.server.preview_proxy.headers import request_headers, response_headers
 from src.server.preview_proxy.limits import SandboxSlots
-from src.server.preview_proxy.artifacts import serve_artifact
+from src.server.preview_proxy.artifacts import message_page, serve_artifact
 from src.server.preview_proxy.ws import relay_websocket
 from src.server.services.preview_base import PreviewBase
 from src.server.services.preview_capabilities import (
@@ -107,14 +107,7 @@ def _header(scope: dict[str, Any], name: bytes) -> str | None:
 
 async def _page(send: Any, status: int) -> None:
     title, text = _PAGES[status]
-    body = (
-        "<!doctype html><html><head><meta charset=\"utf-8\">"
-        "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
-        f"<title>{title}</title></head>"
-        "<body style=\"font-family:system-ui,sans-serif;max-width:32rem;"
-        "margin:4rem auto;padding:0 1rem;color:#333\">"
-        f"<h1 style=\"font-size:1.25rem\">{title}</h1><p>{text}</p></body></html>"
-    ).encode()
+    body = message_page(title, text)
     await send(
         {
             "type": "http.response.start",

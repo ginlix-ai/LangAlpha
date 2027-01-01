@@ -471,11 +471,9 @@ def _etag_matches(if_none_match: str, etag: str) -> bool:
     return False
 
 
-def error_page(status: int, frame_ancestors: str | None) -> ServedArtifactFile:
-    """The page an error answers with: a frame a link took here shows it, and a
-    fetch reads only the status."""
-    title, text = _ERRORS[status]
-    body = (
+def message_page(title: str, text: str) -> bytes:
+    """The HTML page that shows a visitor one message, here and from the proxy."""
+    return (
         '<!doctype html><html><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width,initial-scale=1">'
         f"<title>{title}</title></head>"
@@ -483,6 +481,13 @@ def error_page(status: int, frame_ancestors: str | None) -> ServedArtifactFile:
         'margin:4rem auto;padding:0 1rem;color:#333">'
         f'<h1 style="font-size:1.25rem">{title}</h1><p>{text}</p></body></html>'
     ).encode()
+
+
+def error_page(status: int, frame_ancestors: str | None) -> ServedArtifactFile:
+    """The page an error answers with: a frame a link took here shows it, and a
+    fetch reads only the status."""
+    title, text = _ERRORS[status]
+    body = message_page(title, text)
     csp = _ERROR_CSP
     if frame_ancestors:
         # A version's page frames its own files, and one missing shows this.
