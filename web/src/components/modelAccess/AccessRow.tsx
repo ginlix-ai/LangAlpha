@@ -1,12 +1,11 @@
 import { useContext, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { ClaudeCodePlan } from '@/api/model';
 import { BrandMark } from '@/pages/ChatAgent/components/mcp/BrandMark';
 import { IdentityTile } from '@/pages/ChatAgent/components/mcp/IdentityTile';
 import { llmProviderArt } from '@/lib/providerArt';
 import { cn } from '@/lib/utils';
 import { StatusActions, StatusLabel, type RowStatus } from './parts';
-import { UsageCells, UsageDetail } from './PlanUsage';
+import { UsageCells, UsageDetail, type PlanUse } from './PlanUsage';
 import { UsageTableContext } from './usageSteps';
 
 /** A row's mark: the provider's, or a glyph for a row that is not a
@@ -16,7 +15,7 @@ type AccessRowMark = { provider: string; icon?: never } | { icon: ReactNode; pro
 /** One connection's row: its mark (the provider's, or a glyph on the name's
  *  tile for a row that is not a provider's), its name, what it is, its live
  *  status, Manage. In a usage table (`UsageTableContext`) it lays out on the table's
- *  columns, with the use of the Claude plan behind it (`plan`) in them;
+ *  columns, with the use of the plan behind it (`use`) in them;
  *  a row with no plan takes those columns for its text. */
 export function AccessRow({
   provider,
@@ -26,8 +25,7 @@ export function AccessRow({
   unverified = false,
   detail,
   wrapDetail = false,
-  plan,
-  limited = false,
+  use,
   status,
   action,
   testId,
@@ -40,10 +38,9 @@ export function AccessRow({
   detail?: React.ReactNode;
   /** A detail worded as a sentence, which wraps rather than loses its end. */
   wrapDetail?: boolean;
-  /** The Claude plan whose use the row shows, on one line with its detail,
-   *  and whether its detail names a limit, which stands alone there. */
-  plan?: ClaudeCodePlan;
-  limited?: boolean;
+  /** The plan's use, on one line with the detail; a detail that names the
+   *  limit it is held at stands alone there. */
+  use?: PlanUse | null;
   /** None for a row with nothing to report, such as a way to connect. */
   status?: RowStatus;
   action?: React.ReactNode;
@@ -71,15 +68,15 @@ export function AccessRow({
     return (
       <li data-testid={testId} className={cn('col-span-full flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3', steps.row)}>
         {mark}
-        <div className={cn('flex min-w-0 flex-[1_1_12rem] flex-col gap-0.5', !plan && steps.spanUsage)}>
+        <div className={cn('flex min-w-0 flex-[1_1_12rem] flex-col gap-0.5', !use && steps.spanUsage)}>
           {nameLine}
           {detail && (
-            <span data-row-detail className={plan ? 'text-xs' : detailClass} style={{ color: 'var(--color-text-tertiary)' }}>
-              {plan ? <UsageDetail text={detail} plan={plan} tail="bars" whole={limited} /> : detail}
+            <span data-row-detail className={use ? 'text-xs' : detailClass} style={{ color: 'var(--color-text-tertiary)' }}>
+              {use ? <UsageDetail text={detail} plan={use.plan} maker={use.maker} tail="bars" whole={!!use.limit} /> : detail}
             </span>
           )}
         </div>
-        {plan && <UsageCells plan={plan} />}
+        {use && <UsageCells plan={use.plan} maker={use.maker} />}
         <div className={cn('ml-auto flex shrink-0 items-center gap-3', steps.tail)}>
           {status && <StatusLabel status={status} className="shrink-0 whitespace-nowrap" />}
           <div className="shrink-0">{action}</div>

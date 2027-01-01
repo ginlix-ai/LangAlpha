@@ -1,8 +1,11 @@
 import { useContext, useLayoutEffect, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { ClaudeCodePlan, PlanCredential } from '@/api/model';
+import type { ClaudeCodePlanHeld, PlanCredential, PlanReading } from '@/api/model';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
+import { planTitle, type SubscriptionProvider } from '@/api/oauth';
 import { usePlanClock } from '@/hooks/useClaudeCodePlan';
+import { useOAuthStatus } from '@/hooks/useConfiguredProviders';
+import { useSubscriptionUsage } from '@/hooks/useSubscriptionUsage';
 import {
   NEAR_LIMIT, fullerWindow, limitDetail, percentOf, planTime, planWindows, resetsLabel, rowLimit,
   type MeterWindow, type PlanClock, type WindowUse,
@@ -13,9 +16,11 @@ import { CheckNowButton } from './PlanCheck';
 import { UsageTableContext } from './usageSteps';
 import { usePlanCheck } from './usePlanCheck';
 
+type Translate = (key: string, opts?: Record<string, unknown>) => string;
+
 const TRACK = 'color-mix(in srgb, var(--color-text-tertiary) 28%, transparent)';
 const tone = (use: WindowUse) => (use.used >= NEAR_LIMIT ? 'var(--color-warning)' : undefined);
-const shortName = (t: (key: string) => string, window: MeterWindow) => t(`claudeCodePlan.short.${window}`);
+const shortName = (t: Translate, window: MeterWindow) => t(`claudeCodePlan.short.${window}`);
 
 /** Ticks in a window's meter. */
 const TICKS = 8;
@@ -37,24 +42,39 @@ function Ticks({ use }: { use: WindowUse }) {
   );
 }
 
-/** Both windows' resets, for a tooltip; null unless both are known. */
-function resetsBoth(windows: WindowUse[], clock: PlanClock) {
-  const [five, seven] = (['five_hour', 'seven_day'] as const).map((w) => windows.find((u) => u.window === w));
-  return five && seven ? { time5: planTime(five.resetsAt, clock), time7: planTime(seven.resetsAt, clock) } : null;
+/** When the windows reset, for a tooltip: `both` worded with both, `one` with
+ *  the only one a plan has; null with none. */
+function resetsText(t: Translate, both: string, one: string, windows: WindowUse[], clock: PlanClock, values: Record<string, string> = {}): string | null {
+  const [first, second] = windows;
+  if (!first) return null;
+  if (!second) return t(one, { ...values, window: shortName(t, first.window), time: planTime(first.resetsAt, clock) });
+  return t(both, { ...values, time5: planTime(first.resetsAt, clock), time7: planTime(second.resetsAt, clock) });
 }
+
+/** Whose plan a reading is of, which says where it came from and what else
+ *  counts against it. */
+type PlanMaker = 'claude' | 'chatgpt';
+/** A plan's use as a row shows it, and the limit it is held at, if any. */
+export interface PlanUse {
+  maker: PlanMaker;
+  plan: PlanReading;
+  limit: ClaudeCodePlanHeld | null;
+}
+
+const AS_OF = { claude: 'models:claudeCodePlan.asOf', chatgpt: 'models:claudeCodePlan.asOfChatGPT' } as const;
 
 /**
  * The plan's use, explained on hover or focus: as of when, and what else
  * counts against it, then when each window resets. One trigger per row
  * takes focus, so a keyboard reaches it once.
  */
-function PlanTip({ plan, focusable, children }: { plan: ClaudeCodePlan; focusable: boolean; children: ReactNode }) {
+function PlanTip({ plan, maker, focusable, children }: { plan: PlanReading; maker: PlanMaker; focusable: boolean; children: ReactNode }) {
   const { t } = useTranslation();
   const clock = usePlanClock();
-  const resets = resetsBoth(planWindows(plan, clock.now), clock);
+  const resets = resetsText(t, 'models:claudeCodePlan.meter.resets', 'models:claudeCodePlan.meter.resetsOne', planWindows(plan, clock.now), clock);
   const lines = [
-    t('models:claudeCodePlan.asOf', { ago: relativeTime(plan.observed_at, clock.locale, clock.now) }),
-    ...(resets ? [t('models:claudeCodePlan.meter.resets', resets)] : []),
+    t(AS_OF[maker], { ago: relativeTime(plan.observed_at, clock.locale, clock.now) }),
+    ...(resets ? [resets] : []),
   ];
   return (
     <TooltipProvider delayDuration={300}>
@@ -91,7 +111,7 @@ function WindowMeter({ use, label = false }: { use: WindowUse; label?: boolean }
 
 /** A row's use in the table's columns: 5h, 7d, and when the fuller window
  *  resets. Empty cells where a window reported nothing. */
-export function UsageCells({ plan }: { plan: ClaudeCodePlan | null | undefined }) {
+export function UsageCells({ plan, maker }: { plan: PlanReading | null | undefined; maker: PlanMaker }) {
   const { t } = useTranslation();
   const steps = useContext(UsageTableContext);
   const clock = usePlanClock();
@@ -103,7 +123,7 @@ export function UsageCells({ plan }: { plan: ClaudeCodePlan | null | undefined }
     return (
       <span key={window} data-usage-cell className={cn('items-center text-xs', steps.window)}>
         {use && plan && (
-          <PlanTip plan={plan} focusable={use === windows[0]}>
+          <PlanTip plan={plan} maker={maker} focusable={use === windows[0]}>
             <span className="sr-only">{shortName(t, window)}</span>
             <WindowMeter use={use} />
           </PlanTip>
@@ -117,7 +137,7 @@ export function UsageCells({ plan }: { plan: ClaudeCodePlan | null | undefined }
       {cell('seven_day')}
       <span data-usage-cell className={cn('text-xs whitespace-nowrap', steps.resets)} style={{ color: 'var(--color-text-tertiary)' }}>
         {fuller && plan && (
-          <PlanTip plan={plan} focusable={false}>
+          <PlanTip plan={plan} maker={maker} focusable={false}>
             <span className="sr-only">{t('models:claudeCodePlan.table.resets')}</span>
             {resetsLabel(fuller.resetsAt, clock)}
           </PlanTip>
@@ -156,11 +176,11 @@ export function UsageHeaderRow({ first, aside, windows = true }: { first: string
 
 /** Each window as a short bar on the detail line, its name before it and
  *  its share after, the shares a fixed width so rows line up. */
-function InlineBars({ plan }: { plan: ClaudeCodePlan }) {
+function InlineBars({ plan, maker }: { plan: PlanReading; maker: PlanMaker }) {
   const { t } = useTranslation();
   const clock = usePlanClock();
   return (
-    <PlanTip plan={plan} focusable>
+    <PlanTip plan={plan} maker={maker} focusable>
       <span className="inline-flex items-center gap-x-3 tabular-nums">
         {planWindows(plan, clock.now).map((use) => (
           <span key={use.window} data-plan-window={use.window} className="inline-flex items-center gap-1" style={{ color: tone(use) }}>
@@ -194,9 +214,10 @@ export type DetailTail = 'bars' | 'pending' | null;
  * room left, so its ellipsis ends right before the " · "; CSS's own would
  * leave part of a glyph's width as a gap there. Its whole is in a hover title.
  */
-export function UsageDetail({ text, plan, tail, whole = false }: {
+export function UsageDetail({ text, plan, maker, tail, whole = false }: {
   text: ReactNode;
-  plan: ClaudeCodePlan | null | undefined;
+  plan: PlanReading | null | undefined;
+  maker: PlanMaker;
   tail: DetailTail;
   whole?: boolean;
 }) {
@@ -209,7 +230,7 @@ export function UsageDetail({ text, plan, tail, whole = false }: {
   const yields = tail === 'pending';
   const cut = useFittedText(line, full, yields ? null : tailEl);
   const shown = yields ? t('models:claudeCodePlan.pending')
-    : tail === 'bars' && plan && planWindows(plan, clock.now).length > 0 ? <InlineBars plan={plan} /> : null;
+    : tail === 'bars' && plan && planWindows(plan, clock.now).length > 0 ? <InlineBars plan={plan} maker={maker} /> : null;
   if (whole) return <span data-usage-whole className="block truncate">{text}</span>;
   return (
     <span ref={setLine} data-usage-line className="flex min-w-0 items-center whitespace-nowrap">
@@ -278,31 +299,34 @@ function useFittedText(
  *  a check holds it (`CheckTarget`). */
 export interface PickerMeter {
   name: string;
-  plan: ClaudeCodePlan | null | undefined;
+  plan: PlanReading | null | undefined;
   credential: PlanCredential | null;
   checkAfter: number | null;
 }
 
-/**
- * The model picker's Claude Code header. Whose plan its turns run on, then
- * each window's ticks and share as the table draws them, with both resets
- * on hover, or, where no window reported, the limit it is held at or that
- * use shows after the first turn, and Check now as an icon in the stars'
- * column where the token works.
- * Two lines: the picker's width holds the name or the meter, not both.
- */
-export function PickerPlanMeter({ meter: { name, plan, credential, checkAfter } }: { meter: PickerMeter }) {
+/** A plan's meter over the picker's list: whose plan, then each window's
+ *  ticks and share as the table draws them, with the resets on hover, or
+ *  `empty` where no window is known, and `aside` in the stars' column.
+ *  Two lines: the picker's width holds the name or the meter, not both, so
+ *  what else heads the list (`beside`) shares the name's. */
+function MeterHeader({ title, beside, plan, empty, aside }: {
+  title: string;
+  beside?: ReactNode;
+  plan: PlanReading | null | undefined;
+  empty: string;
+  aside?: ReactNode;
+}) {
   const { t } = useTranslation();
   const clock = usePlanClock();
-  const check = usePlanCheck(credential ? [{ credential, checkAfter }] : []);
   const windows = planWindows(plan, clock.now);
-  const limit = rowLimit(plan, clock.now);
-  const resets = resetsBoth(windows, clock);
   const ago = plan ? relativeTime(plan.observed_at, clock.locale, clock.now) : '';
-  const tip = resets ? t('models:claudeCodePlan.meter.tip', { ago, ...resets }) : t('models:claudeCodePlan.asOf', { ago });
+  const tip = resetsText(t, 'models:claudeCodePlan.meter.tip', 'models:claudeCodePlan.meter.tipOne', windows, clock, { ago }) ?? undefined;
   return (
     <span data-plan-meter className="flex min-w-0 flex-1 flex-col gap-0.5 whitespace-nowrap">
-      <span className="min-w-0 truncate">{t('models:claudeCodePlan.meter.title', { name })}</span>
+      <span className="flex min-w-0 items-center justify-between gap-2">
+        <span className="min-w-0 truncate">{title}</span>
+        {beside}
+      </span>
       <span className="flex min-w-0 items-center justify-between gap-2">
         {windows.length > 0 ? (
           <TooltipProvider delayDuration={300}>
@@ -321,10 +345,52 @@ export function PickerPlanMeter({ meter: { name, plan, credential, checkAfter } 
             </Tooltip>
           </TooltipProvider>
         ) : (
-          <span className="min-w-0 truncate">{limit ? limitDetail(t, limit, clock) : t('models:claudeCodePlan.meter.empty')}</span>
+          <span className="min-w-0 truncate">{empty}</span>
         )}
-        {credential && <CheckNowButton check={check} icon />}
+        {aside}
       </span>
     </span>
+  );
+}
+
+/** The model picker's Claude Code header: the plan its turns run on, or,
+ *  where no window reported, the limit it is held at or that use shows after
+ *  the first turn, and Check now as an icon where the token works. */
+export function PickerPlanMeter({ meter: { name, plan, credential, checkAfter }, beside }: { meter: PickerMeter; beside?: ReactNode }) {
+  const { t } = useTranslation();
+  const clock = usePlanClock();
+  const check = usePlanCheck(credential ? [{ credential, checkAfter }] : []);
+  const limit = rowLimit(plan, clock.now);
+  return (
+    <MeterHeader
+      title={t('models:claudeCodePlan.meter.title', { name })}
+      beside={beside}
+      plan={plan}
+      empty={limit ? limitDetail(t, limit, clock) : t('models:claudeCodePlan.meter.empty')}
+      aside={credential && <CheckNowButton check={check} icon />}
+    />
+  );
+}
+
+/** The model picker's header over a sign-in's models: the plan and its use,
+ *  read as the picker opens, or `fallback` for a sign-in with none to read. */
+export function PickerSubscriptionMeter({ provider, beside, fallback }: {
+  provider: SubscriptionProvider;
+  beside?: ReactNode;
+  fallback: ReactNode;
+}) {
+  const { t } = useTranslation();
+  const tier = useOAuthStatus(provider).data?.plan_name;
+  // Beside the connection switch, which names the provider, the line holds the tier alone.
+  const plan = (beside && tier) || planTitle(provider, tier);
+  const { data, isError } = useSubscriptionUsage(provider);
+  if (data === null) return <>{fallback}</>;
+  return (
+    <MeterHeader
+      title={t('payer.plan', { plan })}
+      beside={beside}
+      plan={data}
+      empty={t(data || isError ? 'models:claudeCodePlan.meter.unread' : 'models:claudeCodePlan.meter.reading')}
+    />
   );
 }

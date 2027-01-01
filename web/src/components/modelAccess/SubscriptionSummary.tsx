@@ -3,8 +3,7 @@ import { useOAuthStatus } from '@/hooks/useConfiguredProviders';
 import { useAvailableModels } from '@/hooks/useProviderModels';
 import { useAllModels } from '@/hooks/useAllModels';
 import { modelLabel } from '@/lib/modelLabel';
-import { subscriptionKey, type SubscriptionProvider } from '@/api/oauth';
-import { planLabel } from './planLabel';
+import { planTitle, subscriptionKey, type SubscriptionProvider } from '@/api/oauth';
 import { FactRow, ModelChips, StatusLabel } from './parts';
 
 /** A connected subscription: the account, its plan by name, and the models it
@@ -16,7 +15,7 @@ export function SubscriptionSummary({ provider }: { provider: SubscriptionProvid
   const connected = status?.state === 'connected';
   const list = useAvailableModels(provider, { enabled: connected });
   const { metadata } = useAllModels();
-  const plan = planLabel(provider, status?.plan_type);
+  const plan = status?.plan_name ? planTitle(provider, status.plan_name) : null;
   const account = status?.email || status?.account_id || null;
 
   return (

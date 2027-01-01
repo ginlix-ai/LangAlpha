@@ -2,6 +2,7 @@
 seen in production or the shape the provider's own client parses."""
 
 import functools
+import json
 from datetime import datetime, timezone
 
 import anthropic
@@ -119,6 +120,59 @@ def test_a_codex_plan_without_codex_is_a_plan_that_excludes_it():
 ])
 def test_a_refusal_reads_as_its_provider_meant_it(text, reason):
     assert read_refusal(RuntimeError(text)).reason == reason
+
+
+def _ended_stream(shape: str, error: dict) -> Exception:
+    """What a turn meets when OpenAI ends a stream it had accepted with
+    ``error``, decoded by the SDK from the wire."""
+    from src.llms.extension.codex import ChatCodexOpenAI
+
+    event = {
+        "response.failed": {"type": "response.failed", "response": {"id": "r", "output": [], "error": error}},
+        "error": {**error, "type": "error"},
+        "nested error": {"type": "error", "error": error},
+    }[shape]
+    answer = httpx2.Response(
+        200, headers={"content-type": "text/event-stream"}, text=f"event: {event['type']}\ndata: {json.dumps(event)}\n\n",
+    )
+    model = ChatCodexOpenAI(
+        model="gpt-6.2-sol", api_key="k", base_url="https://provider.example/v1", max_retries=0,
+        use_responses_api=True, streaming=True,
+        http_client=openai.DefaultHttpxClient(transport=httpx2.MockTransport(lambda _request: answer)),
+    )
+    with pytest.raises(Exception) as raised:
+        model.invoke("hello")
+    return raised.value
+
+
+@pytest.mark.parametrize("shape", ["response.failed", "error", "nested error"])
+@pytest.mark.parametrize(("code", "reason", "terminal"), [
+    ("usage_limit_reached", "plan_limit", True),
+    ("usage_not_included", "plan_excludes", True),
+    ("credit_balance_exhausted", "out_of_credit", True),
+    ("organization_spend_limit_exceeded", "quota_exceeded", True),
+    ("cyber_policy", "content_blocked", True),
+    ("invalid_prompt", "content_blocked", True),
+    ("server_is_overloaded", "overloaded", False),
+    ("slow_down", "rate_limited", False),
+])
+def test_an_openai_refusal_reads_the_same_once_the_stream_has_opened(code, reason, terminal, shape):
+    exc = _ended_stream(shape, {"code": code, "message": "no reason in words"})
+    assert read_refusal(exc).reason == reason
+    assert is_terminal_refusal(exc) is terminal
+
+
+@pytest.mark.parametrize("shape", ["response.failed", "nested error"])
+def test_a_streamed_plan_limit_keeps_what_the_error_says_beside_its_code(shape):
+    """Its code can be a rate limit's, and only the type say it is the plan's."""
+    exc = _ended_stream(shape, {**_CODEX_LIMIT["error"], "code": "rate_limit_exceeded"})
+    assert read_refusal(exc) == read_refusal(_openai(429, _CODEX_LIMIT))
+
+
+def test_a_codex_workspace_spend_limit_is_not_the_plans():
+    """It shares the plan limit's type, told apart by its code (codex-rs, ``map_api_error_details``)."""
+    exc = _openai(429, {"error": {**_CODEX_LIMIT["error"], "code": "spend_limit_reached"}})
+    assert read_refusal(exc).reason == "quota_exceeded"
 
 
 def test_a_status_the_sdk_set_decides_when_the_body_names_nothing():

@@ -11,7 +11,8 @@ from datetime import timedelta
 from types import MappingProxyType
 from typing import Any, Awaitable, Callable, Mapping, Optional
 
-from src.server.services import codex_oauth, grok_oauth
+from src.server.models.plan_use import PlanReading
+from src.server.services import codex_oauth, codex_usage, grok_oauth
 from src.server.services.oauth_protocol import TokenSet, permanent_refresh_failure
 from src.server.services.oauth_refresh_wait import REFRESH_BUFFER
 
@@ -34,7 +35,10 @@ class SubscriptionProvider:
     error_text)`` says a model call refused the access token itself, which a
     refresh may fix; ``plan_refused`` that it refused the account's plan,
     which nothing on our side fixes. ``request_headers(tokens)`` are sent with
-    every call the token makes.
+    every call the token makes. ``read_usage(tokens)`` asks how much of the plan
+    is used, None for a provider that does not say. ``plan_name(code)`` is
+    the plan's name after ``account_name`` (``Plus``), None for a code with
+    none known.
     """
 
     id: str
@@ -45,6 +49,8 @@ class SubscriptionProvider:
     token_refused: Callable[[Any, str], bool] = _refused_on_401
     plan_refused: Callable[[Any, str], bool] = _never
     request_headers: Callable[[TokenSet], dict[str, str]] = lambda _tokens: {}
+    read_usage: Optional[Callable[[TokenSet], Awaitable[PlanReading]]] = None
+    plan_name: Callable[[Optional[str]], Optional[str]] = lambda _code: None
 
 
 SUBSCRIPTIONS: Mapping[str, SubscriptionProvider] = MappingProxyType({
@@ -55,6 +61,8 @@ SUBSCRIPTIONS: Mapping[str, SubscriptionProvider] = MappingProxyType({
             account_name="ChatGPT",
             refresh=codex_oauth.refresh_tokens,
             request_headers=codex_oauth.request_headers,
+            read_usage=codex_usage.read_usage,
+            plan_name=codex_oauth.plan_name,
         ),
         SubscriptionProvider(
             id=grok_oauth.GROK_PROVIDER,

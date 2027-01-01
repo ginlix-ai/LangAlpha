@@ -62,17 +62,22 @@ export interface ClaudeCodePlanHeld {
   reset_known: boolean;
 }
 
-/** How much of the Claude plan behind a token its last request reported
- *  used: each window's share (0 to 1) and when it resets, every limit still
- *  ahead, in no particular order, and whether the account bills past the
- *  limit to usage credits (null until reported). A window that has passed is
- *  sent as null. */
-export interface ClaudeCodePlan {
+/** How much of a plan is used, a Claude plan's or a ChatGPT one's: each
+ *  window's share (0 to 1) and when it resets, and every limit still ahead,
+ *  in no particular order. A window the plan does not have, or one that has
+ *  passed, is null. */
+export interface PlanReading {
   five_hour: { used: number; resets_at: string } | null;
   seven_day: { used: number; resets_at: string } | null;
   limits: ClaudeCodePlanHeld[];
-  credits: 'on' | 'off' | null;
   observed_at: string;
+}
+
+/** The Claude plan behind a token, as its last request reported it, with
+ *  whether the account bills past the limit to usage credits (null until
+ *  reported). */
+export interface ClaudeCodePlan extends PlanReading {
+  credits: 'on' | 'off' | null;
 }
 
 /** The Claude plan a Check now reads: the saved token's, or a computer's own token's. */

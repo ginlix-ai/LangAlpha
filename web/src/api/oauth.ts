@@ -6,16 +6,18 @@
  * themselves rather than showing the server's sentence.
  */
 import { api } from '@/api/client';
+import type { PlanReading } from '@/api/model';
 import { CLAUDE_CODE } from '@/lib/claudeCode';
 
 /**
  * Every subscription, in the order they are offered: the provider it is saved
  * under, the short name its query key and copy (`modelAccess.<key>`) go by,
- * the name a connection row carries, and its routes.
+ * the name a connection row carries, its routes, and whether it says how much
+ * of its plan is used.
  */
 export const SUBSCRIPTIONS = [
-  { provider: 'codex-oauth', key: 'codex', name: 'ChatGPT', path: '/api/v1/oauth/codex' },
-  { provider: 'grok-oauth', key: 'grok', name: 'Grok', path: '/api/v1/oauth/grok' },
+  { provider: 'codex-oauth', key: 'codex', name: 'ChatGPT', path: '/api/v1/oauth/codex', usage: true },
+  { provider: 'grok-oauth', key: 'grok', name: 'Grok', path: '/api/v1/oauth/grok', usage: false },
 ] as const;
 
 /** Every plan a user signs in to, in the order they are offered: the
@@ -38,6 +40,11 @@ export function subscriptionKey(provider: SubscriptionProvider): SubscriptionKey
   return subscription(provider).key;
 }
 
+/** What the sign-in runs on, as its maker sells it: "ChatGPT Plus", or the
+ *  account's name alone while the plan has none. */
+export const planTitle = (provider: SubscriptionProvider, planName: string | null | undefined): string =>
+  [subscription(provider).name, planName].filter(Boolean).join(' ');
+
 export type ConnectionState = 'connected' | 'needs_reauth' | 'disconnected';
 
 export interface OAuthStatus {
@@ -48,6 +55,9 @@ export interface OAuthStatus {
   account_id: string | null;
   email: string | null;
   plan_type: string | null;
+  /** The plan's name after the account's ("Plus" of ChatGPT Plus); null for a
+   *  code the server has no name for. */
+  plan_name: string | null;
   expires_at: string | null;
   needs_reauth_at: string | null;
   last_error_code: string | null;
@@ -93,6 +103,7 @@ function normalizeStatus(data: Partial<OAuthStatus> | null | undefined): OAuthSt
     account_id: data?.account_id ?? null,
     email: data?.email ?? null,
     plan_type: data?.plan_type ?? null,
+    plan_name: data?.plan_name ?? null,
     expires_at: data?.expires_at ?? null,
     needs_reauth_at: data?.needs_reauth_at ?? null,
     last_error_code: data?.last_error_code ?? null,
@@ -102,6 +113,18 @@ function normalizeStatus(data: Partial<OAuthStatus> | null | undefined): OAuthSt
 export async function getOAuthStatus(provider: SubscriptionProvider): Promise<OAuthStatus> {
   const { data } = await api.get(`${subscription(provider).path}/status`);
   return normalizeStatus(data as Partial<OAuthStatus>);
+}
+
+/** A plan's use, and the account it was read for. */
+export interface SubscriptionUsage extends PlanReading {
+  account_id: string;
+}
+
+/** How much of the sign-in's plan is used, asked of the provider at no cost
+ *  to the plan; null for one that does not say. */
+export async function getSubscriptionUsage(provider: SubscriptionProvider): Promise<SubscriptionUsage | null> {
+  const { data } = await api.get(`${subscription(provider).path}/usage`);
+  return (data as SubscriptionUsage | null) ?? null;
 }
 
 export async function disconnectOAuth(provider: SubscriptionProvider): Promise<void> {

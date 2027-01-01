@@ -25,7 +25,7 @@ describe('UsageDetail', () => {
   afterEach(() => vi.restoreAllMocks());
 
   it('keeps whose token it is whole and lets the pending note give way', () => {
-    render(<UsageDetail text={TEXT} plan={null} tail="pending" />);
+    render(<UsageDetail text={TEXT} plan={null} maker="claude" tail="pending" />);
     const text = screen.getByText(TEXT, { selector: 'span:not([hidden])' });
     expect(text).not.toHaveAttribute('title');
     expect(text).toHaveClass('flex-none');
@@ -33,7 +33,7 @@ describe('UsageDetail', () => {
   });
 
   it('cuts the text where it alone outgrows the line', () => {
-    render(<UsageDetail text={`${TEXT} · user@example.com`} plan={null} tail="pending" />);
+    render(<UsageDetail text={`${TEXT} · user@example.com`} plan={null} maker="claude" tail="pending" />);
     const text = screen.getByTitle(`${TEXT} · user@example.com`);
     expect(text.textContent).toMatch(/…$/);
     expect(text.textContent!.length * 10).toBeLessThanOrEqual(LINE);

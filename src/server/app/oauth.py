@@ -4,6 +4,7 @@ OAuth Router: connect subscription providers (ChatGPT Codex, Grok).
 - POST   /api/v1/oauth/{codex,grok}/device/initiate   Start a device code flow
 - POST   /api/v1/oauth/{codex,grok}/device/poll       Poll for the user's approval
 - GET    /api/v1/oauth/{codex,grok}/status            Connection status
+- GET    /api/v1/oauth/{codex,grok}/usage             How much of the plan is used
 - DELETE /api/v1/oauth/{codex,grok}                   Disconnect (delete tokens)
 """
 
@@ -17,6 +18,7 @@ from fastapi import APIRouter, HTTPException
 
 from src.server.database.oauth_tokens import connection_change, delete_oauth_tokens, get_oauth_connection
 from src.server.models.oauth import OAuthStatus
+from src.server.models.plan_use import SubscriptionUsage
 from src.server.services import codex_oauth, grok_oauth
 from src.server.services.oauth_health import connection_changed, store_tokens
 from src.server.services.oauth_protocol import (
@@ -32,6 +34,7 @@ from src.server.services.activity import Action
 from src.server.services.policy import OWN_SUBSCRIPTIONS
 from src.server.services.account import require_policy
 from src.server.services.oauth_signin import OAuthRefusal, exchange_failure, require_cache
+from src.server.services.subscription_usage import UsageUnavailable, subscription_usage
 from src.server.utils.api import CurrentUserId
 from src.utils.cache.throttle import throttle
 
@@ -284,7 +287,24 @@ async def _poll_once(cache, flow: DeviceFlow, user_id: str) -> dict:
 @router.get("/{key}/status", response_model=OAuthStatus)
 async def oauth_status(key: str, user_id: CurrentUserId) -> OAuthStatus:
     """The connection's status, read without decrypting its tokens."""
-    return OAuthStatus.from_row(await get_oauth_connection(user_id, _device_flow(key).provider))
+    provider = _device_flow(key).provider
+    return OAuthStatus.from_row(await get_oauth_connection(user_id, provider), provider)
+
+
+@router.get("/{key}/usage", response_model=SubscriptionUsage | None)
+async def oauth_usage(key: str, user_id: CurrentUserId) -> SubscriptionUsage | None:
+    """How much of the plan is used and when each window resets, asked of the
+    provider at no cost to the plan. Null where there is none to read
+    (``subscription_usage``); 502 ``usage_unavailable`` where the provider did
+    not answer, so a client keeps the reading it has."""
+    flow = _device_flow(key)
+    try:
+        return await subscription_usage(user_id, flow.provider)
+    except UsageUnavailable:
+        raise _fail(
+            502, "usage_unavailable", f"{flow.upstream} did not say how much of the plan is used. Try again shortly.",
+            retryable=True,
+        )
 
 
 @router.delete("/{key}")

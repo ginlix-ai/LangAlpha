@@ -7,10 +7,11 @@
  * Settings gives, clears the thread's own instead of pinning today's default as
  * a permanent choice: that is the only way back to following Settings.
  */
-import type { ComponentProps } from 'react';
+import type { ComponentProps, ReactNode } from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ChatInputModelMenu } from '../chat-input.modelMenu';
 import type { ModelTuning } from '../chat-input.modelTuning';
 import { modelGroups } from '@/lib/modelGroups';
@@ -28,6 +29,11 @@ vi.mock('@/hooks/useAccount', () => ({
     setterName: () => ({ start: '', mid: '' }),
   }),
 }));
+
+const queryClient = new QueryClient({ defaultOptions: { queries: { enabled: false } } });
+const Host = ({ children }: { children: ReactNode }) => (
+  <QueryClientProvider client={queryClient}><MemoryRouter>{children}</MemoryRouter></QueryClientProvider>
+);
 
 const metadata = {
   sonnet: {
@@ -118,7 +124,7 @@ function props(over: Partial<ComponentProps<typeof ChatInputModelMenu>> = {}): C
 const pill = () => screen.getByTitle('Select model');
 
 function open(over: Partial<ComponentProps<typeof ChatInputModelMenu>> = {}) {
-  const view = render(<MemoryRouter><ChatInputModelMenu {...props(over)} /></MemoryRouter>);
+  const view = render(<Host><ChatInputModelMenu {...props(over)} /></Host>);
   fireEvent.click(pill());
   return view;
 }
@@ -142,23 +148,23 @@ beforeEach(() => {
 
 describe('the pill', () => {
   it('names the model and, quieter, its level', () => {
-    render(<MemoryRouter><ChatInputModelMenu {...props()} /></MemoryRouter>);
+    render(<Host><ChatInputModelMenu {...props()} /></Host>);
     expect(pill()).toHaveTextContent('Claude SonnetHigh');
     expect(document.querySelector('[data-pill="effort"]')).toBeNull();
   });
 
   it('names the default level too', () => {
-    render(<MemoryRouter><ChatInputModelMenu {...props({ tuning: tuningFor({ reasoningEffort: 'medium' }) })} /></MemoryRouter>);
+    render(<Host><ChatInputModelMenu {...props({ tuning: tuningFor({ reasoningEffort: 'medium' }) })} /></Host>);
     expect(within(pill()).getByText('Medium')).toBeInTheDocument();
   });
 
   it('drops the level where the toolbar has no room for it', () => {
-    render(<MemoryRouter><ChatInputModelMenu {...props({ levelHidden: true })} /></MemoryRouter>);
+    render(<Host><ChatInputModelMenu {...props({ levelHidden: true })} /></Host>);
     expect(within(pill()).queryByText('High')).toBeNull();
   });
 
   it('says nothing of a level on a model with no ladder', () => {
-    render(<MemoryRouter><ChatInputModelMenu {...props({ selectedModel: 'haiku' })} /></MemoryRouter>);
+    render(<Host><ChatInputModelMenu {...props({ selectedModel: 'haiku' })} /></Host>);
     expect(within(pill()).queryByText('High')).toBeNull();
   });
 });
@@ -283,7 +289,7 @@ describe('the pane', () => {
   it('focuses the checked level once a pick brings the menu in place of "Nothing to tune"', () => {
     const view = open({ selectedModel: 'haiku', tuning: tuningFor({ reasoningEffort: null }) });
     expect(screen.queryByRole('menu', { name: 'Reasoning' })).toBeNull();
-    view.rerender(<MemoryRouter><ChatInputModelMenu {...props({ selectedModel: 'sonnet' })} /></MemoryRouter>);
+    view.rerender(<Host><ChatInputModelMenu {...props({ selectedModel: 'sonnet' })} /></Host>);
     act(() => pane().focus());
     expect(document.activeElement).toBe(level('High'));
   });

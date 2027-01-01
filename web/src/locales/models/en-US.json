@@ -404,6 +404,7 @@
     "limitReached": "Limit reached",
     "pending": "Plan usage shows after the next Claude Code turn",
     "asOf": "As of {{ago}}, from the last Claude Code request on this token. Use on claude.ai and in your own Claude Code counts too.",
+    "asOfChatGPT": "As of {{ago}}, from ChatGPT. Use in ChatGPT and Codex counts too.",
     "table": {
       "computer": "Computer",
       "token": "Token",
@@ -414,7 +415,11 @@
       "title": "Claude plan on {{name}}",
       "tip": "As of {{ago}}. 5h resets {{time5}}, 7d resets {{time7}}.",
       "empty": "Usage shows after the first turn",
-      "resets": "5h resets {{time5}}, 7d resets {{time7}}."
+      "resets": "5h resets {{time5}}, 7d resets {{time7}}.",
+      "resetsOne": "{{window}} resets {{time}}.",
+      "tipOne": "As of {{ago}}. {{window}} resets {{time}}.",
+      "reading": "Reading usage…",
+      "unread": "ChatGPT didn't report usage"
     },
     "check": {
       "now": "Check now",

@@ -227,3 +227,30 @@ def token_set(data: dict) -> TokenSet:
 def request_headers(tokens: TokenSet) -> dict[str, str]:
     """The ChatGPT backend serves the account the token names in this header."""
     return {"ChatGPT-Account-Id": tokens.account_id} if tokens.account_id else {}
+
+
+#: ChatGPT plans by the code OpenAI reports (codex-rs/protocol/src/auth.rs,
+#: ``KnownPlan``), as its pricing names them. The three Pro sizes are one
+#: name, since OpenAI tells them apart by price alone; Team was renamed
+#: Business, and the codes of both are still issued.
+_PLAN_NAMES = {
+    "free": "Free",
+    "go": "Go",
+    "plus": "Plus",
+    **dict.fromkeys(("pro", "prolite", "promax"), "Pro"),
+    **dict.fromkeys(
+        ("team", "business", "self_serve_business_prolite", "self_serve_business_usage_based"), "Business"
+    ),
+    **dict.fromkeys(
+        ("enterprise", "hc", "hc_consumption", "ent26", "law", "finserv",
+         "enterprise_cbp_automation", "enterprise_cbp_usage_based"),
+        "Enterprise",
+    ),
+    **dict.fromkeys(("edu", "education", "edu_plus", "edu_pro"), "Edu"),
+}
+
+
+def plan_name(code: Optional[str]) -> Optional[str]:
+    """``Plus`` for ``plus``, which follows the account's name; None for a code
+    we have no name for, which is no name a user knows their plan by."""
+    return _PLAN_NAMES.get((code or "").strip().lower())

@@ -1,5 +1,5 @@
 import type {
-  ClaudeCodeComputer, ClaudeCodePlan, ClaudeCodePlanHeld, ClaudeCodePlanLimit, ClaudeCodePlanWindow, PlanBilled, PlanCredential, PlanRefusal,
+  ClaudeCodeComputer, ClaudeCodePlan, ClaudeCodePlanHeld, ClaudeCodePlanLimit, ClaudeCodePlanWindow, PlanBilled, PlanCredential, PlanReading, PlanRefusal,
 } from '@/api/model';
 import { createDateFormatter } from '@/lib/format';
 import { utcOffsetMinutes } from '@/lib/timezones';
@@ -109,7 +109,7 @@ export function resetsLabel(iso: string, { locale, zone, now }: PlanClock): stri
  *  the one that lasts longest. A weekly Opus, Sonnet or Fable limit binds
  *  only that family's models, the 5-hour and weekly ones every model. A limit
  *  whose reset has passed holds none, since the plan read ages in the cache. */
-function planLimit(plan: ClaudeCodePlan | null | undefined, model: string, now: number): ClaudeCodePlanHeld | null {
+function planLimit(plan: PlanReading | null | undefined, model: string, now: number): ClaudeCodePlanHeld | null {
   let binding: ClaudeCodePlanHeld | null = null;
   for (const limit of plan?.limits ?? []) {
     const until = Date.parse(limit.until);
@@ -157,7 +157,7 @@ export const percentOf = (used: number) => Math.round(used * 100);
 
 /** The plan's 5h then 7d windows, those a request reported whose reset is
  *  still ahead. */
-export function planWindows(plan: ClaudeCodePlan | null | undefined, now: number): WindowUse[] {
+export function planWindows(plan: PlanReading | null | undefined, now: number): WindowUse[] {
   return (['five_hour', 'seven_day'] as const).flatMap((window) => {
     const use = plan?.[window];
     return use && Date.parse(use.resets_at) > now ? [{ window, used: use.used, resetsAt: use.resets_at }] : [];
@@ -166,14 +166,14 @@ export function planWindows(plan: ClaudeCodePlan | null | undefined, now: number
 
 /** The window with the higher share, whose reset is when the plan frees up
  *  most: the 5h one on a tie. */
-export function fullerWindow(plan: ClaudeCodePlan | null | undefined, now: number): WindowUse | null {
+export function fullerWindow(plan: PlanReading | null | undefined, now: number): WindowUse | null {
   return planWindows(plan, now).reduce<WindowUse | null>((top, w) => (!top || w.used > top.used ? w : top), null);
 }
 
 /** The limit a token's row names: of every limit still ahead, one that holds
  *  every model before a family's, then the one lasting longest. Null where
  *  none holds. */
-export function rowLimit(plan: ClaudeCodePlan | null | undefined, now: number): ClaudeCodePlanHeld | null {
+export function rowLimit(plan: PlanReading | null | undefined, now: number): ClaudeCodePlanHeld | null {
   const current = (plan?.limits ?? []).filter((l) => Date.parse(l.until) > now);
   const rank = (l: ClaudeCodePlanHeld) => [l.family === null ? 1 : 0, Date.parse(l.until)];
   return current.reduce<ClaudeCodePlanHeld | null>((top, l) => {

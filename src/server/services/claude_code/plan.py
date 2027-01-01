@@ -21,7 +21,8 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 from src.llms.claude_code import PLAN_LIMITS, PlanLimit, PlanOut, binding_limit
 from src.server.database import claude_code_plan as store
 from src.server.database.user import get_user_preferences
-from src.server.models.claude_code import ClaudeCodePlan, PlanHeld, PlanUse
+from src.server.models.claude_code import ClaudeCodePlan
+from src.server.models.plan_use import PlanHeld, PlanUse
 
 from .check_now import CHECK_EVERY
 

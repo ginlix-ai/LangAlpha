@@ -34,6 +34,7 @@ import { LapsedSignInNotice, SubagentsOfferNotice } from '../modelNotices';
  *
  * Knobs are query parameters, so a screenshot is one URL:
  *   ?scenario=lapsed&width=720&theme=dark&locale=zh-CN&style=soft
+ *   ?scenario=picker-codex&plan=weekly
  * The `picker-*` scenarios render the model pill over the catalog's real
  * figures (task costs, prices, ladders) and open its picker on load.
  * `scenario` is one of SCENARIOS' ids; with none the list of them is shown.
@@ -162,6 +163,7 @@ const NO_EFFORTS: string[] = [];
 const SIX = ['none', ...FIVE];
 const MODELS: Record<string, ModelMetadataEntry> = {
   [DEFAULT_MODEL]: { display_name: 'Claude Sonnet 5', provider: 'anthropic' },
+  'gpt-6.2-sol': { display_name: 'GPT-6.2 Sol', provider: 'openai' },
   'claude-sonnet-5-5': {
     display_name: 'Claude Sonnet 5.5', provider: 'anthropic', reasoning_efforts: FIVE, reasoning_effort_default: 'medium',
     task_cost: tc({ low: 0.71, medium: 1, high: 1.83, xhigh: 4.16, max: 11.3 }), pricing: { input: 2, output: 10 },
@@ -216,13 +218,15 @@ const PAYERS: Record<string, Payer> = {
   'claude-sonnet-5-5': 'credits', 'claude-opus-5-5': 'credits', 'claude-haiku-5-5': 'credits', 'claude-fable-5-2': 'credits',
   'claude-opus-5-5-code': 'subscription:claude-code',
   'gpt-6.2-sol-oauth': 'subscription:codex-oauth', 'gpt-6-luna-oauth': 'subscription:codex-oauth',
+  // With `&key`, the OpenAI tab also has a key's models, and a switch between the two.
+  ...(params.has('key') ? { 'gpt-6.2-sol': 'own_key' as const } : {}),
   'deepseek-flash': 'credits', 'deepseek-flash-1214': 'own_key', 'glm-5.3': 'credits', 'qwen-coder-next': 'own_key',
   'nousresearch/hermes-5-405b-instruct-2026-10-preview': 'own_key',
 };
 const GROUPS = modelGroups({
   models: {
     anthropic: { display_name: 'Anthropic', models: ['claude-sonnet-5-5', 'claude-opus-5-5', 'claude-haiku-5-5', 'claude-fable-5-2', 'claude-opus-5-5-code'] },
-    openai: { display_name: 'OpenAI', models: ['gpt-6.2-sol-oauth', 'gpt-6-luna-oauth'] },
+    openai: { display_name: 'OpenAI', models: ['gpt-6.2-sol-oauth', 'gpt-6-luna-oauth', ...(params.has('key') ? ['gpt-6.2-sol'] : [])] },
     deepseek: { display_name: 'DeepSeek', models: ['deepseek-flash'] },
     fireworks: { display_name: 'Fireworks AI', models: ['deepseek-flash-1214'] },
     'z-ai': { display_name: 'Z.ai', models: ['glm-5.3'] },
@@ -371,6 +375,17 @@ function Stage(): React.ReactElement {
 const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, enabled: false } } });
 
 queryClient.setQueryData(queryKeys.models.all, { model_metadata: MODELS });
+// The ChatGPT plan the Codex models run on: `&plan=weekly` for one with no
+// 5-hour window, `&plan=unread` for a read that failed.
+const chatgpt = params.get('plan') ?? 'plus';
+const inHours = (hours: number) => new Date(Date.now() + hours * 3_600_000).toISOString();
+queryClient.setQueryData(queryKeys.oauth.status('codex'), { connected: true, state: 'connected', plan_name: chatgpt === 'weekly' ? 'Business' : 'Plus' });
+if (chatgpt !== 'unread') {
+  queryClient.setQueryData(queryKeys.oauth.usage('codex', null), {
+    five_hour: chatgpt === 'weekly' ? null : { used: 0.86, resets_at: inHours(2.4) },
+    seven_day: { used: 0.23, resets_at: inHours(100) }, limits: [], observed_at: inHours(0),
+  });
+}
 queryClient.setQueryData(queryKeys.user.preferences(), {
   model_preference: { preferred_model: DEFAULT_MODEL, default_model_scope: 'ask' },
 });

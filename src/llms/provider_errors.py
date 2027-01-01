@@ -38,9 +38,11 @@ TERMINAL_REASONS: frozenset[Reason] = frozenset({
     "out_of_credit", "quota_exceeded", "plan_limit", "plan_excludes", "invalid_key", "content_blocked",
 })
 
-#: Codex reports a window in minutes, mapped onto the names Claude gives its
-#: plan's windows (``PlanWindow``), which the plan card words.
-_WINDOW_MINUTES: dict[int, PlanWindow] = {300: "five_hour", 10080: "seven_day"}
+#: Codex's windows by their length in seconds, under the names Claude gives its
+#: plan's (``PlanWindow``), which the plan card and the usage meter word. Never
+#: by the slot one came in: a plan with only a weekly limit (Pro, Business
+#: Premium) reports it as the primary one, where Plus has its 5-hour one.
+CODEX_WINDOWS: dict[int, PlanWindow] = {5 * 3600: "five_hour", 7 * 24 * 3600: "seven_day"}
 
 
 @dataclass(frozen=True)
@@ -58,6 +60,7 @@ class ProviderRefusal:
 _OUT_OF_CREDIT_CODES = frozenset({
     "insufficient_balance_error",  # DeepSeek, MiniMax
     "insufficient_quota",  # OpenAI: billing exhausted, sent as 429
+    "credit_balance_exhausted",  # OpenAI
     "1113",  # Z.ai / GLM: "Insufficient balance or no resource package", sent as 429
     "arrearage",  # Alibaba Model Studio (DashScope): account overdue, sent as 400
     "exceeded_current_quota_error",  # Moonshot: account balance, sent as 429
@@ -79,21 +82,39 @@ _GROK_PLAN_PHRASES = ("run out of available resources",)
 _INVALID_KEY_CODES = frozenset({"invalid_api_key", "authentication_error"})
 _CONTENT_BLOCKED_CODES = frozenset({
     "censorship_blocked",  # StepFun, 451
-    "content_policy_violation",  # OpenAI
+    # OpenAI's, as a 400, a 403 or a stream failure (codex-rs,
+    # ``parse_terminal_provider_error``); the last is a workspace's own filter.
+    "content_policy_violation",
+    "invalid_prompt",
+    "cyber_policy",
+    "bio_policy",
+    "misalignment_policy_violation",
+    "inference_hook_denied",
     "content_filter",  # Moonshot
     "data_inspection_failed",  # DashScope
 })
-_OVERLOADED_CODES = frozenset({"overloaded_error", "engine_overloaded_error", "server_overloaded"})
-_RATE_LIMIT_CODES = frozenset({"rate_limit_error", "rate_limit_exceeded", "rate_limit_reached_error"})
+_OVERLOADED_CODES = frozenset({
+    "overloaded_error", "engine_overloaded_error", "server_overloaded",
+    "server_is_overloaded",  # OpenAI
+})
+_RATE_LIMIT_CODES = frozenset({
+    "rate_limit_error", "rate_limit_exceeded", "rate_limit_reached_error",
+    "slow_down",  # OpenAI
+})
 # Gemini words every quota refusal so, a per-minute limit that clears in
 # seconds as much as a model the plan's tier gives none of ("limit: 0") or a
 # daily cap; only the last two are a quota to fix. OpenAI's billing refusal
 # says the same words but is caught by its code first.
 _QUOTA_PHRASE = "exceeded your current quota"
-# Anthropic's spend caps hold until the month turns or the limit is raised:
-# the tier's cap is a 429 ``rate_limit_error`` told apart only by this code,
-# and a limit the account set is a 400 worded so.
-_SPEND_CAP_CODE = "enforced_spend_limit_reached"
+# Spend caps hold until the month turns or the limit is raised.
+_SPEND_CAP_CODES = frozenset({
+    # Anthropic's on a tier: a 429 ``rate_limit_error`` told apart only by this
+    # code. A limit the account set is a 400 worded as the phrase below.
+    "enforced_spend_limit_reached",
+    # OpenAI's, on a key, a project, an organization or a ChatGPT workspace.
+    "spend_limit_reached", "api_key_spend_limit_exceeded", "project_spend_limit_exceeded",
+    "organization_spend_limit_exceeded", "organization_usage_limit_exceeded",
+})
 _SPEND_CAP_PHRASE = "you have reached your specified"
 _QUOTA_LASTING = ("limit: 0", "perday", "per day", "per_day")
 
@@ -121,9 +142,12 @@ def read_refusal(exc: BaseException) -> ProviderRefusal | None:
             return ProviderRefusal("plan_limit")
         error = _error_body(current)
         headers = _headers(current)
-        if (refusal := _subscription_limit(error, headers)) is not None:
-            return refusal
         codes = _codes(current, error)
+        # First, since a cap shares its type with a plan's limit or a rate limit.
+        if codes & _SPEND_CAP_CODES:
+            return ProviderRefusal("quota_exceeded")
+        if (refusal := _subscription_limit(codes, error or {}, headers)) is not None:
+            return refusal
         text = refusal_text(current).lower()
         if any(p in text for p in _GROK_PLAN_PHRASES):
             return ProviderRefusal("plan_limit")
@@ -137,8 +161,7 @@ def read_refusal(exc: BaseException) -> ProviderRefusal | None:
             return ProviderRefusal("invalid_key")
         if codes & _OVERLOADED_CODES:
             return ProviderRefusal("overloaded")
-        details = (error or {}).get("details")
-        if (isinstance(details, Mapping) and details.get("error_code") == _SPEND_CAP_CODE) or _SPEND_CAP_PHRASE in text:
+        if _SPEND_CAP_PHRASE in text:
             return ProviderRefusal("quota_exceeded")
         if _QUOTA_PHRASE in text:
             lasting = any(p in text for p in _QUOTA_LASTING)
@@ -162,10 +185,12 @@ _STATUS_REASONS: dict[int | None, Reason] = {
 }
 
 
-def _subscription_limit(error: Mapping[str, Any] | None, headers: Mapping[str, str] | None) -> ProviderRefusal | None:
-    """A subscription's usage limit, as Codex's body and headers report it."""
-    kind = str((error or {}).get("type") or "").lower()
-    if kind == "usage_limit_reached":
+def _subscription_limit(
+    codes: set[str], error: Mapping[str, Any], headers: Mapping[str, str] | None,
+) -> ProviderRefusal | None:
+    """A subscription's usage limit, as Codex's body and headers report it, or
+    its code alone where a stream failed on it."""
+    if "usage_limit_reached" in codes:
         reached = (_header(headers, "x-codex-rate-limit-reached-type") or "").strip().lower()
         if reached in _CODEX_CREDITS_DEPLETED:
             return ProviderRefusal("out_of_credit")
@@ -180,7 +205,7 @@ def _subscription_limit(error: Mapping[str, Any] | None, headers: Mapping[str, s
             window=window,
             until=until,
         )
-    if kind == "usage_not_included":
+    if "usage_not_included" in codes:
         return ProviderRefusal("plan_excludes")
     return None
 
@@ -204,7 +229,7 @@ def _codex_window(
         slot = max(spent, key=lambda s: reset_of(s) or datetime.min.replace(tzinfo=timezone.utc), default=None)
         minutes = _int(_header(headers, f"x-codex-{slot}-window-minutes")) if slot else None
     until = _codex_reset(error) or (reset_of(slot) if slot else None)
-    return _WINDOW_MINUTES.get(minutes) if minutes is not None else None, until
+    return CODEX_WINDOWS.get(minutes * 60) if minutes is not None else None, until
 
 
 _CODEX_SLOTS = ("primary", "secondary")
@@ -285,8 +310,10 @@ def _codes(exc: BaseException, error: Mapping[str, Any] | None) -> set[str]:
         if isinstance(value, str) and value and not value.isdigit()
     }
     if error:
+        details = error.get("details")
+        detail = details.get("error_code") if isinstance(details, Mapping) else None
         codes |= {
-            str(value).lower() for value in (error.get("code"), error.get("type"))
+            str(value).lower() for value in (error.get("code"), error.get("type"), detail)
             if isinstance(value, (str, int)) and not isinstance(value, bool) and str(value)
         }
     return codes

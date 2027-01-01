@@ -10,6 +10,7 @@ import { useConfiguredProviders, type ConfiguredProvider } from '@/hooks/useConf
 import { useClaudeCodeSetup, useClaudeCodeStatus } from '@/hooks/useClaudeCode';
 import { useLocale } from '@/hooks/useLocale';
 import { useNow } from '@/hooks/useNow';
+import { useSubscriptionUsage } from '@/hooks/useSubscriptionUsage';
 import { useClaudeCodeCustody } from '@/hooks/useClaudeCodeCustody';
 import { useWorkspaceClaudeCode } from '@/hooks/useWorkspaceClaudeCode';
 import {
@@ -23,13 +24,12 @@ import { RemoveAccessDialog } from '@/components/modelAccess/RemoveAccessDialog'
 import { ClaudeCodeTokenSheet, ClaudeCodeTokenTitle, RemoveClaudeCodeTokenDialog } from '@/components/modelAccess/ClaudeCodeToken';
 import { linkedSheetAction, useClaudeCodeTokenRows } from '@/components/modelAccess/tokenLine';
 import type { SheetAction, TokenTarget } from '@/components/modelAccess/tokenTarget';
-import { planLabel } from '@/components/modelAccess/planLabel';
 import { regionTag } from '@/components/modelAccess/optionLabels';
-import { Group, StatusLabel, type AccessStatus } from '@/components/modelAccess/parts';
+import { Group, StatusLabel, type RowStatus } from '@/components/modelAccess/parts';
 import { UsageHeaderRow } from '@/components/modelAccess/PlanUsage';
 import { SUMMARY_WIDTHS, UsageTableContext, useUsageSteps } from '@/components/modelAccess/usageSteps';
 import { usePlanClock } from '@/hooks/useClaudeCodePlan';
-import { fullerWindow, limitDetail, rowLimit } from '@/lib/claudeCodePlan';
+import { fullerWindow, limitDetail, planWindows, rowLimit } from '@/lib/claudeCodePlan';
 import { cn } from '@/lib/utils';
 import { ProviderChoices } from '@/components/modelAccess/ProviderChoices';
 import { SubscriptionChoices } from '@/components/modelAccess/SubscriptionChoices';
@@ -48,8 +48,8 @@ import { useAccount } from '@/hooks/useAccount';
 import { allows, RULE } from '@/lib/accountRules';
 import { claudeCodeHeadline } from './modelAccess/claudeCodeHeadline';
 
-/** The Subscriptions card as a usage table, once Claude Code's row has a
- *  plan's use to show: its rows on one grid under a header row, stepping
+/** The Subscriptions card as a usage table, once Claude Code's row or
+ *  ChatGPT's has a plan's use to show: its rows on one grid under a header row, stepping
  *  down as the card narrows (`SUMMARY_WIDTHS`). */
 function SummaryTable({ on, children }: { on: boolean; children: React.ReactNode }) {
   const [table, setTable] = useState<HTMLDivElement | null>(null);
@@ -235,12 +235,21 @@ export function ModelAccessSection() {
     }
   })();
 
-  const subscriptionDetail = (p: ConfiguredProvider) =>
-    [p.email || p.account_id, planLabel(p.provider, p.plan_type)].filter(Boolean).join(' · ') || null;
+  // How much of the ChatGPT plan is used, which its row shows as Claude Code's
+  // does, naming the limit in place of the account once one holds it.
+  const clock = usePlanClock();
+  const chatgpt = useSubscriptionUsage('codex-oauth').data;
+  const chatgptUse = chatgpt && planWindows(chatgpt, clock.now).length > 0
+    ? { maker: 'chatgpt' as const, plan: chatgpt, limit: rowLimit(chatgpt, clock.now) } : null;
+  const planUseOf = (p: ConfiguredProvider) => (p.provider === 'codex-oauth' && p.state === 'connected' ? chatgptUse : null);
+
+  const subscriptionDetail = (p: ConfiguredProvider) => {
+    const limit = planUseOf(p)?.limit;
+    return limit ? limitDetail(t, limit, clock) : p.email || p.account_id;
+  };
 
   // The token whose plan Claude Code's row shows: of those that work and
   // reported use, the one nearest a limit, a limit held first.
-  const clock = usePlanClock();
   const summary = claudeCodeConnected(setup) ? [
     ...setup.computers.filter((c) => computerTokenWorks(c, now)).map((c) => ({ name: c.name, email: c.email, plan: c.plan })),
     ...(claudeCode.runsHere && claudeCode.state !== 'rejected'
@@ -248,8 +257,10 @@ export function ModelAccessSection() {
   ].flatMap(({ plan, ...who }) => {
     const limit = rowLimit(plan, clock.now);
     const fuller = fullerWindow(plan, clock.now);
-    return plan && (limit || fuller) ? [{ ...who, plan, limit, used: fuller?.used ?? 0 }] : [];
+    return plan && (limit || fuller) ? [{ ...who, maker: 'claude' as const, plan, limit, used: fuller?.used ?? 0 }] : [];
   }).sort((a, b) => Number(!!b.limit) - Number(!!a.limit) || b.used - a.used)[0] ?? null : null;
+
+  const usageTable = !!summary || !!chatgptUse;
 
   /** What Claude Code's row says: the account, or the limit it is held at,
    *  of the token whose plan it shows; else the computers a token works on,
@@ -271,17 +282,17 @@ export function ModelAccessSection() {
     return t('models:modelAccess.claudeCode.detail');
   };
 
-  const rowStatus = (p: ConfiguredProvider): AccessStatus =>
-    p.state === 'needs_reauth' ? 'needs_reauth' : 'connected';
+  const rowStatus = (p: ConfiguredProvider): RowStatus =>
+    p.state === 'needs_reauth' ? 'needs_reauth' : planUseOf(p)?.limit ? 'limit_reached' : 'connected';
 
   return (
     <div className="flex flex-col gap-4">
       <p className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>{t('models:modelAccess.description')}</p>
 
-      <SummaryTable on={!!summary}>
-      <Group subgrid={!!summary} title={t('models:modelAccess.subscriptions')} loading={accessLoading} empty={statusError ? t('models:modelAccess.status.unknownLong') : t('models:modelAccess.noneSubscriptions')}>
+      <SummaryTable on={usageTable}>
+      <Group subgrid={usageTable} title={t('models:modelAccess.subscriptions')} loading={accessLoading} empty={statusError ? t('models:modelAccess.status.unknownLong') : t('models:modelAccess.noneSubscriptions')}>
         {[
-          ...(summary ? [<UsageHeaderRow key="header" first={t('models:claudeCodePlan.table.account')} />] : []),
+          ...(usageTable ? [<UsageHeaderRow key="header" first={t('models:claudeCodePlan.table.account')} />] : []),
           ...subscriptionRows.map((p) => p.access_type === 'coding_plan' ? (
             <KeyRow key={p.provider} p={p} place={placeOf(p.provider)} onManage={() => manage(p.provider)} notAllowed={!ownKeys} />
           ) : (
@@ -289,7 +300,9 @@ export function ModelAccessSection() {
               key={p.provider}
               provider={p.provider}
               name={nameOf(p)}
+              tag={p.plan_name}
               detail={subscriptionDetail(p)}
+              use={planUseOf(p)}
               status={ownSubscriptions ? rowStatus(p) : 'not_allowed'}
               action={
                 <Button type="button" variant={p.state === 'needs_reauth' ? 'outline' : 'ghost'} size="sm" onClick={() => manage(p.provider)}>
@@ -309,8 +322,7 @@ export function ModelAccessSection() {
               name={CLAUDE_CODE_CONNECTION.display_name}
               detail={claudeCodeDetail()}
               wrapDetail={!summary}
-              plan={summary?.plan}
-              limited={!!summary?.limit}
+              use={summary}
               status={!ownSubscriptions ? 'not_allowed' : summary?.limit ? 'limit_reached' : setup?.on ? CLAUDE_CODE_SETUP_STATUS[setup.state] : setupUnread ? 'unknown' : 'off'}
               action={(
                 <Button type="button" variant="ghost" size="sm" className="tap-target" onClick={() => setSheet({ kind: 'claude-code' })}>
