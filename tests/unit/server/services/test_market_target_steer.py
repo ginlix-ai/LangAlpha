@@ -4,7 +4,7 @@ a later claim of the same notice finds nothing owed."""
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
@@ -14,6 +14,7 @@ from harness.agent.middleware.steering import SteeredReport
 from src.server.services.market_targets import delivery, inline
 from src.server.services.report_back import steer
 from src.server.services.report_back.notify_turn import NotOwed
+from tests.unit.server.services.test_market_target_delivery import _target
 
 #: Market targets and their notices are finance's.
 pytestmark = pytest.mark.pack("finance")
@@ -22,28 +23,6 @@ _MT_DB = "src.packs.finance.database.market_targets"
 _REPORT_HOLDS = "src.server.database.runs.report_holds"
 _STEERS = "src.server.database.runs.steers"
 _BY_KEY = "src.server.database.runs.lifecycle.find_run_by_request_key"
-
-
-def _target(**overrides) -> dict:
-    row = {
-        "target_id": "tg-1",
-        "conversation_thread_id": "t-1",
-        "user_id": "u-1",
-        "symbol": "AAPL",
-        "market": "stock",
-        "kind": "above",
-        "value": 230.0,
-        "pct_from": None,
-        "armed_price": 222.1,
-        "status": "fired",
-        "expires_at": datetime.now(timezone.utc) + timedelta(hours=3),
-        "fired_at": datetime(2026, 10, 12, 14, 31, tzinfo=timezone.utc),
-        "fired_price": 230.45,
-        "hit_delivered_at": None,
-        "warn_delivered_at": None,
-    }
-    row.update(overrides)
-    return row
 
 
 def _job(notice: str = "hit") -> dict:

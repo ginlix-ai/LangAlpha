@@ -16,11 +16,6 @@ from src.server.services.market_data_feed import (
 )
 
 
-# ---------------------------------------------------------------------------
-# parse_ws_bar tests
-# ---------------------------------------------------------------------------
-
-
 class TestParseWsBar:
     def test_parse_raw_am_event(self):
         raw = '{"ev":"AM","sym":"AAPL","o":175.5,"h":176.2,"l":175.1,"c":176.0,"v":1234567,"s":1710000000000}'
@@ -68,11 +63,6 @@ class TestParseWsBar:
         raw = '{"ev":"AM","sym":"aapl","o":175.5,"h":176.2,"l":175.1,"c":176.0,"v":100,"s":1710000000000}'
         bar = parse_ws_bar(raw)
         assert bar["symbol"] == "AAPL"
-
-
-# ---------------------------------------------------------------------------
-# to_protocol_record — upstream parser → CMDP record entry (WS role 1)
-# ---------------------------------------------------------------------------
 
 
 class TestToProtocolRecord:
@@ -134,11 +124,6 @@ class TestToProtocolRecord:
         assert {"ts_event", "time", "open", "high", "low", "close", "volume", "is_final"} <= set(record)
 
 
-# ---------------------------------------------------------------------------
-# MarketDataFeed — subscription ref counting
-# ---------------------------------------------------------------------------
-
-
 class TestRefCounting:
     def setup_method(self):
         # Reset singletons for each test
@@ -192,9 +177,7 @@ class TestRefCounting:
         handle = self.manager.register_consumer("c1", lambda r, b: None)
         await handle.subscribe(["AAPL", "TSLA", "MSFT"])
         await handle.close()
-        assert "AAPL" not in self.manager._symbol_refcount
-        assert "TSLA" not in self.manager._symbol_refcount
-        assert "MSFT" not in self.manager._symbol_refcount
+        assert not self.manager._symbol_refcount
         assert "c1" not in self.manager._consumers
 
     @pytest.mark.asyncio
@@ -240,11 +223,6 @@ class TestRefCounting:
         await h1.unsubscribe(["AAPL", "AAPL"])
         assert self.manager._symbol_refcount["AAPL.XNAS"] == 1
         assert "AAPL" in self.manager._subscribed_symbols  # c2 keeps its feed
-
-
-# ---------------------------------------------------------------------------
-# MarketDataFeed — message dispatch
-# ---------------------------------------------------------------------------
 
 
 class TestMessageDispatch:
