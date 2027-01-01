@@ -367,7 +367,11 @@ class TestAnAcquireThatWaitedOrRetriedIsStillItsTurns(_Base):
 
         async def row(_workspace_id):
             status = "running" if owner_done.is_set() else "starting"
-            return {"status": status, "mcp_config_version": 1}
+            return {
+                "status": status,
+                "mcp_config_version": 1,
+                "sandbox_id": session.sandbox.sandbox_id,
+            }
 
         patches = (
             ("_apply_session_mcp", AsyncMock(return_value=None)),
@@ -423,7 +427,13 @@ class TestAnAcquireThatWaitedOrRetriedIsStillItsTurns(_Base):
                 stack.enter_context(patch.object(manager, name, new=new))
             stack.enter_context(patch(
                 f"{_LIFECYCLE}.db_get_workspace",
-                AsyncMock(return_value={"status": "running", "mcp_config_version": 1}),
+                AsyncMock(
+                    return_value={
+                        "status": "running",
+                        "mcp_config_version": 1,
+                        "sandbox_id": session.sandbox.sandbox_id,
+                    }
+                ),
             ))
             got = await manager._complete_phase2_sync(
                 _current_binding(),
