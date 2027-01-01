@@ -16,7 +16,7 @@ export function SubscriptionSummary({ provider }: { provider: SubscriptionProvid
   const list = useAvailableModels(provider, { enabled: connected });
   const { metadata } = useAllModels();
   const plan = status?.plan_name ? planTitle(provider, status.plan_name) : null;
-  const account = status?.email || status?.account_id || null;
+  const account = status?.computer_id ? t('models:chatgptComputer.local', { account: status.account_id?.slice(0, 8) }) : status?.email || status?.account_id || null;
 
   return (
     <div

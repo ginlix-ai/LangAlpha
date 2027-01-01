@@ -38,6 +38,7 @@ import { NO_FILTER, optionsOf, startingOption, type KeyFilter, type KeyOption, t
 import { AccessRow } from '@/components/modelAccess/AccessRow';
 import { KeyRow } from './modelAccess/AccessRows';
 import { KeySheet } from './modelAccess/KeySheet';
+import { ChatGPTComputer } from './modelAccess/ChatGPTComputer';
 import { ManageSheet } from './modelAccess/ManageSheet';
 import { DeviceConnect } from '@/components/modelAccess/DeviceConnect';
 import { ClaudeCodeSheet } from './modelAccess/ClaudeCodeSheet';
@@ -165,7 +166,11 @@ export function ModelAccessSection() {
   const linkedSheet: Sheet | null = linkedRow && linkedAction
     ? { kind: 'claude-code-token', target: linkedRow.target, action: linkedAction }
     : searchParams.get(CLAUDE_CODE_TOKEN_PARAM) === CLAUDE_CODE_CHOICE && (setup || setupUnread) ? { kind: 'claude-code' } : null;
-  const sheet: Sheet | null = opened ?? linkedSheet;
+  // Returning from a computer can leave ChatGPT without a server sign-in.
+  const sheet: Sheet | null = opened?.kind === 'manage' && opened.provider === 'codex-oauth' &&
+    ownSubscriptions && !accessLoading && !configuredSet.has(opened.provider)
+    ? { kind: 'connect-subscription', provider: opened.provider }
+    : opened ?? linkedSheet;
   const steps = useClaudeCodeSteps();
   // Claude Code's sheet leads with the steps while they apply; until the
   // reads that decide it answer, it waits rather than show the other view.
@@ -209,6 +214,19 @@ export function ModelAccessSection() {
   const back = (from: Sheet) => () => setSheet(backFrom(from));
 
   const managed = sheet?.kind === 'manage' ? providers.find((p) => p.provider === sheet.provider) ?? null : null;
+  const connectSubscription = (provider: SubscriptionProvider) => {
+    const connected = () => setSheet(current => current === opened
+      ? { kind: 'manage', provider, from: 'list', justConnected: true }
+      : current);
+    const device = (
+      <DeviceConnect key={provider} provider={provider} onConnected={connected}
+        onCancel={opened?.kind === 'connect-subscription' ? back(opened) : closeSheet} />
+    );
+    return provider === 'codex-oauth' && ownSubscriptions
+      ? <ChatGPTComputer onConnected={connected}>{device}</ChatGPTComputer>
+      : device;
+  };
+
   /** How a row and its dialogs name a connection: a coding plan offered in
    *  several regions says which one, since each is its own connection. */
   const nameOf = (p: ConfiguredProvider) => {
@@ -245,7 +263,9 @@ export function ModelAccessSection() {
 
   const subscriptionDetail = (p: ConfiguredProvider) => {
     const limit = planUseOf(p)?.limit;
-    return limit ? limitDetail(t, limit, clock) : p.email || p.account_id;
+    if (limit) return limitDetail(t, limit, clock);
+    if (p.computer_id) return t('models:chatgptComputer.local', { account: p.account_id?.slice(0, 8) });
+    return p.email || p.account_id;
   };
 
   // The token whose plan Claude Code's row shows: of those that work and
@@ -410,14 +430,7 @@ export function ModelAccessSection() {
               claudeCode={claudeCodeChoice(setup, setupUnread, () => setSheet({ kind: 'claude-code' }))}
             />
           )}
-          {sheet.kind === 'connect-subscription' && (
-            <DeviceConnect
-              key={sheet.provider}
-              provider={sheet.provider}
-              onConnected={() => setSheet({ kind: 'manage', provider: sheet.provider, from: 'list', justConnected: true })}
-              onCancel={back(sheet)}
-            />
-          )}
+          {sheet.kind === 'connect-subscription' && connectSubscription(sheet.provider)}
           {sheet.kind === 'pick-local' && (
             <ProviderChoices
               entries={localEntries.map((e) => ({ provider: e.provider, name: e.display_name }))}
@@ -476,6 +489,7 @@ export function ModelAccessSection() {
             <ManageSheet
               key={managed.provider}
               p={managed}
+              allowChatGPTRelay={ownSubscriptions}
               option={optionFor(managed.provider)}
               configured={providers}
               onClose={() => setSheet(null)}

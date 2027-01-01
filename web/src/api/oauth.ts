@@ -47,7 +47,22 @@ export const planTitle = (provider: SubscriptionProvider, planName: string | nul
 
 export type ConnectionState = 'connected' | 'needs_reauth' | 'disconnected';
 
+export async function changeChatGPTComputer(
+  computerId: string, method: 'codex' | 'official', action: 'prepare' | 'select' | 'logout' | 'remove',
+): Promise<{ command?: string; revoked?: boolean }> {
+  const path = '/api/v1/oauth/codex/relay';
+  if (!computerId) {
+    await api.delete(path);
+    return {};
+  }
+  const { data } = await api.post(path, { computer_id: computerId, action, method });
+  return data;
+}
+
 export interface OAuthStatus {
+  relay_enabled?: boolean;
+  relay_method?: 'official' | 'codex' | null;
+  computer_id?: string | null;
   /** A connection is stored, whether or not it still works. */
   connected: boolean;
   /** Whether it still works: `needs_reauth` once its refresh was refused. */
@@ -98,6 +113,9 @@ export interface OAuthErrorDetail {
 function normalizeStatus(data: Partial<OAuthStatus> | null | undefined): OAuthStatus {
   const connected = data?.connected === true;
   return {
+    ...(data?.relay_enabled ? { relay_enabled: true } : {}),
+    ...(data?.relay_method ? { relay_method: data.relay_method } : {}),
+    ...(data?.computer_id ? { computer_id: data.computer_id } : {}),
     connected,
     state: data?.state ?? (connected ? 'connected' : 'disconnected'),
     account_id: data?.account_id ?? null,

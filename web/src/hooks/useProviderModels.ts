@@ -34,7 +34,15 @@ export function useAvailableModels(provider: string | null, opts: { enabled?: bo
 export function useRefreshAvailableModels() {
   const queryClient = useQueryClient();
   return async (provider: string): Promise<AvailableModels> => {
-    const fresh = await getProviderAvailableModels(provider, { refresh: true });
+    // Keep manual refreshes under the same prefix so a connection switch
+    // cancels them along with initial reads and searches.
+    const fresh = await queryClient.fetchQuery({
+      queryKey: [...queryKeys.providerModels.availableFor(provider), { refresh: true }],
+      queryFn: ({ signal }) => getProviderAvailableModels(provider, { refresh: true, signal }),
+      gcTime: 0,
+      staleTime: 0,
+      retry: false,
+    });
     queryClient.setQueryData(queryKeys.providerModels.available(provider, ''), fresh);
     // Searched answers came from the old list.
     const whole = queryKeys.providerModels.available(provider, '');
