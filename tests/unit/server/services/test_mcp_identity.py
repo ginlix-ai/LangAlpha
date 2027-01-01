@@ -264,6 +264,8 @@ class TestIdentityReductionIsTotal:
             {"icons": [{"src": "https://a.test/i.png", "sizes": ["9" * 4000 + "x1"]}]},
             {"icons": [{"src": "https://a.test/i.png", "sizes": ["9" * 5000 + "x1"]}]},
             {"icons": [{"src": "https://a.test/i.png", "sizes": ["1x" + "9" * 5000]}]},
+            # Digits to ``isdigit`` that ``int`` refuses.
+            {"icons": [{"src": "https://a.test/i.png", "sizes": ["²x²"]}]},
             {"websiteUrl": "https://[::1"},
             {"websiteUrl": "http://["},
         ],
