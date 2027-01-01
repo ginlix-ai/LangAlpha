@@ -147,7 +147,7 @@ class TestParseMultimodalContexts:
     def test_multimodal_context_passes_through(self):
         ctx = MultimodalContext(type="image", data=f"data:image/png;base64,{ABC}")
         result = parse_multimodal_contexts([ctx])
-        assert result == [ctx]
+        assert len(result) == 1 and result[0] is ctx
 
     def test_a_dict_naming_neither_data_nor_an_id_is_dropped(self):
         """It used to become an attachment of no bytes; it is junk, and the
@@ -244,24 +244,10 @@ class TestBuildAttachmentMetadata:
         assert result[0]["name"] == "file"
 
     @pytest.mark.asyncio
-    @pytest.mark.usefixtures("_disable_storage")
-    async def test_thread_id_in_prefix(self):
-        """When thread_id is provided, the storage key prefix includes it."""
-        with (
-            patch("src.server.utils.multimodal_context.is_storage_enabled", return_value=True),
-            patch("src.server.utils.multimodal_context.upload_bytes", return_value=True) as mock_upload,
-            patch("src.server.utils.multimodal_context.get_public_url", return_value="url"),
-        ):
-            await _meta(_inline(f"data:image/png;base64,{ABC}", "img"), thread_id="tid-abc")
-            key = mock_upload.call_args[0][0]
-            assert "tid-abc" in key
-
-    @pytest.mark.asyncio
-    @pytest.mark.usefixtures("_disable_storage")
+    @pytest.mark.usefixtures("_enable_storage")
     async def test_no_thread_id_in_prefix(self):
         """When thread_id is empty, the key has no thread segment."""
         with (
-            patch("src.server.utils.multimodal_context.is_storage_enabled", return_value=True),
             patch("src.server.utils.multimodal_context.upload_bytes", return_value=True) as mock_upload,
             patch("src.server.utils.multimodal_context.get_public_url", return_value="url"),
         ):

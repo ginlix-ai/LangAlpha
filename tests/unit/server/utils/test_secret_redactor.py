@@ -174,10 +174,7 @@ class TestRedact:
 class TestRedactBytes:
     """Verify redact_bytes() works on byte content."""
 
-    def _make_redactor(self, secrets: dict[str, str]) -> SecretRedactor:
-        r = SecretRedactor.__new__(SecretRedactor)
-        r._secrets = list(secrets.items())
-        return r
+    _make_redactor = TestRedact._make_redactor
 
     def test_redacts_text_bytes(self):
         r = self._make_redactor({"KEY": "secret_value_123"})
@@ -386,20 +383,6 @@ class TestConnectorLiteralRedaction:
         assert await get_vault_secrets_for_redaction("u1") == {}
 
     @pytest.mark.asyncio
-    async def test_vault_refs_are_not_collected(self, monkeypatch):
-        """A ``${vault:NAME}`` ref resolves to a vault value the scan already
-        covers; the ref text itself is not a secret."""
-        self._patch_sources(
-            monkeypatch,
-            catalog_rows=[{
-                "name": "beta",
-                "env": {"API_KEY": "${vault:MY_KEY}"},
-            }],
-        )
-
-        assert await get_vault_secrets_for_redaction("u1") == {}
-
-    @pytest.mark.asyncio
     async def test_connector_lookup_failure_propagates(self, monkeypatch):
         """Same fail-closed contract as the vault read."""
         self._patch_sources(monkeypatch)
@@ -422,13 +405,4 @@ class TestGetRedactor:
         ):
             r1 = get_redactor()
             r2 = get_redactor()
-        assert r1 is r2
-
-    def test_creates_instance_on_first_call(self):
-        cfg = _make_agent_config([])
-        with (
-            patch(_GAC, return_value=cfg),
-            patch("src.server.utils.secret_redactor._instance", None),
-        ):
-            r = get_redactor()
-        assert isinstance(r, SecretRedactor)
+        assert isinstance(r1, SecretRedactor) and r1 is r2

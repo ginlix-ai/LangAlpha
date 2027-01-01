@@ -18,7 +18,6 @@ from src.server.services.policy import (
     merge,
 )
 
-POLICY = "src.server.services.policy"
 DB = "src.server.database.mcp_servers"
 NO_OWN = merge(None, PolicyLayer.model_validate({"user_connectors": False}))
 

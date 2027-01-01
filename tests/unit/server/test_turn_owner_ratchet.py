@@ -66,8 +66,8 @@ _WATCHED = (
 
 
 @functools.cache
-def _all_calls() -> tuple[tuple[str, str, str, ast.Call], ...]:
-    """Every call of a watched name under ``src/``, parsed once, as (file,
+def all_calls(root: Path, names: tuple[str, ...]) -> tuple[tuple[str, str, str, ast.Call], ...]:
+    """Every call of one of ``names`` under ``root``, parsed once, as (file,
     enclosing function, the name called, the call node)."""
     found: list[tuple[str, str, str, ast.Call]] = []
 
@@ -81,13 +81,13 @@ def _all_calls() -> tuple[tuple[str, str, str, ast.Call], ...]:
             if isinstance(child, ast.Call):
                 callee = child.func
                 called = callee.attr if isinstance(callee, ast.Attribute) else getattr(callee, "id", None)
-                if called in _WATCHED:
+                if called in names:
                     found.append((rel, function, called, child))
             walk(child, rel, inner)
 
-    for path in sorted(SRC.rglob("*.py")):
+    for path in sorted(root.rglob("*.py")):
         text = path.read_text(encoding="utf-8")
-        if any(name in text for name in _WATCHED):
+        if any(name in text for name in names):
             walk(ast.parse(text), path.relative_to(REPO_ROOT).as_posix(), "<module>")
     return tuple(found)
 
@@ -97,7 +97,7 @@ def _calls(root: Path, name: str) -> list[tuple[str, str, ast.Call]]:
     prefix = root.relative_to(REPO_ROOT).as_posix() + "/"
     return [
         (rel, function, call)
-        for rel, function, called, call in _all_calls()
+        for rel, function, called, call in all_calls(SRC, _WATCHED)
         if called == name and rel.startswith(prefix)
     ]
 

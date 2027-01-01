@@ -28,6 +28,10 @@ _LEAK = (
 )
 
 
+class _FilesRequest:
+    url = type("U", (), {"path": "/api/v1/workspaces/ws-1/files"})()
+
+
 def _async_return(value):
     async def _inner(*args, **kwargs):
         return value
@@ -74,7 +78,7 @@ def test_the_workspace_action_routes_do_not_answer_400_with_raw_text():
         (RuntimeError(_LEAK), False),
     ],
 )
-def test_refresh_does_not_answer_with_the_provider_text(raised, expect_reraise):
+def test_refresh_does_not_answer_with_the_provider_text(raised, expect_reraise, monkeypatch):
     """The one route the sanitization sweep missed.
 
     ``refresh_workspace`` makes the same ``get_session_for_workspace`` call
@@ -90,19 +94,15 @@ def test_refresh_does_not_answer_with_the_provider_text(raised, expect_reraise):
         async def get_session_for_workspace(self, workspace_id, user_id=None):
             raise raised
 
-    monkey = pytest.MonkeyPatch()
-    monkey.setattr(
+    monkeypatch.setattr(
         workspaces_module.WorkspaceManager, "get_instance", staticmethod(lambda: _Manager())
     )
-    monkey.setattr(
+    monkeypatch.setattr(
         workspaces_module, "db_get_workspace", _async_return({"user_id": "u-1"})
     )
-    monkey.setattr(workspaces_module, "require_workspace_owner", lambda *a, **kw: None)
-    try:
-        with pytest.raises(Exception) as excinfo:
-            asyncio.run(workspaces_module.refresh_workspace("ws-1", "u-1"))
-    finally:
-        monkey.undo()
+    monkeypatch.setattr(workspaces_module, "require_workspace_owner", lambda *a, **kw: None)
+    with pytest.raises(Exception) as excinfo:
+        asyncio.run(workspaces_module.refresh_workspace("ws-1", "u-1"))
 
     if expect_reraise:
         assert excinfo.value is raised
@@ -154,11 +154,8 @@ def test_the_handler_logs_one_line_for_a_multiline_provider_body(monkeypatch):
         errors.logger, "warning", lambda message, *a, **kw: captured.append(message)
     )
 
-    class _Request:
-        url = type("U", (), {"path": "/api/v1/workspaces/ws-1/files"})()
-
     response = asyncio.run(
-        errors._sandbox_failure_handler(_Request(), SandboxTransientError(forged))
+        errors._sandbox_failure_handler(_FilesRequest(), SandboxTransientError(forged))
     )
 
     assert response.status_code == 503
@@ -212,11 +209,8 @@ def test_the_app_handler_answers_a_refusal_as_the_computer_routes_do(code, statu
     except SandboxTransientError as e:
         wrapped = e
 
-    class _Request:
-        url = type("U", (), {"path": "/api/v1/workspaces/ws-1/files"})()
-
     for raised in (wrapped, failure):
-        response = asyncio.run(errors._sandbox_failure_handler(_Request(), raised))
+        response = asyncio.run(errors._sandbox_failure_handler(_FilesRequest(), raised))
         expected = sandbox_failure_http(raised)
         assert response.status_code == expected.status_code == status
         assert json.loads(response.body) == {"detail": expected.detail}
@@ -246,10 +240,7 @@ def test_an_unanswered_machine_names_its_code_in_a_header(code):
     assert answer.headers == {COMPUTER_UNREACHABLE_HEADER: code}
     assert answer.detail.startswith(SANDBOX_UNREACHABLE_PREFIX)
 
-    class _Request:
-        url = type("U", (), {"path": "/api/v1/workspaces/ws-1/files"})()
-
-    response = asyncio.run(errors._sandbox_failure_handler(_Request(), wrapped))
+    response = asyncio.run(errors._sandbox_failure_handler(_FilesRequest(), wrapped))
     assert response.headers[COMPUTER_UNREACHABLE_HEADER] == code
 
 
