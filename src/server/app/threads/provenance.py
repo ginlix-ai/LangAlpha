@@ -218,17 +218,12 @@ async def get_provenance_record_body(
             # so pass it through — fetch_full_body skips a second connection and
             # only does the spilled-object read when there's an object_key.
             body = await fetch_full_body(sha, row=meta) or ""
-            # byte_len is the full stored-body length; the read is incomplete
-            # exactly when we returned fewer bytes than that — the spilled object
-            # exceeded the read cap, or a head was kept with no bucket to spill to.
-            truncated = byte_len > len(body.encode("utf-8"))
         else:
             body = meta["body_inline"] or ""
-            # The inline head is incomplete exactly when the full stored body is
-            # longer than the inline slice (spilled, or head kept with no bucket).
-            # byte_len tracks the stored (post-redaction) length, so a redaction-
-            # shrunk body that fits inline reads back complete.
-            truncated = byte_len > len(body.encode("utf-8"))
+        # byte_len is the full stored (post-redaction) length, so a shorter body
+        # is incomplete: an inline head of a spilled one, a spilled object past
+        # the read cap, or a head kept with no bucket to spill to.
+        truncated = byte_len > len(body.encode("utf-8"))
 
         return {
             "provenance_record_id": str(row["provenance_record_id"]),
