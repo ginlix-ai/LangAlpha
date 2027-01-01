@@ -48,10 +48,10 @@ export function ConsentBar({ subject, pending, visible, onAllow, onDismiss }: Co
       <span className="min-w-0 flex-1 truncate">
         {t(subject === 'page' ? 'appBridge.asksPage' : 'appBridge.asksApp', { scopes })}
       </span>
-      <Button variant="ghost" size="sm" className="h-6 px-2 text-xs" onClick={onDismiss}>
+      <Button variant="ghost" size="xs" onClick={onDismiss}>
         {t('appBridge.notNow')}
       </Button>
-      <Button variant="outline" size="sm" className="h-6 px-2 text-xs" disabled={!armed} onClick={onAllow}>
+      <Button variant="outline" size="xs" disabled={!armed} onClick={onAllow}>
         {t('appBridge.allow')}
       </Button>
     </div>

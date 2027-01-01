@@ -9,6 +9,7 @@
  */
 import React, { useId } from 'react';
 
+import { choiceEdge } from '@/components/ui/choice-edge';
 import { RadioChoice } from '@/components/ui/choice';
 import { cn } from '@/lib/utils';
 
@@ -32,6 +33,8 @@ interface RadioCardGroupProps<V extends string> {
   onChange: (value: V) => void;
   /** Shown above the options, and the group's accessible name. */
   label: string;
+  /** Read out only, where what stands above the options already says it. */
+  labelHidden?: boolean;
   /**
    * Cards side by side once the group is wide enough for that many, stacked
    * below it. Read off the group's own width, not the window's: a dialog is
@@ -58,6 +61,7 @@ export function RadioCardGroup<V extends string>({
   value,
   onChange,
   label,
+  labelHidden = false,
   columns = 1,
   layout = 'cards',
 }: RadioCardGroupProps<V>) {
@@ -72,7 +76,7 @@ export function RadioCardGroup<V extends string>({
 
   return (
     <div className="flex flex-col gap-1.5">
-      <span id={labelId} className="text-xs font-medium" style={{ color: 'var(--color-text-secondary)' }}>
+      <span id={labelId} className={labelHidden ? 'sr-only' : 'text-xs font-medium'} style={{ color: 'var(--color-text-secondary)' }}>
         {label}
       </span>
       <div className="@container">
@@ -157,15 +161,8 @@ export function RadioCardGroup<V extends string>({
                   rows ? 'items-center px-3 py-2.5 max-sm:[@media(max-height:740px)]:py-0.5' : tiles ? 'items-start px-2.5 py-2' : 'items-start p-3',
                   narrow && '@md:p-2.5',
                   heldLink && 'opacity-100',
-                  !selected && !disabled && 'hover:bg-(--color-bg-subtle)',
+                  choiceEdge(selected, { disabled }),
                 )}
-                // Selection is carried by neutrals that hold on any fill, the
-                // dialog's elevated one included: a stronger edge, a tint, and
-                // the filled mark. Never the accent (DESIGN.md).
-                style={{
-                  borderColor: selected ? 'var(--color-border-strong)' : 'var(--color-border-muted)',
-                  backgroundColor: selected ? 'var(--color-bg-hover)' : undefined,
-                }}
               >
                 {tiles ? (
                   <span className="flex min-w-0 flex-1 flex-col max-[380px]:tracking-tight">

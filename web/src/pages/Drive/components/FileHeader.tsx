@@ -148,7 +148,7 @@ export function FileHeader({ path, entry, mobile, editor, edit, html, comments, 
                 {pageAction}
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
-                    <Button type="button" variant="ghost" size="icon" className={ICON_BUTTON} aria-label={t('drive:actions.more', { name })}>
+                    <Button type="button" variant="ghost" size="icon-xs" className={ICON_BUTTON} aria-label={t('drive:actions.more', { name })}>
                       <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
                     </Button>
                   </DropdownMenuTrigger>

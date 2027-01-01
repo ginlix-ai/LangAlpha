@@ -1,8 +1,8 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { ChevronRight } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
+import { FoldArrow } from '@/components/ui/fold-arrow';
 import { CheckboxChoice } from '@/components/ui/choice';
 import { queryKeys } from '@/lib/queryKeys';
 import { getSystemDependencies, type SystemInventory, type SystemProgram } from '../utils/api/computers';
@@ -30,7 +30,7 @@ function Tool({ item, select, checked }: {
       color: status === 'failed' ? 'var(--color-icon-danger)' : 'var(--color-text-secondary)',
     }}>
       {t(`computers:computer.dependencies.${status}`)}
-      {path && <ChevronRight size={14} className="shrink-0 group-open:rotate-90" />}
+      {path && <FoldArrow open="details" />}
     </span>
   </>;
   const layout = 'flex items-center gap-3 py-3';

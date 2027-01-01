@@ -1,14 +1,17 @@
-import React, { useState, useRef, useCallback, useEffect, useId } from 'react';
+import React, { useState, useRef, useCallback, useId } from 'react';
 import { useTranslation } from 'react-i18next';
 import { X, Upload, FileText, CheckCircle2, Circle, AlertCircle } from 'lucide-react';
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Button } from '@/components/ui/button';
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { InfoHint } from '@/components/ui/info-hint';
 import { Loader } from '@/components/ui/loader';
-import { buttonSlot } from '@/components/ui/button-class';
-import { Input } from '../../../components/ui/input';
+import { ModalShell } from '@/components/ui/ModalShell';
+import { Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
 import { useLocale } from '@/hooks/useLocale';
+import { AnimatePresence } from '@/lib/framer';
 import { formatBytes } from '@/lib/format';
-import type { Computer, Workspace } from '@/types/api';
+import type { Workspace } from '@/types/api';
 import { startWorkspace, uploadWorkspaceFile } from '../utils/api';
 import { isNeedsComputer, needsBackupOf } from '../utils/needsComputer';
 import { useOpenComputers } from '../hooks/useOpenComputers';
@@ -52,14 +55,6 @@ function CreateWorkspaceModal({ isOpen, onClose, onCreate, onComplete, pickerTri
   const { t } = useTranslation();
   const locale = useLocale();
 
-  // The picker uses Dialog, which locks scrolling itself.
-  useEffect(() => {
-    if (!isOpen || pickerTrigger) return;
-    const prev = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    return () => { document.body.style.overflow = prev; };
-  }, [isOpen, pickerTrigger]);
-
   // Form state
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
@@ -73,6 +68,8 @@ function CreateWorkspaceModal({ isOpen, onClose, onCreate, onComplete, pickerTri
   const nameFieldId = useId();
   const descriptionFieldId = useId();
   const computerFieldId = useId();
+  const formId = useId();
+  const titleId = useId();
 
   // The list the gallery and the computer fan-out already hold, so opening
   // the modal usually reads the cache rather than the network.
@@ -287,106 +284,103 @@ function CreateWorkspaceModal({ isOpen, onClose, onCreate, onComplete, pickerTri
   const failedCount = Object.values(fileStatuses).filter((s) => s === 'failed').length;
   const doneCount = Object.values(fileStatuses).filter((s) => s === 'done').length;
 
-  if (!isOpen) return null;
-
-  // =========== PROGRESS PHASE ===========
-  if (phase === 'progress') {
-    return (
-      <div className="cwm-overlay">
-        <div className="cwm-modal" onClick={(e) => e.stopPropagation()}>
-          {/* Header */}
-          <div className="cwm-header">
-            <h2 data-bracket="title" className="cwm-title">
-              {creationStep === 'done' ? t('workspaces:workspace.workspaceReady') : t('workspaces:workspace.uploadingFiles')}
-            </h2>
-            {canClose && (
-              <button className="cwm-close-btn" onClick={handleOpenWorkspace} aria-label={t('common.close')}>
-                <X className="h-5 w-5" />
-              </button>
-            )}
-          </div>
-
-          <div className="cwm-progress">
-            {/* The upload operation includes preparing its destination. */}
-            <div className="cwm-steps">
-              <StepRow
-                label={t('workspaces:workspace.uploadingFiles')}
-                status={
-                  creationStep === 'uploading' ? 'active'
-                    : creationStep === 'done' ? (failedCount > 0 ? 'error' : 'done')
-                      : 'error'
-                }
-              />
-              <StepRow
-                label={t('workspaces:workspace.ready')}
-                status={creationStep === 'done' ? 'done' : 'pending'}
-              />
-            </div>
-
-            {/* Per-file progress during uploading */}
-            {creationStep === 'uploading' && (
-              <div className="cwm-upload-detail">
-                {queuedFiles.map((file) => {
-                  const status = fileStatuses[file.name] || 'pending';
-                  const isCurrentlyUploading = status === 'uploading' && currentUploadName === file.name;
-                  return (
-                    <div key={file.name}>
-                      <div className="cwm-upload-file-row">
-                        <FileText className="h-4 w-4 cwm-file-icon" />
-                        <span className="cwm-upload-file-name">{file.name}</span>
-                        <span className={`cwm-upload-file-status cwm-upload-file-status--${status}`}>
-                          {status === 'done' ? t('common.done') : status === 'failed' ? t('common.failed') : status === 'uploading' ? `${currentUploadProgress}%` : ''}
-                        </span>
-                      </div>
-                      {isCurrentlyUploading && (
-                        <div className="cwm-progress-bar" style={{ marginTop: 4 }}>
-                          <div className="cwm-progress-bar-fill" style={{ width: `${currentUploadProgress}%` }} />
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-
-            {/* Done summary */}
-            {creationStep === 'done' && queuedFiles.length > 0 && (
-              <div className="cwm-done-summary">
-                <div className="cwm-done-subtitle">
-                  {t('workspaces:filesUploaded', { count: doneCount })}
-                  {failedCount > 0 && ` · ${t('workspaces:filesFailed', { count: failedCount })}`}
-                </div>
-              </div>
-            )}
-
-            {/* Error */}
-            {creationStep === 'error' && progressError && (
-              <div className="cwm-error-box">{progressError}</div>
-            )}
-
-            {/* Action buttons */}
-            <div className="cwm-actions">
-              {creationStep === 'done' && (
-                <button {...buttonSlot()} className="cwm-btn-create" onClick={handleOpenWorkspace}>
-                  {t('workspaces:workspace.openWorkspace')}
-                </button>
-              )}
-              {creationStep === 'error' && (
-                <>
-                  <button {...buttonSlot('outline')} className="cwm-btn-cancel" disabled={submitting} onClick={resetAndClose}>{t('common.cancel')}</button>
-                  <button {...buttonSlot()} className="cwm-btn-create" onClick={handleRetry}>{t('common.retry')}</button>
-                </>
-              )}
-            </div>
-          </div>
+  const progress = (
+      <div className="cwm-progress">
+        {/* The upload operation includes preparing its destination. */}
+        <div className="cwm-steps">
+          <StepRow
+            label={t('workspaces:workspace.uploadingFiles')}
+            status={
+              creationStep === 'uploading' ? 'active'
+                : creationStep === 'done' ? (failedCount > 0 ? 'error' : 'done')
+                  : 'error'
+            }
+          />
+          <StepRow
+            label={t('workspaces:workspace.ready')}
+            status={creationStep === 'done' ? 'done' : 'pending'}
+          />
         </div>
-      </div>
-    );
-  }
 
-  // =========== FORM PHASE ===========
+        {/* Per-file progress during uploading */}
+        {creationStep === 'uploading' && (
+          <div className="cwm-upload-detail">
+            {queuedFiles.map((file) => {
+              const status = fileStatuses[file.name] || 'pending';
+              const isCurrentlyUploading = status === 'uploading' && currentUploadName === file.name;
+              return (
+                <div key={file.name}>
+                  <div className="cwm-upload-file-row">
+                    <FileText className="h-4 w-4 cwm-file-icon" />
+                    <span className="cwm-upload-file-name">{file.name}</span>
+                    <span className={`cwm-upload-file-status cwm-upload-file-status--${status}`}>
+                      {status === 'done' ? t('common.done') : status === 'failed' ? t('common.failed') : status === 'uploading' ? `${currentUploadProgress}%` : ''}
+                    </span>
+                  </div>
+                  {isCurrentlyUploading && (
+                    <div className="cwm-progress-bar" style={{ marginTop: 4 }}>
+                      <div className="cwm-progress-bar-fill" style={{ width: `${currentUploadProgress}%` }} />
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {/* Done summary */}
+        {creationStep === 'done' && queuedFiles.length > 0 && (
+          <div className="cwm-done-summary">
+            <div className="cwm-done-subtitle">
+              {t('workspaces:filesUploaded', { count: doneCount })}
+              {failedCount > 0 && ` · ${t('workspaces:filesFailed', { count: failedCount })}`}
+            </div>
+          </div>
+        )}
+      </div>
+  );
+
+  // What holds the form, beside the button it holds.
+  const formMessage = !refusal ? preparingTarget && (
+    <span className="flex items-center gap-1.5">
+      <Loader size={12} className="shrink-0 text-(--color-accent-primary)" />
+      {t(
+        'computers:computer.prepare.blocksWorkspace',
+        "{{name}} is being prepared. You can create a workspace on it once it's ready.",
+        { name: preparingTarget.name },
+      )}
+    </span>
+  ) : (refusal.kind === 'message' ? refusal.message : (
+    <ComputerRefusal
+      refusal={refusal}
+      message={refusal.kind === 'needsComputer'
+        ? t(
+          'computers:computer.needsComputer.body',
+          "Workspaces live on a computer, and you don't have one yet. Add a computer, then create the workspace.",
+        )
+        : t('homePlacement.needsBackup', { name: refusal.name })}
+      onOpen={(panel) => {
+        resetAndClose();
+        openComputers(panel);
+      }}
+    />
+  ));
+  const formButtons = (
+    <>
+      <Button type="button" variant="ghost" disabled={submitting} onClick={resetAndClose}>
+        {t('common.cancel')}
+      </Button>
+      <Button type="submit" form={formId} disabled={!name.trim() || submitting || !!preparingTarget} aria-busy={submitting} className="gap-1.5">
+        {submitting && <Loader size={12} className="text-current" />}
+        {submitting
+          ? t('workspaces:workspace.creating', 'Creating...')
+          : t(pickerTrigger ? 'workspaces:workspace.createAndSelect' : 'common.create')}
+      </Button>
+    </>
+  );
+
   const form = (
-    <form onSubmit={handleSubmit}>
+    <form id={formId} onSubmit={handleSubmit} className="flex flex-col gap-4">
       {/* Name */}
       <div className="cwm-field">
         <label className="cwm-label" htmlFor={nameFieldId}>
@@ -428,11 +422,15 @@ function CreateWorkspaceModal({ isOpen, onClose, onCreate, onComplete, pickerTri
 
       {choosesComputer && (
         <div className="cwm-field">
-          <label className="cwm-label" htmlFor={computerFieldId}>
-            {t('computer.computerLabel', 'Computer')}
-          </label>
+          <div className="cwm-label cwm-label-row">
+            <label htmlFor={computerFieldId}>{t('computer.computerLabel', 'Computer')}</label>
+            <InfoHint id={`${computerFieldId}-hint`} name={t('computer.computerLabel', 'Computer')}>
+              {t('computer.computerHint', 'Workspaces on one computer share its disk and start and stop together.')}
+            </InfoHint>
+          </div>
           <Select
             id={computerFieldId}
+            aria-describedby={`${computerFieldId}-hint`}
             value={target?.computer_id ?? ''}
             onChange={(e) => setPickedComputerId(e.target.value)}
             disabled={submitting}
@@ -443,27 +441,6 @@ function CreateWorkspaceModal({ isOpen, onClose, onCreate, onComplete, pickerTri
               </option>
             ))}
           </Select>
-          <div className="cwm-field-hint">
-            {t(
-              'computer.computerHint',
-              'Workspaces on one computer share its disk and start and stop together.',
-            )}
-          </div>
-        </div>
-      )}
-
-      {preparingTarget && (
-        <div className="cwm-notice" role="status">
-          <span aria-hidden="true" className="cwm-notice-glyph">
-            <Loader size={12} className="text-(--color-accent-primary)" />
-          </span>
-          <span>
-            {t(
-              'computers:computer.prepare.blocksWorkspace',
-              "{{name}} is being prepared. You can create a workspace on it once it's ready.",
-              { name: preparingTarget.name },
-            )}
-          </span>
         </div>
       )}
 
@@ -471,7 +448,6 @@ function CreateWorkspaceModal({ isOpen, onClose, onCreate, onComplete, pickerTri
       {!pickerTrigger && (
         <div className="cwm-dropzone-wrapper">
           <div className="cwm-dropzone-label">{t('workspace.files')} <span className="cwm-label-optional">{t('common.optional')}</span></div>
-          <div className="cwm-dropzone-sublabel">{t('workspace.filesUploadNote')}</div>
           <div
             className={`cwm-dropzone ${isDragging ? 'cwm-dropzone-active' : ''}`}
             onClick={() => fileInputRef.current?.click()}
@@ -480,9 +456,10 @@ function CreateWorkspaceModal({ isOpen, onClose, onCreate, onComplete, pickerTri
             onDragOver={handleDragOver}
             onDrop={handleDrop}
           >
-            <Upload className="h-6 w-6 cwm-dropzone-icon" />
+            <Upload className="h-4 w-4 cwm-dropzone-icon" />
             <div className="cwm-dropzone-text">
               {t('workspace.dragFilesHere')}<span>{t('workspace.clickToBrowse')}</span>
+              <div className="cwm-dropzone-sublabel">{t('workspace.filesUploadNote')}</div>
             </div>
             <input
               ref={fileInputRef}
@@ -517,53 +494,12 @@ function CreateWorkspaceModal({ isOpen, onClose, onCreate, onComplete, pickerTri
           )}
         </div>
       )}
-
-      {/* Error */}
-      {refusal?.kind === 'message' && <div role="alert" className="cwm-error">{refusal.message}</div>}
-      {refusal && refusal.kind !== 'message' && (
-        <ComputerRefusal
-          refusal={refusal}
-          message={refusal.kind === 'needsComputer'
-            ? t(
-              'computers:computer.needsComputer.body',
-              "Workspaces live on a computer, and you don't have one yet. Add a computer, then create the workspace.",
-            )
-            : t('homePlacement.needsBackup', { name: refusal.name })}
-          onOpen={(panel) => {
-            resetAndClose();
-            openComputers(panel);
-          }}
-          alert
-          className="mb-2"
-        />
-      )}
-
-      {/* Actions */}
-      <div className="cwm-actions">
-        <button type="button" {...buttonSlot('outline')} className="cwm-btn-cancel" disabled={submitting} onClick={resetAndClose}>
-          {t('common.cancel')}
-        </button>
-        <button
-          type="submit"
-          {...buttonSlot()}
-          className="cwm-btn-create"
-          disabled={!name.trim() || submitting || !!preparingTarget}
-          aria-busy={submitting}
-        >
-          {submitting ? (
-            <>
-              <Loader size={12} className="text-current" />
-              {t('workspaces:workspace.creating', 'Creating...')}
-            </>
-          ) : (
-            t(pickerTrigger ? 'workspaces:workspace.createAndSelect' : 'common.create')
-          )}
-        </button>
-      </div>
+      {pickerTrigger && <DialogFooter message={formMessage} messageTone={refusal ? 'refusal' : 'status'}>{formButtons}</DialogFooter>}
     </form>
   );
 
   if (pickerTrigger) {
+    if (!isOpen) return null;
     return (
       <Dialog open onOpenChange={(open) => { if (!open && canClose) resetAndClose(); }}>
         <DialogContent
@@ -583,20 +519,34 @@ function CreateWorkspaceModal({ isOpen, onClose, onCreate, onComplete, pickerTri
     );
   }
 
-  return (
-    <div className="cwm-overlay" onClick={() => { if (canClose) resetAndClose(); }}>
-      <div className="cwm-modal" onClick={(e) => e.stopPropagation()}>
-        {/* Header */}
-        <div className="cwm-header">
-          <h2 data-bracket="title" className="cwm-title">{t('workspace.createNewWorkspace')}</h2>
-          <button className="cwm-close-btn" disabled={!canClose} onClick={resetAndClose} aria-label={t('common.close')}>
-            <X className="h-5 w-5" />
-          </button>
-        </div>
+  const uploading = phase === 'progress';
+  const progressButtons = creationStep === 'done' ? (
+    <Button type="button" onClick={handleOpenWorkspace}>{t('workspaces:workspace.openWorkspace')}</Button>
+  ) : creationStep === 'error' ? (
+    <>
+      <Button type="button" variant="ghost" disabled={submitting} onClick={resetAndClose}>{t('common.cancel')}</Button>
+      <Button type="button" onClick={handleRetry}>{t('common.retry')}</Button>
+    </>
+  ) : null;
+  const buttons = uploading ? progressButtons : formButtons;
 
-        {form}
-      </div>
-    </div>
+  return (
+    <AnimatePresence>
+      {isOpen && (
+        <ModalShell
+          labelId={titleId}
+          title={!uploading ? t('workspace.createNewWorkspace')
+            : creationStep === 'done' ? t('workspaces:workspace.workspaceReady') : t('workspaces:workspace.uploadingFiles')}
+          onClose={resetAndClose}
+          closeDisabled={!canClose}
+          footer={buttons && <div className="flex justify-end gap-2">{buttons}</div>}
+          message={uploading ? creationStep === 'error' && progressError : formMessage}
+          messageTone={uploading || refusal ? 'refusal' : 'status'}
+        >
+          {uploading ? progress : form}
+        </ModalShell>
+      )}
+    </AnimatePresence>
   );
 }
 

@@ -286,7 +286,7 @@ export function KeyValueEditor(props: KeyValueEditorProps) {
                     }}
                     aria-label={t('mcp:modal.headerChoiceLabel')}
                     data-testid={`mcp-header-choice-${i}`}
-                    className={`${fieldClass} flex-1 sm:flex-none sm:w-51`}
+                    className={`${fieldClass} flex-1`}
                     style={fieldStyle}
                   >
                     {HEADER_CHOICES.map((c) => (
@@ -304,7 +304,7 @@ export function KeyValueEditor(props: KeyValueEditorProps) {
                       placeholder={keyPlaceholder}
                       aria-label={t('mcp:modal.headerCustomPlaceholder')}
                       data-testid={`mcp-header-name-${i}`}
-                      className={`${fieldClass} flex-1 sm:flex-none sm:w-32`}
+                      className={`${fieldClass} flex-1`}
                       style={fieldStyle}
                     />
                   )}
@@ -363,7 +363,7 @@ export function KeyValueEditor(props: KeyValueEditorProps) {
               onChange={(e) => update(i, { key: e.target.value })}
               placeholder={keyPlaceholder}
               aria-label={t('mcp:modal.envKeyLabel')}
-              className={`${fieldClass} flex-1 sm:flex-none sm:w-51`}
+              className={`${fieldClass} flex-1`}
               style={fieldStyle}
             />
           }

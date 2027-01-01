@@ -419,6 +419,3 @@
   gap: 12px;
 }
 
-@media (min-width: 641px) {
-  .computer-move-foot > .spec-refusal { flex-basis: 150px; }
-}

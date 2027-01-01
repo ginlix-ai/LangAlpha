@@ -30,7 +30,9 @@ export function ComputersPanel() {
   const { t } = useTranslation();
   const copy = useSettingCopy();
   const queryClient = useQueryClient();
-  const { data, isLoading, isError, refetch } = useComputers();
+  const { data, isLoading, isError, isFetched, refetch } = useComputers();
+  // From the first answer on, a failure included: a retry reads as loading again.
+  const listed = isFetched || !isLoading;
   const thisMac = useThisMac({ enabled: true });
   const { data: providerData } = useComputerProviders({ enabled: true });
   const computers = liveComputers(data?.computers);
@@ -82,10 +84,12 @@ export function ComputersPanel() {
             />
           ))
         )}
-        {thisMac.status?.supported && thisMac.status.service === 'on' && (
+        {/* With the list, so neither row is pressed out from under the pointer
+            by the machines landing above it. */}
+        {listed && thisMac.status?.supported && thisMac.status.service === 'on' && (
           <FinderRow computer={computers.find((computer) => thisMac.of(computer))} />
         )}
-        <button
+        {listed && <button
           type="button"
           id={add.id}
           className="settings-machine"
@@ -99,9 +103,9 @@ export function ComputersPanel() {
             <span className="settings-machine-label">{add.label}</span>
             <span className="settings-machine-desc">{newComputerNote(t, providerData?.providers)}</span>
           </span>
-        </button>
+        </button>}
       </SettingsGroup>
-      {providerData?.idle_stop && <ReadinessSetting profiles={providerData.idle_stop} />}
+      {listed && providerData?.idle_stop && <ReadinessSetting profiles={providerData.idle_stop} />}
     </>
   );
 }

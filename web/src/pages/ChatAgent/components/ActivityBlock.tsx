@@ -1,8 +1,6 @@
 import React, { memo, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { AnimatePresence, motion } from '@/lib/framer';
-import { ChevronDown } from 'lucide-react';
+import { AnimatePresence } from '@/lib/framer';
 import { useTranslation } from 'react-i18next';
-import { SPRING_FOLD } from '@/lib/motion';
 import { useTranscriptDisplay } from '@/lib/transcriptDisplay';
 import { INLINE_ARTIFACT_MAP, isInlineArtifactReady, openCardTarget } from './charts/InlineArtifactCards';
 import { PILL_ROW_CLASS, isPillArtifactType } from './charts/pillArtifacts';
@@ -20,6 +18,7 @@ import { PreparingToolCallRow, ToolCallLiveRow } from './messageList/InlineActiv
 import { LiveRow } from './messageList/LiveRow';
 import { SettlingLabel } from './messageList/SettlingLabel';
 import { SwapCell } from '@/components/ui/crossfade';
+import { FoldArrow } from '@/components/ui/fold-arrow';
 import { MoreInFlightContext, RunningGlyphContext } from './messageList/runningGlyph';
 import { CountToggleContext, useCountToggle } from './messageList/countToggle';
 import { useActivityRowKeys } from './messageList/useActivityRowKeys';
@@ -199,9 +198,7 @@ const ActivityBlock = memo(function ActivityBlock({
               className="inline-flex max-w-full items-center gap-2 text-left bg-transparent border-0 p-0 cursor-pointer transition-colors hover:text-foreground"
               style={SUMMARY_TEXT}>
               <SettlingLabel text={summary} />
-              <motion.span animate={{ rotate: expanded ? 90 : 0 }} transition={SPRING_FOLD} className="shrink-0" style={{ opacity: 0.6 }}>
-                <ChevronDown className="h-3.5 w-3.5 -rotate-90" />
-              </motion.span>
+              <FoldArrow open={expanded} className="opacity-60" />
             </button>}
         </SwapCell>
       </LiveRow>}

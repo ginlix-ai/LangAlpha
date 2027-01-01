@@ -1,6 +1,7 @@
 /* The Drive's folder picker (`FolderPicker`). */
 .folder-picker-list {
-  max-height: 320px;
+  /* One height whatever a folder holds, so opening one moves nothing. */
+  height: min(320px, 40vh);
   overflow-y: auto;
   border: 1px solid var(--color-border-muted);
   border-radius: 8px;

@@ -1,6 +1,7 @@
 import React from 'react';
 import { Trash2, Edit2, ExternalLink, Link2, Archive, ArchiveRestore, Users } from 'lucide-react';
 import { useOpenInNewTab } from '@/components/PageTabs/useOpenInNewTab';
+import { GALLERY_ROW, GALLERY_ROW_ACTIONS } from './galleryRow';
 import { threadPath } from '../utils/chatRoutes';
 import { useTranslation } from 'react-i18next';
 import { useLocale } from '@/hooks/useLocale';
@@ -78,11 +79,8 @@ function ThreadCard({ thread, onClick, onDelete, onRename, onArchive, onUnarchiv
   };
   return (
     <div
-      className="group relative cursor-pointer transition-colors rounded-lg px-4 py-3 flex items-center gap-3 hover:bg-foreground/5"
+      className={GALLERY_ROW}
       onClick={() => onClick(thread)}
-      style={{
-        borderBottom: '1px solid var(--color-border-muted)',
-      }}
     >
       {/* Thread lifecycle indicator: pulsing amber = running, hollow amber
           ring = waiting for input, solid amber = finished unseen, green/red =
@@ -141,7 +139,7 @@ function ThreadCard({ thread, onClick, onDelete, onRename, onArchive, onUnarchiv
 
       {/* Action icons - Show on hover, or while one has keyboard focus */}
       {(openInNewTab || onRename || onDelete || onArchive || onUnarchive) && (
-        <div className="flex items-center gap-1 transition-opacity opacity-60 md:opacity-0 md:group-hover:opacity-100 md:focus-within:opacity-100">
+        <div className={cn('flex', GALLERY_ROW_ACTIONS)}>
           {openInNewTab && (
             <button
               type="button"

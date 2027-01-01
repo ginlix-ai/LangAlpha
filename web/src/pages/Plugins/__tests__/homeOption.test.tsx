@@ -122,8 +122,10 @@ describe("a connector page's workspace choice", () => {
       </DetailPageProvider>,
     );
     await waitFor(() => expect(answer).toBeDefined());
-    expect(screen.queryByTestId('reach-summary')).toBeNull();
+    // The box holds its place, and nothing in it can be pressed yet.
+    expect(screen.getByRole('radio', { name: /All workspaces/ })).toBeDisabled();
+    expect(screen.getByTestId('reach-summary')).toBeEmptyDOMElement();
     answer();
-    expect(await screen.findByTestId('reach-summary')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole('radio', { name: /All workspaces/ })).toBeEnabled());
   });
 });

@@ -56,6 +56,7 @@ export function RemoveAccessDialog({
       closeDisabled={busy}
       width="narrow"
       stacked={stacked}
+      message={!busy && error}
       footer={
         <div className="flex items-center justify-end gap-2">
           <Button type="button" variant="ghost" onClick={onClose} disabled={busy}>
@@ -72,11 +73,6 @@ export function RemoveAccessDialog({
       <p className="text-sm" style={{ color: 'var(--color-text-secondary)' }}>
         {t(subscription ? 'models:modelAccess.remove.disconnectBody' : 'models:modelAccess.remove.removeBody')}
       </p>
-      {error && !busy && (
-        <p role="alert" className="text-sm" style={{ color: 'var(--color-loss)' }}>
-          {error}
-        </p>
-      )}
     </ModalShell>
   );
 }

@@ -1,7 +1,7 @@
 import { cn } from "../../lib/utils"
 
 export type ButtonVariant = "default" | "destructive" | "outline" | "secondary" | "ghost" | "link"
-export type ButtonSize = "default" | "sm" | "lg" | "icon"
+export type ButtonSize = "default" | "sm" | "lg" | "icon" | "compact" | "xs" | "icon-compact" | "icon-xs"
 export type ButtonTone = "danger"
 
 // Accent discipline (DESIGN.md): the amber is annotation-only — never a
@@ -17,11 +17,19 @@ const variants: Record<ButtonVariant, string> = {
   link: "underline-offset-4 hover:underline",
 }
 
+// One height for the controls of one row, so pick the row's size and give it to
+// each of them (DESIGN.md § Buttons); lint refuses a height written on a Button.
+// The two smallest stand beside a heading or in a row of a list, and take a
+// finger's hit area on a touch screen.
 const sizes: Record<ButtonSize, string> = {
   default: "h-10 px-4 py-2",
   sm: "h-9 rounded-md px-3",
   lg: "h-11 rounded-md px-8",
   icon: "h-10 w-10",
+  compact: "tap-target h-8 gap-1.5 px-3",
+  xs: "tap-target h-7 gap-1.5 px-2.5 text-xs",
+  "icon-compact": "tap-target size-8 shrink-0",
+  "icon-xs": "tap-target size-7 shrink-0",
 }
 
 /** A button's look, for an element that has to be a link but reads as a button. */

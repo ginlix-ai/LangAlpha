@@ -166,6 +166,43 @@ function ReinstallDialog({ computer, onClose, onSubmit, busy, error }: Reinstall
       density="form"
       stacked
       footer={footer}
+      message={refusal && (takeNew || takeBackAgain ? (
+        <div className="flex flex-col gap-1.5">
+          <p>{refusal.message}</p>
+          {takeNew && (
+            <p className="text-(--color-text-secondary)">
+              {t(
+                'computers:computer.reinstall.takeNewNote',
+                'Taking it stops that computer working there. The files in it stay. Or enter another folder.',
+              )}{' '}
+              <button
+                type="button"
+                className="underline font-medium"
+                style={{ color: 'var(--color-text-primary)' }}
+                onClick={() => send(takeNew)}
+              >
+                {t('computers:computer.reinstall.takeNew', 'Take this folder')}
+              </button>
+            </p>
+          )}
+          {takeBackAgain && (
+            <p className="text-(--color-text-secondary)">
+              {t(
+                'computers:computer.reinstall.takeBackAgainNote',
+                'Taking it back stops that computer working there. The files in it stay.',
+              )}{' '}
+              <button
+                type="button"
+                className="underline font-medium"
+                style={{ color: 'var(--color-text-primary)' }}
+                onClick={() => send(takeBackAgain)}
+              >
+                {t('computers:computer.reinstall.takeBackAgain', 'Take it back from that computer')}
+              </button>
+            </p>
+          )}
+        </div>
+      ) : refusal.message)}
     >
       <form id={formId} onSubmit={submit} className="flex flex-col gap-4">
         {failure && !outdated && <StartFailureNote failure={failure} computer={computer} className="text-sm" />}
@@ -200,47 +237,6 @@ function ReinstallDialog({ computer, onClose, onSubmit, busy, error }: Reinstall
                     { folder: root },
                   )}
             </span>
-          </div>
-        )}
-        {refusal && (
-          <div
-            role="alert"
-            className="flex flex-col gap-1.5 rounded-md px-3 py-2 text-sm"
-            style={{ backgroundColor: 'var(--color-loss-soft)', color: 'var(--color-text-primary)' }}
-          >
-            <p>{refusal.message}</p>
-            {takeNew && (
-              <p className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>
-                {t(
-                  'computers:computer.reinstall.takeNewNote',
-                  'Taking it stops that computer working there. The files in it stay. Or enter another folder.',
-                )}{' '}
-                <button
-                  type="button"
-                  className="underline font-medium"
-                  style={{ color: 'var(--color-text-primary)' }}
-                  onClick={() => send(takeNew)}
-                >
-                  {t('computers:computer.reinstall.takeNew', 'Take this folder')}
-                </button>
-              </p>
-            )}
-            {takeBackAgain && (
-              <p className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>
-                {t(
-                  'computers:computer.reinstall.takeBackAgainNote',
-                  'Taking it back stops that computer working there. The files in it stay.',
-                )}{' '}
-                <button
-                  type="button"
-                  className="underline font-medium"
-                  style={{ color: 'var(--color-text-primary)' }}
-                  onClick={() => send(takeBackAgain)}
-                >
-                  {t('computers:computer.reinstall.takeBackAgain', 'Take it back from that computer')}
-                </button>
-              </p>
-            )}
           </div>
         )}
       </form>

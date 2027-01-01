@@ -27,6 +27,7 @@ vi.mock('@/hooks/useNow', () => ({ useNow: () => Date.parse('2026-12-14T00:00:00
 const waitingItem = summary({
   item_id: 'i-new',
   name: 'comps-screen',
+  description: 'Screens comparable companies',
   live_version: 1,
   last_version: 1,
   audience: { org: false, teams: [] },
@@ -91,5 +92,15 @@ describe('OrganizationSection', () => {
     const { container } = renderWithProviders(<OrganizationSection />);
     expect(container).toBeEmptyDOMElement();
     expect(state.asked.every((asked) => asked === false)).toBe(true);
+  });
+
+  it('answers the page search, by name or by what a skill does', () => {
+    const { rerender } = renderWithProviders(<OrganizationSection query="comps" />);
+    expect(screen.getByText('comps-screen')).toBeInTheDocument();
+    expect(screen.queryByText('dcf-model')).not.toBeInTheDocument();
+    rerender(<OrganizationSection query="cash flow" />);
+    expect(screen.getByText('dcf-model')).toBeInTheDocument();
+    rerender(<OrganizationSection query="nothing here" />);
+    expect(screen.queryByRole('heading')).not.toBeInTheDocument();
   });
 });

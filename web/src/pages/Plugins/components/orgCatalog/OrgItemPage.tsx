@@ -123,18 +123,19 @@ function OrgItemPage({ item, onClose }: { item: CatalogItemDetail; onClose: () =
           </DetailCallout>
         ) : undefined
       }
+      first={
+        <DetailAsideBlock title={t('plugins:orgCatalog.audience.title')}>
+          <AudienceBlock item={item} />
+        </DetailAsideBlock>
+      }
       aside={
         <>
-          <DetailAsideBlock title={t('plugins:orgCatalog.audience.title')}>
-            <AudienceBlock item={item} />
-          </DetailAsideBlock>
           <DetailAsideBlock title={t('plugins:orgCatalog.maintainers.title')}>
             <MaintainersBlock item={item} />
           </DetailAsideBlock>
           <DetailAsideBlock title={t('plugins:detail.info')}>
             <DetailFacts
               items={[
-                [t('plugins:orgCatalog.item.versions'), String(item.last_version)],
                 [t('plugins:detail.updated'), mediumDate(new Date(item.updated_at), locale)],
               ]}
             />

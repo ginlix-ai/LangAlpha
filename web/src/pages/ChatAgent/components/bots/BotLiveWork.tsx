@@ -1,8 +1,8 @@
 import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
-import { ChevronRight } from 'lucide-react';
 import { Disclosure } from '@/components/ui/Disclosure';
+import { FoldArrow } from '@/components/ui/fold-arrow';
 import { TextShimmer } from '@/components/ui/text-shimmer';
 import { staggerDelay } from '@/lib/motion';
 import { cn } from '@/lib/utils';
@@ -126,7 +126,7 @@ function StepRow({ step, open, onToggle }: { step: BotStep; open: boolean; onTog
         disabled={!expandable}
         onClick={onToggle}
       >
-        <ChevronRight aria-hidden className={cn('bot-work-chevron', !expandable && 'invisible')} data-open={open || undefined} />
+        <FoldArrow open={open} className={cn('size-3 bot-work-chevron', !expandable && 'invisible')} />
         {step.live ? (
           <TextShimmer
             as="span"

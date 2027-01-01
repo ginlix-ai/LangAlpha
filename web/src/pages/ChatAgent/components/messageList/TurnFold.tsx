@@ -1,9 +1,7 @@
 import React, { memo, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ChevronDown } from 'lucide-react';
 import { SwapCell } from '@/components/ui/crossfade';
-import { motion } from '@/lib/framer';
-import { SPRING_FOLD } from '@/lib/motion';
+import { FoldArrow } from '@/components/ui/fold-arrow';
 import { formatWorkedFor } from '@/lib/elapsed';
 import { writeRolling } from '@/lib/rollingDigits';
 import { announceAnchoredToggle } from '../../utils/anchoredToggle';
@@ -92,14 +90,7 @@ export const TurnFold = memo(function TurnFold({ state, startedAt, completedAt, 
             style={CONTROL_STYLE}
           >
             <span className="tabular-nums">{workedFor}</span>
-            <motion.span
-              animate={{ rotate: state === 'collapsed' ? 0 : 90 }}
-              transition={SPRING_FOLD}
-              className="inline-flex shrink-0"
-              style={{ opacity: 0.6 }}
-            >
-              <ChevronDown className="h-3.5 w-3.5 -rotate-90" />
-            </motion.span>
+            <FoldArrow open={state !== 'collapsed'} className="opacity-60" />
           </button>
         )}
       </SwapCell>

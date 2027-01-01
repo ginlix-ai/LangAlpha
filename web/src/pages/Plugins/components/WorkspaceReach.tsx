@@ -68,11 +68,12 @@ export function WorkspaceReach({
   const [query, setQuery] = useState('');
   const [saved, setSaved] = useState(false);
 
-  // A count taken before the list arrives would read as no workspaces.
-  if (loading) return null;
-
-  const listed = home ? [home, ...workspaces] : workspaces;
-  const now = savedReach(listed, disabledWorkspaceIds, newWorkspacesOn);
+  const listed = loading ? [] : home ? [home, ...workspaces] : workspaces;
+  // Until the list arrives the box stands at its size, held: what the row
+  // itself says picks the choice, and no count is given.
+  const now = loading
+    ? { ...savedReach([], [], newWorkspacesOn), mode: newWorkspacesOn && disabledWorkspaceIds.length === 0 ? 'all' as const : 'some' as const }
+    : savedReach(listed, disabledWorkspaceIds, newWorkspacesOn);
   const editing: ReachDraft = draft ?? { mode: now.mode, picks: new Map(), newWorkspaces: null };
   const shown = draftedReach(now, editing);
   const change = draft && reachChange(now, shown, listed);
@@ -120,8 +121,11 @@ export function WorkspaceReach({
     }
   }
 
+  const held = saving || loading;
   const summary = off
     ? t('plugins:reach.off')
+    : loading
+      ? null
     : shown.mode === 'all'
       ? t('plugins:reach.all')
       : t('plugins:reach.count', { picked: pickedCount, total: listed.length });
@@ -138,14 +142,14 @@ export function WorkspaceReach({
         </p>
       ) : (
         <>
-          <fieldset ref={choicesRef} className="reach-choices" disabled={saving}>
+          <fieldset ref={choicesRef} className="reach-choices" disabled={held}>
             <legend className="sr-only">{t('plugins:reach.legend', { name: label })}</legend>
             <RadioChoice
               name={group}
               value="all"
               size="md"
               checked={shown.mode === 'all'}
-              disabled={saving}
+              disabled={held}
               onSelect={() => edit({ ...editing, mode: 'all' })}
               className="reach-choice"
               markClassName="reach-mark"
@@ -160,7 +164,7 @@ export function WorkspaceReach({
               value="some"
               size="md"
               checked={shown.mode === 'some'}
-              disabled={saving}
+              disabled={held}
               onSelect={pickSome}
               className="reach-choice"
               markClassName="reach-mark"
@@ -169,7 +173,7 @@ export function WorkspaceReach({
             </RadioChoice>
           </fieldset>
 
-          {shown.mode === 'some' && (
+          {shown.mode === 'some' && !loading && (
             <div className="reach-list">
               {many && (
                 <>

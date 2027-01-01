@@ -1,7 +1,8 @@
 import { useId, useState } from 'react';
 import { useNavigate } from 'react-router';
-import { ArrowUpRight, Check, ChevronDown, ChevronRight } from 'lucide-react';
+import { ArrowUpRight, Check, ChevronRight } from 'lucide-react';
 import { isDesktopShell } from '@/lib/desktop';
+import { FoldArrow } from '@/components/ui/fold-arrow';
 import { useHereT } from '@/lib/hereT';
 import { cn, safeLocalStorage } from '@/lib/utils';
 import { STAMP_WAIT_MS } from '../consoleHandOff';
@@ -141,7 +142,7 @@ export function GettingStartedSection({
         <span className="sidebar-guide-count">
           {doneCount}/{tasks.length}
         </span>
-        <ChevronDown className="sidebar-guide-chevron" aria-hidden />
+        <FoldArrow open={open} className="text-(--color-text-tertiary)" />
       </button>
 
       <div

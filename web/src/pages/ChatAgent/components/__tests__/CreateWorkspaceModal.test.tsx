@@ -306,6 +306,20 @@ describe('CreateWorkspaceModal', () => {
     expect(create).toHaveBeenCalledTimes(1);
   });
 
+  it('leaves by Escape after a failure without opening the workspace', async () => {
+    const user = userEvent.setup();
+    vi.mocked(startWorkspace).mockRejectedValueOnce(new Error('Start failed'));
+    const { onClose, onComplete } = setup(vi.fn().mockResolvedValue({ ...LIVE_CREATED, status: 'stopped' }));
+    await user.type(screen.getByPlaceholderText(/name/i), 'Left behind');
+    await user.upload(document.querySelector('input[type="file"]') as HTMLInputElement,
+      new File(['hello'], 'notes.txt', { type: 'text/plain' }));
+    await user.click(screen.getByRole('button', { name: /^create$/i }));
+    await screen.findByText('Start failed');
+    await user.keyboard('{Escape}');
+    expect(onClose).toHaveBeenCalledOnce();
+    expect(onComplete).not.toHaveBeenCalled();
+  });
+
 });
 
 
@@ -317,9 +331,9 @@ it('blocks backdrop, close and cancel while creation is pending', async () => {
   await user.type(screen.getByPlaceholderText(/name/i), 'Pending');
   await user.click(screen.getByRole('button', { name: /^create$/i }));
   expect(screen.getByRole('button', { name: /cancel/i })).toBeDisabled();
-  const close = document.querySelector<HTMLButtonElement>('.cwm-close-btn')!;
+  const close = screen.getByRole('button', { name: /close/i });
   expect(close).toBeDisabled();
-  await user.click(document.querySelector<HTMLElement>('.cwm-overlay')!);
+  await user.click(screen.getByRole('dialog').parentElement!);
   await user.click(close);
   expect(onClose).not.toHaveBeenCalled();
   finish(LIVE_CREATED);

@@ -101,6 +101,17 @@ export function RefusalView({
   );
 }
 
+/** A refusal as a dialog's `message`: a bare sentence stands beside the
+ *  buttons, anything more takes the width above them. */
+export function refusalMessage(refusal: Refusal) {
+  if (!refusal.failures?.length && refusal.diagnostics.length === 0) return refusal.message;
+  return (
+    <div data-testid={refusal.failures?.length ? 'mcp-check-failures' : 'refusal'}>
+      <RefusalView refusal={refusal} />
+    </div>
+  );
+}
+
 /**
  * A refusal standing on its own in a form, where nothing around it says a
  * save failed. Nothing was saved, so fixing the input and trying again is the

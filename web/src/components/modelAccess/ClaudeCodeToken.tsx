@@ -1,7 +1,8 @@
 import { Fragment, useEffect, useId, useRef, useState, type ReactNode } from 'react';
-import { ChevronDown, ExternalLink, MoreHorizontal, Shield } from 'lucide-react';
+import { ExternalLink, MoreHorizontal, Shield } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
+import { FoldArrow } from '@/components/ui/fold-arrow';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
 import { Loader } from '@/components/ui/loader';
@@ -148,7 +149,7 @@ export function ClaudeCodeTokenSheet({ target = SAVED_TOKEN, onSaved, onCancel, 
           className="tap-target inline-flex items-center gap-1 self-start text-sm font-medium hover:opacity-80"
           style={{ color: 'var(--color-text-primary)' }}
         >
-          <ChevronDown aria-hidden="true" className={cn('h-4 w-4 transition-transform', pasting && 'rotate-180')} />
+          <FoldArrow open={pasting} className="size-4" />
           {t('models:modelAccess.claudeCode.pasteHeading')}
         </button>
         <Disclosure open={pasting} id={pasteId}>
@@ -603,6 +604,7 @@ export function RemoveClaudeCodeTokenDialog({ target = SAVED_TOKEN, stacked = fa
       closeDisabled={busy}
       width="narrow"
       stacked={stacked}
+      message={failure && !busy && sayRemoveFailed(t, failure)}
       footer={
         <div className="flex items-center justify-end gap-2">
           <Button type="button" variant="ghost" onClick={onClose} disabled={busy}>
@@ -617,11 +619,6 @@ export function RemoveClaudeCodeTokenDialog({ target = SAVED_TOKEN, stacked = fa
       <p className="text-sm" style={{ color: 'var(--color-text-secondary)' }}>
         {t(body, values)}
       </p>
-      {failure && !busy && (
-        <p role="alert" className="text-sm" style={{ color: 'var(--color-loss)' }}>
-          {sayRemoveFailed(t, failure)}
-        </p>
-      )}
     </ModalShell>
   );
 }

@@ -1,5 +1,6 @@
 import { useTranslation } from 'react-i18next';
 import { Folder, HardDrive, type LucideIcon } from 'lucide-react';
+import { ListError } from '@/components/mcp/ListError';
 import { useDriveFolders } from '@/hooks/useDrive';
 import { useLocale } from '@/hooks/useLocale';
 import { cn } from '@/lib/utils';
@@ -49,7 +50,7 @@ interface FolderRowsProps {
 export function FolderRows({ space, rootName, enabled, picked, onPick, here = null, hidden, rootIcon = HardDrive }: FolderRowsProps) {
   const { t } = useTranslation();
   const locale = useLocale();
-  const { data: folders, isLoading, error } = useDriveFolders(space, enabled);
+  const { data: folders, isLoading, error, refetch } = useDriveFolders(space, enabled);
   const rows = folderRows((enabled && folders) || [], locale).filter((f) => !hidden?.(f.path));
   const row = (path: string, name: string, depth: number, root = false) => {
     const Icon = root ? rootIcon : Folder;
@@ -73,7 +74,9 @@ export function FolderRows({ space, rootName, enabled, picked, onPick, here = nu
     <>
       {row('', rootName, 0, true)}
       {isLoading && <p className="folder-picker-note">{t('common.loading')}</p>}
-      {enabled && error && <p className="folder-picker-note">{t('drive:errors.loadFailed')}</p>}
+      {enabled && error && !folders && (
+        <div role="alert"><ListError onRetry={() => void refetch()}>{t('drive:errors.loadFailed')}</ListError></div>
+      )}
       {rows.map((f) => row(f.path, f.name, f.depth))}
     </>
   );

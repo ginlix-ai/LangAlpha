@@ -41,7 +41,7 @@ import { backupAge } from './backupAge';
 import { backupRestoreOffer, type MoveAttempt } from './moveFromBackup';
 import { computerOption } from './computerOption';
 import { ComputerSelect } from './ComputerSelect';
-import { specErrorFiles } from './specErrors';
+import { UnsavedFiles } from './UnsavedFiles';
 import { providerManagesSpec } from './providerUi';
 
 type Translate = ReturnType<typeof useTranslation>['t'];
@@ -237,6 +237,44 @@ function MovePanel({ workspace, restoreOn, stacked, onClose }: { workspace: Move
     </div>
   );
 
+  const message = view === 'progress' ? !cancelRequest.isPending && cancelError
+    : view !== 'form' ? null
+      // Says what failed itself, so it stands in for the failure's sentence.
+      : restoreOffer ? (
+        <div className="flex flex-col items-start gap-2 text-(--color-text-primary)">
+          <p>
+            {backupTime
+              ? t('workspace.move.fromBackup.offer', {
+                computer: nameOf(restoreOffer.sourceId),
+                target: nameOf(restoreOffer.targetId),
+                time: backupTime,
+                defaultValue:
+                  "The files couldn't be copied from {{computer}}. If you can't get it working, you can restore this workspace on {{target}} from its backup taken {{time}}.",
+              })
+              : t('workspace.move.fromBackup.offerUndated', {
+                computer: nameOf(restoreOffer.sourceId),
+                target: nameOf(restoreOffer.targetId),
+                defaultValue:
+                  "The files couldn't be copied from {{computer}}. If you can't get it working, you can restore this workspace on {{target}} from its backup.",
+              })}
+          </p>
+          <Button
+            type="button"
+            variant="outline"
+            size="xs"
+            onClick={() => setRestoreTargetId(restoreOffer.targetId)}
+            disabled={busy}
+          >
+            {t('workspace.move.fromBackup.button', 'Restore from backup')}
+          </Button>
+        </div>
+      ) : formError && (formError.files?.length ? (
+        <>
+          <p>{formError.message}</p>
+          <div className="mt-1.5"><UnsavedFiles files={formError.files} shows={4} /></div>
+        </>
+      ) : formError.message);
+
   return (
     <ModalShell
       labelId={titleId}
@@ -251,6 +289,7 @@ function MovePanel({ workspace, restoreOn, stacked, onClose }: { workspace: Move
       width="standard"
       density="form"
       footer={footer}
+      message={message}
     >
       {view === 'loading' && (
         <div className="flex items-center justify-center py-4">
@@ -273,11 +312,6 @@ function MovePanel({ workspace, restoreOn, stacked, onClose }: { workspace: Move
               </span>
             </div>
           </div>
-          {cancelError && !cancelRequest.isPending && (
-            <p className="text-sm" role="alert" style={{ color: 'var(--color-icon-danger)' }}>
-              {cancelError}
-            </p>
-          )}
         </>
       )}
       {view === 'done' && ended && (
@@ -334,50 +368,6 @@ function MovePanel({ workspace, restoreOn, stacked, onClose }: { workspace: Move
                     "Installed dependencies, caches and .git history aren't copied. They stay on {{source}} for 7 days, then are removed.",
                 })}
           </p>
-          {restoreOffer ? (
-            // Says what failed itself, so it stands in for the failure's sentence.
-            <div
-              role="alert"
-              className="flex flex-col items-start gap-2 rounded-md px-3 py-2.5 text-sm"
-              style={{ backgroundColor: 'var(--color-bg-card)', color: 'var(--color-text-primary)' }}
-            >
-              <p>
-                {backupTime
-                  ? t('workspace.move.fromBackup.offer', {
-                    computer: nameOf(restoreOffer.sourceId),
-                    target: nameOf(restoreOffer.targetId),
-                    time: backupTime,
-                    defaultValue:
-                      "The files couldn't be copied from {{computer}}. If you can't get it working, you can restore this workspace on {{target}} from its backup taken {{time}}.",
-                  })
-                  : t('workspace.move.fromBackup.offerUndated', {
-                    computer: nameOf(restoreOffer.sourceId),
-                    target: nameOf(restoreOffer.targetId),
-                    defaultValue:
-                      "The files couldn't be copied from {{computer}}. If you can't get it working, you can restore this workspace on {{target}} from its backup.",
-                  })}
-              </p>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="h-7 px-2.5 text-xs"
-                onClick={() => setRestoreTargetId(restoreOffer.targetId)}
-                disabled={busy}
-              >
-                {t('workspace.move.fromBackup.button', 'Restore from backup')}
-              </Button>
-            </div>
-          ) : formError && (
-            <div
-              role="alert"
-              className="rounded-md px-3 py-2 text-sm"
-              style={{ backgroundColor: 'var(--color-loss-soft)', color: 'var(--color-text-primary)' }}
-            >
-              <p>{formError.message}</p>
-              <UnsavedFileList error={formError} t={t} locale={locale} />
-            </div>
-          )}
         </>
       )}
     </ModalShell>
@@ -395,17 +385,6 @@ function moveProgressLabel(t: Translate, move: WorkspaceMove): string {
 /** A refused or failed request, in the server's words when it gave some. */
 function requestErrorMessage(err: unknown, t: Translate): string {
   return moveRefusal(err)?.message ?? apiErrorReason(err, t) ?? t('workspace.move.failed', "Couldn't move this workspace. Try again.");
-}
-
-/** The files a backup could not save, one per line, the way a spec change lists them. */
-function UnsavedFileList({ error, t, locale }: { error: WorkspaceMoveError; t: Translate; locale: string }) {
-  const lines = specErrorFiles(error.files, t, locale);
-  if (lines.length === 0) return null;
-  return (
-    <ul className="mt-1.5 list-disc pl-5 text-xs font-mono break-all" style={{ color: 'var(--color-text-secondary)' }}>
-      {lines.map((line) => <li key={line}>{line}</li>)}
-    </ul>
-  );
 }
 
 export default MoveWorkspaceDialog;

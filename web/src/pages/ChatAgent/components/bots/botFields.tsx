@@ -63,7 +63,7 @@ export function HandleInput({ id, inputRef, value, error, describedBy, onChange,
 export function HandleNote({ id, handle, error }: { id: string; handle: string; error: string | null }) {
   const { t } = useTranslation();
   const invalid = handleInvalid(handle, error);
-  const text = error ?? (invalid || !handle ? t('bots:fields.handleRule') : null);
+  const text = error ?? (invalid ? t('bots:fields.handleRule') : null);
   if (!text) return <span id={id} hidden />;
   return (
     <p

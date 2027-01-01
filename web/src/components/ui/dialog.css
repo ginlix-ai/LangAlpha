@@ -1,0 +1,40 @@
+/* A dialog's title and buttons stay in view when the window is too short for
+   the dialog, and the body scrolls between them. Each takes the dialog's own
+   padding as its own, so at rest both stand where they would without this. The
+   buttons are the last thing in the dialog, or in what fills it (a form, a
+   step). */
+[data-dialog-body] > [data-slot='dialog-buttons']:last-of-type,
+[data-dialog-body] > * > [data-slot='dialog-buttons']:last-child {
+  position: sticky;
+  /* A sticky edge stops at the scroller's padding; the footer covers it. */
+  bottom: -1.5rem;
+  z-index: 1;
+  margin: -0.75rem -1.5rem -1.5rem;
+  padding: 0.75rem 1.5rem 1.5rem;
+  background-color: inherit;
+}
+/* Not where the two would leave the body no room to scroll in. */
+@media (min-height: 480px) {
+  [data-dialog-body] > [data-slot='dialog-header']:first-child {
+    position: sticky;
+    top: -1.5rem;
+    z-index: 1;
+    margin: -1.5rem -1.5rem -0.5rem;
+    padding: 1.5rem 1.5rem 0.5rem;
+    background-color: inherit;
+  }
+  /* The phone's sheet has its handle above the body, not padding in it. */
+  [data-sheet] [data-dialog-body] > [data-slot='dialog-header']:first-child {
+    top: 0;
+    margin-top: 0;
+    padding-top: 0;
+  }
+  [data-dialog-body] {
+    scroll-padding-block: 4rem;
+  }
+}
+/* The fill reaches them through what is between them and the dialog. */
+[data-dialog-body]:not([data-slot='dialog']),
+[data-dialog-body] > :has(> [data-slot='dialog-buttons']) {
+  background-color: inherit;
+}

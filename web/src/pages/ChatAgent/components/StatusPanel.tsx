@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type ReactElement } from 'react';
-import { ArrowDown, ChevronDown } from 'lucide-react';
+import { ArrowDown } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { scrollMotion } from '@/lib/reducedMotion';
+import { FoldArrow } from '@/components/ui/fold-arrow';
 import { useNow } from '@/hooks/useNow';
 import { useServerPacks } from '@/hooks/useServerPacks';
 import type { StatusSectionProps } from '@/packs/slots/chatStatus';
@@ -72,7 +73,7 @@ function FoldToggle({ fold }: { fold: Fold }): ReactElement | null {
         onClick={fold.toggle}
       >
         <span className="flex h-6 w-6 shrink-0 items-center justify-center">
-          <ChevronDown aria-hidden="true" className={cn('h-3.5 w-3.5 transition-transform', fold.expanded && 'rotate-180')} />
+          <FoldArrow open={fold.expanded} />
         </span>
         {fold.expanded ? t('chatView:chat.status.showLess') : t('chatView:chat.status.showMore', { count: fold.hidden })}
       </button>

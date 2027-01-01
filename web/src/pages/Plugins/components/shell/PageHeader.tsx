@@ -86,7 +86,7 @@ export function PageHeader({
         {installs && (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <HeaderButton variant="primary" icon={Plus} className="plugins-head-add">
+              <HeaderButton variant="primary" icon={Plus}>
                 {t('plugins:addMenu.add')}
                 <ChevronDown className="h-3 w-3 opacity-70" />
               </HeaderButton>

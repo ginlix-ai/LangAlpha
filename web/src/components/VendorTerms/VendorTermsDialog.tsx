@@ -73,7 +73,7 @@ export default function VendorTermsDialog({ terms, onAccept, onDismiss }: Vendor
           <ExternalLink aria-hidden="true" className="h-3.5 w-3.5" />
         </a>
 
-        <DialogFooter className="gap-2 sm:gap-0">
+        <DialogFooter>
           <Button
             type="button"
             variant="ghost"

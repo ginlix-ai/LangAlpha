@@ -171,11 +171,14 @@ class DriveSource:
     """A Drive file, folder or memo: its space, as the caller reaches it,
     and its path there. ``entry_id``: the entry an update that names no
     source was last published from, where ``path`` found it, read again by
-    its id under the source's lock (``stored_drive_source``)."""
+    its id under the source's lock (``stored_drive_source``), or, with
+    ``picked``, the entry the caller chose, which nothing at its path stands
+    in for."""
 
     space: Space
     path: str
     entry_id: str | None = None
+    picked: bool = False
 
 
 #: ``ThreadSource.shared_at`` not read by its caller.
@@ -258,14 +261,29 @@ async def stored_drive_source(user_id: str, last: dict[str, Any]) -> DriveSource
     return DriveSource(space, found.path, found.entry_id)
 
 
+def _picked_gone(space: Space, path: str) -> DriveError:
+    return DriveError("not_found", f"What was picked at {path} is no longer in {space.folder}.")
+
+
+async def picked_drive_source(space: Space, path: str, entry_id: str) -> DriveSource:
+    """The Drive source a caller picked at ``path``, where it is now: what an
+    approval names and a new entry is named after."""
+    found = await reads.live_entry(space.space_id, entry_id=entry_id)
+    if found is None:
+        raise _picked_gone(space, path)
+    return DriveSource(space, found.path, found.entry_id, picked=True)
+
+
 async def _source_path(src: Look, source: DriveSource, last: dict[str, Any] | None) -> str:
     """Where ``source`` is under its space's lock: the recorded entry where it
     is now, which may have moved again since ``path`` was read, or, gone, the
-    path the entry was last published from."""
+    path the entry was last published from; a picked one gone is refused."""
     if source.entry_id is not None:
         found = await src(entry_id=source.entry_id)
         if found is not None:
             return found.path
+        if source.picked:
+            raise _picked_gone(source.space, source.path)
         if last is not None and last["source_path"]:
             return normalize(last["source_path"])
     return normalize(source.path)

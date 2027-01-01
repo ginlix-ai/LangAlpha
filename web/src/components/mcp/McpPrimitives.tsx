@@ -5,9 +5,10 @@ import { MoreVertical } from 'lucide-react';
 import { PresenceFold } from '@/components/ui/Disclosure';
 import { Loader } from '@/components/ui/loader';
 import { SPRING_INDICATOR, TWEEN } from '@/lib/motion';
-// In a file of its own: a page that wants only the button would otherwise ship
-// the rest of this module, and wait for the copy it reads.
+// In files of their own: a page that wants only one of these would otherwise
+// ship the rest of this module, and wait for the copy it reads.
 export { HeaderButton } from './HeaderButton';
+export { ListError } from './ListError';
 
 /**
  * Shared building blocks for the list surfaces: the Plugins page, the
@@ -61,10 +62,9 @@ export function ServerRowShell({
         initial={{ opacity: 0 }}
         animate={{ opacity: 1 }}
         transition={FADE_IN}
-        className={`flex items-start justify-between gap-3 py-2.5 px-3 rounded-lg overflow-hidden bg-(--color-bg-card)${
-          // The fill lives in the class (not style) so the hover twin can win;
-          // only rows that open a detail view invite the pointer.
-          onOpen ? ' transition-colors hover:bg-(--color-bg-card-hover)' : ''
+        className={`flex items-start justify-between gap-3 py-2.5 px-3 rounded-lg overflow-hidden${
+          // Only rows that open a detail view invite the pointer.
+          onOpen ? ' transition-colors hover:bg-(--color-bg-hover)' : ''
         }`}
         data-testid={testid}
       >
@@ -322,7 +322,7 @@ export function ConfirmStrip({
         border: '1px solid var(--color-border-muted)',
       }}
     >
-      <span className="min-w-0">{message}</span>
+      <span className="min-w-0 wrap-anywhere">{message}</span>
       <div className="flex items-center gap-1.5 shrink-0">
         <button
           ref={cancelRef}
@@ -362,33 +362,6 @@ export function ListSkeleton({ rows = 3 }: { rows?: number }) {
           style={{ backgroundColor: 'var(--color-bg-card)' }}
         />
       ))}
-    </div>
-  );
-}
-
-export function ListError({
-  children,
-  onRetry,
-}: {
-  children: React.ReactNode;
-  /** A load that failed is usually worth one more try, offered where it is read. */
-  onRetry?: () => void;
-}) {
-  const { t } = useTranslation();
-  return (
-    <div
-      className="text-xs p-2 rounded"
-      style={{ backgroundColor: 'var(--color-bg-card)', color: 'var(--color-loss)' }}
-    >
-      {children}
-      {onRetry && (
-        <>
-          {' '}
-          <button type="button" onClick={onRetry} className="underline underline-offset-2">
-            {t('common.retry')}
-          </button>
-        </>
-      )}
     </div>
   );
 }

@@ -1,5 +1,5 @@
-import { ChevronRight } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { FoldArrow } from '@/components/ui/fold-arrow';
 import type { CatalogFileChange, CatalogOmitted } from '@/types/orgCatalog';
 import './FileDiff.css';
 
@@ -76,7 +76,7 @@ export function FileDiff({
   return (
     <details className={cn('file-diff', wrap && 'is-wrapped')} open={defaultOpen}>
       <summary>
-        <ChevronRight aria-hidden className="file-diff-chevron" />
+        <FoldArrow open="details" className="-ml-0.5 size-3 text-(--color-text-quaternary)" />
         <span className={cn('file-diff-kind', `is-${file.change}`)}>{label}</span>
         <code>{file.path}</code>
         {file.mode && <span className="file-diff-mode">{file.mode === '+x' ? notes.executable : notes.notExecutable}</span>}

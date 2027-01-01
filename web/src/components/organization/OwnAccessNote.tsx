@@ -1,7 +1,7 @@
 import { useTranslation } from 'react-i18next';
 import { RuleNote } from '@/components/organization/RuleRow';
 import { useAccount } from '@/hooks/useAccount';
-import { allows, RULE, setterOf } from '@/lib/accountRules';
+import { allows, RULE } from '@/lib/accountRules';
 
 /**
  * Who keeps the user's own API keys or subscriptions off, said where they
@@ -18,7 +18,8 @@ export function OwnAccessNote({ variant }: { variant: 'settings' | 'setup' }) {
   if (!keysOff && !subscriptionsOff) return null;
   const keysWho = setterName(RULE.ownApiKeys);
   const keysLine = t('organization.modelAccess.keysOff', { who: keysWho.start });
-  const subscriptionsLine = t('organization.modelAccess.subscriptionsOff', { who: setterName(RULE.ownSubscriptions).start });
+  const subscriptionsWho = setterName(RULE.ownSubscriptions);
+  const subscriptionsLine = t('organization.modelAccess.subscriptionsOff', { who: subscriptionsWho.start });
   if (variant === 'setup') {
     return (
       <RuleNote>
@@ -28,9 +29,8 @@ export function OwnAccessNote({ variant }: { variant: 'settings' | 'setup' }) {
       </RuleNote>
     );
   }
-  // One sentence for both when one layer set both; otherwise one each.
-  const together = keysOff && subscriptionsOff
-    && setterOf(policy, RULE.ownApiKeys) === setterOf(policy, RULE.ownSubscriptions);
+  // One sentence for both when they name the same setter; otherwise one each.
+  const together = keysOff && subscriptionsOff && keysWho.start === subscriptionsWho.start;
   const sentences: string[] = [];
   if (together) {
     sentences.push(t('organization.modelAccess.bothOff', { who: keysWho.start }));
@@ -38,7 +38,9 @@ export function OwnAccessNote({ variant }: { variant: 'settings' | 'setup' }) {
     if (keysOff) sentences.push(keysLine);
     if (subscriptionsOff) sentences.push(subscriptionsLine);
   }
-  if (keysOff && subscriptionsOff) sentences.push(t('organization.modelAccess.provided', { who: keysWho.mid }));
+  if (keysOff && subscriptionsOff) {
+    sentences.push(together ? t('organization.modelAccess.providedByIt') : t('organization.modelAccess.provided', { who: keysWho.mid }));
+  }
   sentences.push(t('organization.modelAccess.savedStays'));
   return <RuleNote>{sentences.reduce((first, next) => t('organization.twoSentences', { first, next }))}</RuleNote>;
 }

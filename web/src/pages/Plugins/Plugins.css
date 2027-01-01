@@ -48,7 +48,6 @@
   flex-shrink: 0;
   color: var(--color-text-quaternary);
 }
-.plugins-rail-chevron svg { transition: transform var(--motion-quick) var(--ease-out); }
 
 /* ---------- Content column ---------- */
 .plugins-scroll {
@@ -151,13 +150,6 @@
   .plugins-head-actions { grid-column: 2; grid-row: 1; align-self: start; }
   .plugins-head-text > :not(.plugins-head-row) { grid-column: 1 / -1; }
 }
-.plugins-head-add {
-  height: 30px;
-  padding: 0 12px;
-  font-size: 0.78125rem;
-  font-weight: 500;
-  border-radius: 8px;
-}
 /* An Add item with a second line saying where it starts. The icon sits level
    with the first line rather than between the two. */
 .plugins-add-item { align-items: flex-start; }
@@ -211,7 +203,7 @@
 }
 .plugins-search input {
   width: 240px;
-  height: 30px;
+  height: 32px;
   border-radius: var(--cs-radius-control, 8px);
   font-size: 0.78125rem;
 }

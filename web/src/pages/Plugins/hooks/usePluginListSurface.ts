@@ -81,6 +81,8 @@ export function usePluginListSurface<T>(opts: {
   /** Absent on a tab whose rows never need the user, which keeps that pill
    *  at zero and so hidden. */
   needsUser?: (row: T) => boolean;
+  /** Absent where Select reaches every row. */
+  selectable?: (row: T) => boolean;
   justAdded: JustAddedKind;
   /**
    * Nothing of the user's yet, so the catalog comes first. Held once true,
@@ -91,7 +93,7 @@ export function usePluginListSurface<T>(opts: {
   /** The tab's invalidation radius after a bulk run (default: plugin-wide). */
   invalidate?: (qc: QueryClient) => void;
 }): PluginList<T> {
-  const { rows, key, name, isOn, needsUser = () => false } = opts;
+  const { rows, key, name, isOn, needsUser = () => false, selectable = () => true } = opts;
   const [searchParams, setSearchParams] = useSearchParams();
   const [stateFilter, setStateFilter] = useState<StateFilter>('all');
   const selection = useBulkSelection();
@@ -118,8 +120,8 @@ export function usePluginListSurface<T>(opts: {
     matchesStateFilter(stateFilter, isOn(row), needsUser(row)),
   );
 
-  // Select mode works on the rows on screen.
-  const shownKeys = visible.map(key);
+  // Select mode works on the rows on screen that can be acted on.
+  const shownKeys = visible.filter(selectable).map(key);
   const allShownSelected = shownKeys.length > 0 && shownKeys.every((k) => selection.selected.has(k));
 
   const reset = () => {

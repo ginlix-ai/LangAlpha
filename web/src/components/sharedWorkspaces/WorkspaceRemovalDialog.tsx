@@ -105,8 +105,7 @@ export function WorkspaceRemovalDialog({ action, workspaceId, workspaceName, onC
             {candidates.length > 0 && (view.everyone || view.teams?.length || view.team) ? (
               <p className="text-sm text-(--color-text-secondary)">{t('sharedWorkspace.members.inheritedAccess')}</p>
             ) : null}
-            {refusal && <SharedRefusalRow refusal={refusal} />}
-            <DialogFooter className="gap-2 sm:space-x-0">
+            <DialogFooter message={refusal && <SharedRefusalRow refusal={refusal} />}>
               <Button
                 className="text-destructive sm:mr-auto"
                 variant="ghost"
@@ -134,8 +133,7 @@ export function WorkspaceRemovalDialog({ action, workspaceId, workspaceName, onC
                 {t(leaving ? 'sharedWorkspace.members.leaveConfirm' : 'sharedWorkspace.members.deleteConfirm', { workspace })}
               </DialogDescription>
             </DialogHeader>
-            {refusal && <SharedRefusalRow refusal={refusal} />}
-            <DialogFooter>
+            <DialogFooter message={refusal && <SharedRefusalRow refusal={refusal} />}>
               <Button variant="ghost" onClick={onClose} disabled={busy}>{t('common.cancel')}</Button>
               <Button variant="destructive" onClick={() => void confirm()} disabled={busy || (leaving && !canLeave)}>
                 {t(leaving ? 'sharedWorkspace.members.leave' : 'common.delete')}

@@ -938,6 +938,43 @@ async def test_an_update_follows_its_recorded_source_moved_again_after_it_was_fo
     assert now[-1]["source_path"] == "c.md"
 
 
+async def test_a_picked_item_is_what_is_published_whatever_took_its_path(
+    space, monkeypatch  # noqa: F811
+):
+    """The app names the item a person picked. Moved since, before the publish
+    is checked or after, it is published from where it is; gone, nothing at
+    its path stands in for it."""
+    kb = await _service_kb(monkeypatch)
+    actor = person_of(space)
+
+    await save_text(space, "plan.md", "mine")
+    plan = (await drive.stat(space, "plan.md")).entry_id
+    await drive.move(space, "plan.md", "old/plan.md")
+    await save_text(space, "plan.md", "someone else's file")
+    source = await knowledge.picked_drive_source(space, "plan.md", plan)
+    assert source.path == "old/plan.md"
+    await knowledge.check(kb, None, source)
+    await drive.move(space, "old/plan.md", "archive/plan.md")
+    await save_text(space, "old/plan.md", "another's file")
+    await knowledge.publish(kb, actor, source)
+    entry = await _live(kb, "plan.md")
+    assert entry.sha256 == ref_of("mine")[0].sha256
+
+    await save_text(space, "notes.md", "mine")
+    notes = (await drive.stat(space, "notes.md")).entry_id
+    source = await knowledge.picked_drive_source(space, "notes.md", notes)
+    await drive.trash(space, "notes.md", actor=actor)
+    await save_text(space, "notes.md", "someone else's file")
+    for refuse in (
+        knowledge.picked_drive_source(space, "notes.md", notes),
+        knowledge.publish(kb, actor, source),
+    ):
+        with pytest.raises(DriveError) as refused:
+            await refuse
+        assert refused.value.code == "not_found"
+    assert await _live(kb, "notes.md") is None
+
+
 async def test_a_listing_tells_its_publisher_which_sources_changed(
     space, monkeypatch  # noqa: F811
 ):

@@ -57,25 +57,30 @@ export function CreateRefusal({
   className?: string;
   ref?: Ref<HTMLDivElement>;
 }) {
-  const { t } = useTranslation();
   return (
     <div ref={ref} role="alert" className={`flex flex-col gap-1.5 ${className}`}>
       <p className="text-sm" style={{ color: 'var(--color-icon-danger)' }}>
         {message}
       </p>
-      {onTakeOver && (
-        <p className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>
-          {t('computer.takeOverFolderNote', 'The other computer stops working in it. The files in it stay.')}{' '}
-          <button
-            type="button"
-            className="underline font-medium"
-            style={{ color: 'var(--color-text-primary)' }}
-            onClick={onTakeOver}
-          >
-            {t('computer.takeOverFolder', 'Take over this folder')}
-          </button>
-        </p>
-      )}
+      {onTakeOver && <TakeOverFolder onTakeOver={onTakeOver} />}
     </div>
+  );
+}
+
+/** What taking the folder over does, and the button that does it. */
+export function TakeOverFolder({ onTakeOver }: { onTakeOver: () => void }) {
+  const { t } = useTranslation();
+  return (
+    <p className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>
+      {t('computer.takeOverFolderNote', 'The other computer stops working in it. The files in it stay.')}{' '}
+      <button
+        type="button"
+        className="underline font-medium"
+        style={{ color: 'var(--color-text-primary)' }}
+        onClick={onTakeOver}
+      >
+        {t('computer.takeOverFolder', 'Take over this folder')}
+      </button>
+    </p>
   );
 }

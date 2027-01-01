@@ -74,7 +74,7 @@ export function VersionList({ item, onCompare }: { item: CatalogItemDetail; onCo
         <li key={v.version} className={cn('org-version', v.live && 'is-live')} data-testid={`org-version-${v.version}`}>
           <div className="org-version-head">
             <span className="org-version-num">v{v.version}</span>
-            {v.live && <TagBadge>{t('plugins:orgCatalog.versions.live')}</TagBadge>}
+            {v.live && <TagBadge soft>{t('plugins:orgCatalog.versions.live')}</TagBadge>}
             {v.draft && <TagBadge soft>{t('plugins:orgCatalog.versions.draft')}</TagBadge>}
             <span className="org-version-by">
               {t('plugins:orgCatalog.versions.by', {
@@ -91,7 +91,7 @@ export function VersionList({ item, onCompare }: { item: CatalogItemDetail; onCo
               )}
             </span>
           </div>
-          <p className="org-version-note">{v.note}</p>
+          {v.note && <p className="org-version-note">{v.note}</p>}
           <p className="org-version-facts">
             {/* A version moved in from the library has no count. */}
             {v.file_count > 0 && <>{t('plugins:orgCatalog.versions.files', { count: v.file_count })} · </>}

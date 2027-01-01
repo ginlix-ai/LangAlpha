@@ -1,11 +1,13 @@
 import { useId, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
+import { choiceEdge } from '@/components/ui/choice-edge';
 import { Select } from '@/components/ui/select';
 import { ToggleSwitch } from '@/components/ui/switch';
 import { useFeatureEnabled } from '@/hooks/useFeatures';
 import { CompactionProfilePicker } from './CompactionProfilePicker';
 import { usePreferences } from '@/hooks/usePreferences';
 import { useModelProfileWriter } from '@/hooks/useModelProfile';
+import { cn } from '@/lib/utils';
 import { modelPrefs } from '@/lib/modelPreferences';
 import {
   EFFORT_LABELS,
@@ -149,12 +151,11 @@ export function AccountTuningDefaults({
                 role="radio"
                 aria-checked={selected}
                 onClick={() => writeAccountDefault({ prompt_guidance: selected ? null : level })}
-                className="rounded-md px-3 py-1.5 text-xs font-medium transition-colors"
-                style={{
-                  background: selected ? 'var(--color-bg-tag)' : 'var(--color-bg-surface)',
-                  border: `1px solid ${selected ? 'var(--color-text-primary)' : 'var(--color-border-default)'}`,
-                  color: 'var(--color-text-primary)',
-                }}
+                className={cn(
+                  'rounded-md border px-3 py-1.5 text-xs font-medium transition-colors',
+                  selected ? 'text-(--color-text-primary)' : 'text-(--color-text-secondary) hover:text-(--color-text-primary)',
+                  choiceEdge(selected),
+                )}
               >
                 {t(GUIDANCE_LABELS[level])}
               </button>

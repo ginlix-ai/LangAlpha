@@ -515,12 +515,12 @@
     "pathLegendComputer": "Called from inside the Python the agent writes: many calls and the work on their results in one step, with each tool's schema read only when needed. Suits data tools.",
     "pathLegendDirect": "The ordinary way an agent calls a tool: one call, the whole result read as is, the full schema in front of it. Suits high-priority or frequent tools.",
     "pathLegendBoth": "Offered on both paths, and the agent picks per call.",
-    "bulkSelectHint": "Pick several to move them all to one path at once.",
     "bulkRunAs": "Run as",
     "toolParams": "Parameters",
     "toolReturns": "Returns",
     "toolRequired": "required",
-    "toolDefault": "default"
+    "toolDefault": "default",
+    "bulkDone": "Done"
   },
   "connectorsPage": {
     "needsAttention": "Needs attention",
@@ -540,7 +540,6 @@
     "switchOnNeedsFix": "Fix the problem first",
     "workspaces": "Workspaces…",
     "edit": "Edit",
-    "editDetaches": "Detaches it from {{plugin}}",
     "remove": "Remove",
     "removeConfirm": "Remove {{server}}? Every workspace stops using it right away.",
     "partOf": "Part of",
@@ -579,9 +578,10 @@
     "details": "Details",
     "plugin": "Plugin",
     "keys": "Keys",
-    "openPluginButton": "Open {{plugin}} plugin",
-    "pluginOwnedNote": "This connector comes with the {{plugin}} plugin. Uninstall the plugin to remove it.",
-    "builtinNote": "Comes with the app. Switch it off to stop using it."
+    "pluginOwnedNote": "Uninstall its plugin to remove it.",
+    "builtinNote": "Comes with the app. Switch it off to stop using it.",
+    "pluginOwnedEditNote": "Uninstall its plugin to remove it. Editing it makes it your own, apart from the plugin.",
+    "editDetaches": "Detaches it from {{plugin}}"
   },
   "pluginsPage": {
     "needsAttention": "Needs attention",
@@ -790,7 +790,11 @@
     "needKeyInstalled": "Kept in Secrets, where you can replace it.",
     "needKeyNamedInstalled": "Your {{key}} is kept in Secrets, where you can replace it.",
     "needSignInInstalled": "The plugin's page shows whether your {{vendor}} sign-in still holds.",
-    "needNothingInstalled": "It is ready to use."
+    "needNothingInstalled": "It is ready to use.",
+    "orgSkillCount_one": "{{count}} skill from {{organization}}",
+    "orgSkillCount_other": "{{count}} skills from {{organization}}",
+    "orgSkillCountUnnamed_one": "{{count}} skill from your organization",
+    "orgSkillCountUnnamed_other": "{{count}} skills from your organization"
   },
   "shell": {
     "section": {
@@ -1330,7 +1334,6 @@
     "item": {
       "liveVersion": "Live v{{v}}",
       "draftVersion": "Draft v{{v}}",
-      "versions": "Versions",
       "loadFailed": "Couldn't load this skill.",
       "unpublish": "Unpublish",
       "unpublishNote": "Members stop getting it on their next turn. Its versions, draft and audience are kept, so you can make a version live again.",

@@ -4,7 +4,7 @@ import {
 import { Building2, Check, Settings, Star } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import {
-  Button, GridList, GridListHeader, GridListItem, GridListSection, ToggleButton, ToggleButtonGroup,
+  Button as AriaButton, GridList, GridListHeader, GridListItem, GridListSection, ToggleButton, ToggleButtonGroup,
   useFilter, type Key,
 } from 'react-aria-components';
 import { SearchField } from './aria-search-field';
@@ -213,7 +213,7 @@ export function ModelPicker({
           />
           {inheritedModel && (
             <div className="rule-t flex-none p-1">
-              <Button
+              <AriaButton
                 className={cn(MENU_ROW, 'w-full justify-between')}
                 isDisabled={disabled}
                 aria-pressed={!selectedModel}
@@ -221,7 +221,7 @@ export function ModelPicker({
               >
                 {inheritedModel.label}
                 {!selectedModel && <Check aria-hidden className="h-4 w-4 text-(--color-accent-primary)" />}
-              </Button>
+              </AriaButton>
             </div>
           )}
           {tuning && !wide && <TuningStrip tuning={tuning} meta={currentMeta} payer={currentPayer} disabled={disabled} />}
@@ -413,7 +413,7 @@ function ModelList({
           ruled={false}
           className="min-w-0 flex-1"
         />
-        <Button
+        <AriaButton
           aria-label={t('chatView:chat.modelSelector.manageModels')}
           onPress={onManage}
           className={cn(
@@ -422,7 +422,7 @@ function ModelList({
           )}
         >
           <Settings aria-hidden className="h-4 w-4" />
-        </Button>
+        </AriaButton>
       </div>
       {/* It takes the panel's height and is the first part to give way: a
           notice and the levels strip under it both have to fit in the fixed
@@ -710,7 +710,7 @@ function ModelRow({ model, rowRef, metadata, payer, selected, favorite, status, 
                 <span className="sr-only">{t('chatView:chat.modelSelector.current')}</span>
               </>
             )}
-            <Button
+            <AriaButton
               aria-label={t(favorite ? 'chatView:chat.modelSelector.unfavorite' : 'chatView:chat.modelSelector.favorite', { model: name })}
               onPress={() => onToggleFavorite(model, !favorite)}
               className={cn(
@@ -727,7 +727,7 @@ function ModelRow({ model, rowRef, metadata, payer, selected, favorite, status, 
               )}
             >
               <Star aria-hidden className="h-3.5 w-3.5" fill={favorite ? 'currentColor' : 'none'} />
-            </Button>
+            </AriaButton>
           </span>
           {/* Last, against the row's edge, under their heading. */}
           {marks && cost ? (

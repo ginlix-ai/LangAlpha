@@ -381,6 +381,7 @@
 .pp-metaline { display: block; flex: 1 1 100%; min-width: 0; overflow: hidden; padding: 3px; margin: -3px; }
 .pp-metaline-row { display: flex; flex-wrap: wrap; align-items: center; margin-left: -20px; }
 .pp-metaline-part { display: inline-flex; align-items: center; min-width: 0; max-width: 100%; }
+.pp-metaline-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .pp-metaline-part > .pp-sep { flex: none; width: 20px; text-align: center; }
 .pp-cmdbox > span.pp-cmd-slash + input { margin-left: -8px; }
 

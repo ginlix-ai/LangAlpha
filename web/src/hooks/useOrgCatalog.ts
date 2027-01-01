@@ -95,10 +95,13 @@ export function usePublishToCatalog() {
 /**
  * One mutation per action on an item, each answering with the item's page,
  * which its page takes as it is. A refusal is toasted here, in the words for
- * why, and the item read again: it may mean the item moved under the page (a
+ * why (unless the form says it by the field), and the item read again: it may mean the item moved under the page (a
  * draft discarded elsewhere, a right lost).
  */
-function useItemMutation<V extends object>(fn: (itemId: string, body: V) => Promise<CatalogItemDetail | null>) {
+function useItemMutation<V extends object>(
+  fn: (itemId: string, body: V) => Promise<CatalogItemDetail | null>,
+  { toastRefusal = true }: { toastRefusal?: boolean } = {},
+) {
   const { t } = useTranslation();
   const qc = useQueryClient();
   return useMutation({
@@ -117,7 +120,7 @@ function useItemMutation<V extends object>(fn: (itemId: string, body: V) => Prom
       changed(qc, detail.item_id);
     },
     onError: (err, { itemId }) => {
-      toast({ variant: 'destructive', title: actionRefusal(t, err) });
+      if (toastRefusal) toast({ variant: 'destructive', title: actionRefusal(t, err) });
       void qc.invalidateQueries({ queryKey: queryKeys.orgCatalog.item(itemId) });
       void qc.invalidateQueries({ queryKey: queryKeys.orgCatalog.list() });
     },
@@ -128,7 +131,8 @@ export const useMakeCatalogVersionLive = () => useItemMutation(makeCatalogVersio
 export const useUnpublishCatalogItem = () => useItemMutation(unpublishCatalogItem);
 export const useDiscardCatalogDraft = () => useItemMutation(discardCatalogDraft);
 export const useSetCatalogAudience = () => useItemMutation(setCatalogAudience);
-export const useAddCatalogMaintainer = () => useItemMutation(addCatalogMaintainer);
+/** Refused for what was typed, so the field says why. */
+export const useAddCatalogMaintainer = () => useItemMutation(addCatalogMaintainer, { toastRefusal: false });
 export const useRemoveCatalogMaintainer = () => useItemMutation(removeCatalogMaintainer);
 export const useRequestCatalogAudience = () => useItemMutation(requestCatalogAudience);
 

@@ -35,12 +35,11 @@
       "mythic": "神话"
     },
     "noteLabel": "你想要什么样的名字",
-    "notePlaceholder": "还有别的要求？比如中文名",
+    "notePlaceholder": "比如中文名",
     "noteSend": "按这个要求换一批",
     "newNamesFailed": "没换成，再试一次。",
     "newNamesRanOut": "这一类的名字都看过了，换个风格或提个要求试试。",
     "handleTaken": "@{{handle}} 已被占用，换一个试试。",
-    "startsIntro": "它一开始是这样工作的。之后都可以在它的设置里修改。",
     "startsHandsTo": "较深入的工作交给 {{workspace}} 里的对话",
     "startsHandsToAny": "较深入的工作交给你某个工作区里的对话",
     "startsReplies": "用简短的消息回复",
@@ -93,8 +92,7 @@
     "ownerMe": "只给我",
     "sharedWhatLabel": "它要为 {{workspace}} 做什么？",
     "sharedWhatHint": "几句话就够了。调用它的每个人都按这段描述来，你和工作区的管理者之后都能修改。",
-    "sharedShortNote": "它在 {{workspace}} 里运行，用这个工作区的电脑。",
-    "sharedDisclosure": "{{workspace}} 的每个人都能单独和它聊，也能在群聊里调用它，用的都是自己的积分。它使用 {{workspace}} 的记忆，它的回答留在调用它的群聊里。{{workspace}} 的管理者可以修改它。",
+    "sharedDisclosure": "{{workspace}} 的每个人都能单独和它聊，也能在群聊里调用它，用的都是自己的积分。它使用工作区的记忆，回答留在调用它的群聊里，工作区的管理者可以修改它。",
     "makersManagers": "只有 {{workspace}} 的管理者可以在那里创建 Bot。"
   },
   "fields": {

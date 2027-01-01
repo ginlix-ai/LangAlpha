@@ -106,9 +106,8 @@ export function BrowserCrumbs({
         <Button
           type="button"
           variant={holding ? 'default' : 'outline'}
-          size="sm"
-          // The row's height, as the field and icons beside it are.
-          className="h-6 shrink-0 gap-1 rounded px-2 text-xs"
+          size="xs"
+          className="shrink-0"
           disabled={control === 'taking'}
           onClick={() => (holding ? view.releaseControl() : view.takeControl())}
         >

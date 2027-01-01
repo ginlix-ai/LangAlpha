@@ -648,13 +648,13 @@ test.describe('Watchlist CRUD', () => {
     await dialog.getByLabel('Above').fill('200');
     await dialog.getByLabel('Below').fill('150');
 
-    // Switching between the desktop dialog and phone sheet must preserve the draft.
+    // Narrowed to a phone and back, the dialog keeps the layout it opened in and the draft.
     const desktop = page.viewportSize();
     await page.setViewportSize({ width: 390, height: 844 });
-    await expect(dialog).toHaveAttribute('data-sheet', '');
     await expect(dialog.getByLabel('Notes')).toHaveValue('Earnings');
-    await page.setViewportSize(desktop);
     await expect(dialog).not.toHaveAttribute('data-sheet', '');
+    await page.setViewportSize(desktop);
+    await expect(dialog.getByLabel('Notes')).toHaveValue('Earnings');
 
     const [response] = await Promise.all([
       page.waitForResponse((r) => r.url().includes('/watchlists/') && r.request().method() === 'POST'),

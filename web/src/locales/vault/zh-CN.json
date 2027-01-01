@@ -26,7 +26,9 @@
     "encrypted": "密钥使用 AES（pgcrypto）静态加密，绝不以明文存储。",
     "agent": "Agent 无法直接读取密钥的值，只能在沙箱代码中调用 <code>{{call}}</code>。",
     "leakScan": "Agent 的工具返回的所有内容都会经过泄漏检测，其中出现的密钥值会在到达模型前被遮盖。",
-    "store": "代码校验会阻止直接访问已存储的密钥文件，仅允许使用 <code>{{module}}</code> API。"
+    "store": "代码校验会阻止直接访问已存储的密钥文件，仅允许使用 <code>{{module}}</code> API。",
+    "lead": "密钥已加密存储。Agent 在代码中使用它们，但看不到它们的值。",
+    "more": "密钥如何受保护"
   },
   "fields": {
     "name": "名称",

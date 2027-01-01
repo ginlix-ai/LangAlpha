@@ -161,9 +161,6 @@
 @media (pointer: coarse) { .spec-dial-track input { inset: auto 0 0; height: 44px; } }
 .spec-dial-track:has(input:focus-visible) .spec-dial-knob { outline: 2px solid var(--color-text-primary); outline-offset: 2px; }
 
-.spec-refusal { flex: 1 1 260px; min-width: 0; font-size: 12px; line-height: 16px; text-wrap: pretty; color: var(--color-icon-danger); }
-/* The files in the way stand in for what a change keeps, and scroll by themselves. */
-.spec-refused-files { max-height: 110px; overflow-y: auto; list-style: none; font-family: var(--font-mono); font-size: 11px; word-break: break-all; }
 
 /* What a change keeps and what it does not, said where the change is made. */
 .spec-effects { display: grid; gap: 6px; padding: 12px 14px; border-radius: 8px; background: color-mix(in srgb, var(--color-text-primary) 5%, transparent); font-size: 12.5px; line-height: 1.5; color: var(--color-text-secondary); }
@@ -208,7 +205,6 @@
 /* On a phone a refusal takes a line of its own over the buttons, and the
    drawing gives up the room it takes: with it a small one's credits and totals. */
 @media (max-width: 640px) {
-  .spec-refusal { flex-basis: 100%; }
   .spec-form[data-refused] .art-frame.is-stage:has(.spec-credits) { height: 66px; }
   .spec-form[data-refused] .art-frame.is-stage:not(:has(.spec-credits)) { display: none; }
   .spec-form[data-refused] .art-frame.is-stage :is(.art-frame-figure, .is-tl, .is-tr) { display: none; }

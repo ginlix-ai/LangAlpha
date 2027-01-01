@@ -18,6 +18,7 @@ import { secretEditHref, secretSetupHref } from '../../utils/secretParam';
 import { BLOCKED_NOTE_PREFIX, ConnectButton, OauthMenuItems } from '../OauthRowParts';
 import type { ScopeWorkspace } from '../../utils/reach';
 import { partialReachText } from '../pluginsPage/pluginReach';
+import type { Availability } from './connectorRule';
 import { CellAction, CellMenu, CellState, SurfaceCell } from '../surface/Surface';
 import { capitalizeFirst } from '../../utils/sentence';
 
@@ -40,12 +41,12 @@ export function ConnectorCell({
   onOpen,
   onConnect,
   menu,
-  heldBack = false,
+  availability = 'usable',
 }: {
   server: CatalogServer;
-  /** A rule keeps the user's own connectors off: the row stays theirs to
-   *  switch off, edit or remove, and says it is held back. */
-  heldBack?: boolean;
+  /** A row that is not the user's to use says what it is, and neither what is
+   *  wrong with it nor how to fix it. */
+  availability?: Availability;
   /** The shipped brokerage this row's URL resolves to, `null` for none and
    *  `undefined` while the registry is unanswered, which holds Connect. */
   vendor: Brokerage | null | undefined;
@@ -66,12 +67,14 @@ export function ConnectorCell({
   const checking = probeStillLanding(server, now);
   const blocked = connectBlock(vendor);
   const fix = state.kind === 'failing' ? state.fix : null;
+  const heldBack = availability === 'held-back';
+  const usable = availability === 'usable';
 
   let line: ReactNode = server.description || null;
   let lineTone: 'default' | 'warn' = 'default';
-  const broken = state.kind === 'connect' ? oauthLabelKey(state.status) : null;
+  const broken = usable && state.kind === 'connect' ? oauthLabelKey(state.status) : null;
   const blockedLine =
-    state.kind === 'connect' && (blocked === 'native-only' || blocked === 'shell-outdated');
+    usable && state.kind === 'connect' && (blocked === 'native-only' || blocked === 'shell-outdated');
   if (blockedLine) {
     // The reason Connect is held, under the id the button points at.
     line = (
@@ -81,7 +84,8 @@ export function ConnectorCell({
     );
   } else if (broken) {
     line = t(broken);
-  } else if (state.kind === 'failing') {
+    lineTone = 'warn';
+  } else if (usable && state.kind === 'failing') {
     lineTone = 'warn';
     line = (
       <>
@@ -91,7 +95,7 @@ export function ConnectorCell({
         )}
       </>
     );
-  } else if (state.kind === 'connect') {
+  } else if (usable && state.kind === 'connect') {
     line =
       server.probe?.verdict === 'oauth'
         ? t('plugins:connectorsPage.lineSignIn')
@@ -116,7 +120,7 @@ export function ConnectorCell({
 
   const trailing = heldBack ? (
     <span className="surface-state-off">{t('org:organization.connectors.heldBack')}</span>
-  ) :
+  ) : !usable ? null :
     state.kind === 'connect' ? (
       // The row's own connect button, drawn as the cell's action: the vendor
       // gate, the focusable refusal and the note it points at all come with it.
@@ -161,9 +165,9 @@ export function ConnectorCell({
         />
       }
       name={server.name}
-      meta={heldBack ? null : meta}
-      line={heldBack ? server.description || line : line}
-      lineTone={heldBack ? 'default' : lineTone}
+      meta={usable ? meta : null}
+      line={line}
+      lineTone={lineTone}
       off={heldBack || state.kind === 'off'}
       trailing={trailing}
       onOpen={onOpen}
@@ -180,6 +184,7 @@ export function ConnectorCell({
  */
 export function ConnectorMenu({
   server,
+  availability = 'usable',
   toggling,
   onOpen,
   onToggle,
@@ -189,6 +194,7 @@ export function ConnectorMenu({
   onRemove,
 }: {
   server: CatalogServer;
+  availability?: Availability;
   toggling: boolean;
   onOpen: () => void;
   onToggle: (enabled: boolean) => void;
@@ -199,6 +205,11 @@ export function ConnectorMenu({
 }) {
   const { t } = useTranslation();
   const block = switchOnBlock(connectorState(server));
+  let blockedBy: string | null = null;
+  if (availability === 'held-back') blockedBy = t('org:organization.connectors.heldBack');
+  else if (availability === 'usable' && block) {
+    blockedBy = t(block === 'connect' ? 'plugins:connectorsPage.switchOnNeedsConnect' : 'plugins:connectorsPage.switchOnNeedsFix');
+  }
   const owned = isPluginOwned(server);
   return (
     <CellMenu label={t('mcp:row.actionsAria', { name: server.name })}>
@@ -208,17 +219,11 @@ export function ConnectorMenu({
           {t('plugins:connectorsPage.switchOff')}
         </DropdownMenuItem>
       ) : (
-        <DropdownMenuItem disabled={toggling || block !== null} onSelect={() => onToggle(true)}>
+        <DropdownMenuItem disabled={toggling || availability !== 'usable' || block !== null} onSelect={() => onToggle(true)}>
           <Power className="h-3.5 w-3.5 mr-2" />
           <span className="flex flex-col">
             <span>{t('plugins:connectorsPage.switchOn')}</span>
-            {block && (
-              <span className="connector-menu-hint">
-                {block === 'connect'
-                  ? t('plugins:connectorsPage.switchOnNeedsConnect')
-                  : t('plugins:connectorsPage.switchOnNeedsFix')}
-              </span>
-            )}
+            {blockedBy && <span className="connector-menu-hint">{blockedBy}</span>}
           </span>
         </DropdownMenuItem>
       )}
@@ -241,7 +246,7 @@ export function ConnectorMenu({
       </DropdownMenuItem>
       <OauthMenuItems
         status={server.transport === 'http' ? (server.oauth_status ?? null) : null}
-        canRefresh={canRefreshTools(server)}
+        canRefresh={availability === 'usable' && canRefreshTools(server)}
         onRefreshSchemas={onRefreshSchemas}
         onDisconnect={onDisconnect}
       />

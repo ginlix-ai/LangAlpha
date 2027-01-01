@@ -4,6 +4,7 @@ import type { CatalogItemSummary } from '@/types/orgCatalog';
 import { useSectionNav } from '../../hooks/useSectionNav';
 import { LoadFailed } from '../LoadFailed';
 import { SurfaceGrid, SurfaceSection } from '../surface/Surface';
+import { orgItemsMatching } from './catalogText';
 import { OrgItemCard } from './OrgItemCard';
 import './orgCatalog.css';
 
@@ -22,7 +23,7 @@ function byLiveThenName(a: CatalogItemSummary, b: CatalogItemSummary): number {
  * beside the plugin catalog, not in place of it. A load that never answered
  * says so, since an empty section would read as an organization with no skills.
  */
-export function OrganizationSection() {
+export function OrganizationSection({ query = '' }: { query?: string }) {
   const { t } = useTranslation();
   const enabled = useOrgCatalogEnabled();
   const { data, error, refetch } = useOrgCatalog(enabled);
@@ -32,12 +33,13 @@ export function OrganizationSection() {
   if (!data && error) {
     return <LoadFailed what={t('plugins:loadFailed.orgCatalog')} error={error} onRetry={() => void refetch()} />;
   }
-  if (!data || data.items.length === 0) return null;
+  const items = orgItemsMatching(data?.items ?? [], query);
+  if (!data || items.length === 0) return null;
 
   const deployer = data.deployer.org || data.deployer.teams.length > 0;
-  const waiting = deployer ? data.items.filter((item) => item.waiting) : [];
+  const waiting = deployer ? items.filter((item) => item.waiting) : [];
   const waitingIds = new Set(waiting.map((item) => item.item_id));
-  const rest = data.items.filter((item) => !waitingIds.has(item.item_id)).sort(byLiveThenName);
+  const rest = items.filter((item) => !waitingIds.has(item.item_id)).sort(byLiveThenName);
   const open = (item: CatalogItemSummary) => openDetail({ kind: 'org', name: item.item_id });
 
   return (

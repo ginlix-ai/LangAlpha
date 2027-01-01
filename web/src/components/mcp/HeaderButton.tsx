@@ -28,9 +28,9 @@ export function HeaderButton({
       type="button"
       {...buttonSlot(variant === 'primary' ? 'default' : variant === 'secondary' ? 'outline' : 'ghost')}
       className={cn(
-        // Every variant takes the secondary's 1px edge, unpainted where it
-        // draws none, so mixed variants in one row stand the same height.
-        'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap px-3 py-1.5 text-xs rounded-md border border-transparent transition-colors',
+        // One height, the Button's `compact`, icon alone or with words, so
+        // whatever stands in one header is as tall as its neighbours.
+        'inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap px-3 text-xs rounded-md border border-transparent transition-colors',
         HEADER_BUTTON[variant],
         className,
       )}

@@ -35,7 +35,7 @@ import { SurfaceCell, SurfaceGrid } from './surface/Surface';
 import { BrandMark } from '@/pages/ChatAgent/components/mcp/BrandMark';
 import { useRule } from '@/hooks/useAccount';
 import { RULE } from '@/lib/accountRules';
-import { connectorHeldBack } from './connectors/heldBack';
+import { useConnectorRule } from './connectors/connectorRule';
 import { BuiltinConnectorCell, ConnectorCell } from './connectors/ConnectorCells';
 import { PluginBareCell, SkillCell, SubagentCell } from './pluginsPage/componentCells';
 import { MetaLine, OnOffControl, PageButton } from './pluginsPage/parts';
@@ -83,6 +83,7 @@ export function PluginDetail({
   const { data: subagentList } = useSubagents();
   const vendorOf = useVendorOf();
   const ownConnectors = useRule(RULE.userConnectors);
+  const { availability, usable } = useConnectorRule();
   const { openDetail } = useSectionNav();
   const { data: vault } = useUserVaultSecrets();
   const { workspaces, loading: workspacesLoading } = useWorkspaceOptions();
@@ -96,7 +97,7 @@ export function PluginDetail({
   });
 
   const servers = catalog?.servers ?? [];
-  const status = pluginStatus(plugin, servers);
+  const status = pluginStatus(plugin, servers, usable);
   const { problem, fix } = status;
   const own = pluginConnectors(plugin, servers);
   const builtins = (builtinData?.servers ?? []).filter((s) => s.plugin_name === plugin.name);
@@ -262,7 +263,7 @@ export function PluginDetail({
             connecting={signIn.oauth.connectingName === name}
             onConnect={() => connect(row)}
             onOpen={() => openComponent('mcp', name)}
-            heldBack={connectorHeldBack(ownConnectors.allowed, vendorOf(row.url))}
+            availability={availability(row)}
           />
         );
       })

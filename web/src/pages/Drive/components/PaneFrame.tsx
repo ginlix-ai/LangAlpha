@@ -7,11 +7,11 @@ import { SidebarReveal } from '@/components/Sidebar/SidebarReveal';
 import { useDriveContext } from '../driveContext';
 
 /** The page's small icon buttons (back, more): the ghost button at the list's 28px. */
-export const ICON_BUTTON = 'tap-target h-7 w-7 shrink-0 text-(--color-text-tertiary) hover:text-(--color-text-secondary)';
+export const ICON_BUTTON = 'text-(--color-text-tertiary) hover:text-(--color-text-secondary)';
 
 /**
  * An action in a pane's title row: a labelled button, or in a narrow pane
- * (`compact`: beside a file, or on a phone) a 30px square with its icon,
+ * (`compact`: beside a file, or on a phone) a square with its icon,
  * the label kept for a screen reader and as its title. A row passes one
  * `compact` to all its actions, so they drop their labels together and never
  * stand at two sizes side by side.
@@ -25,7 +25,7 @@ export function PaneAction({ icon, label, compact, className, ...rest }: {
     <HeaderButton
       icon={icon}
       title={compact ? label : undefined}
-      className={cn(compact && 'w-[30px] justify-center px-0', className)}
+      className={cn(compact && 'w-8 justify-center px-0', className)}
       {...rest}
     >
       {compact ? <span className="sr-only">{label}</span> : label}
@@ -35,7 +35,7 @@ export function PaneAction({ icon, label, compact, className, ...rest }: {
 
 export function BackButton({ label, onClick }: { label: string; onClick: () => void }) {
   return (
-    <Button type="button" variant="ghost" size="icon" className={ICON_BUTTON} onClick={onClick} aria-label={label}>
+    <Button type="button" variant="ghost" size="icon-xs" className={ICON_BUTTON} onClick={onClick} aria-label={label}>
       <ArrowLeft className="h-4 w-4" aria-hidden="true" />
     </Button>
   );
@@ -56,7 +56,7 @@ export function ClosePane({ label }: { label: string }) {
     back();
   };
   return (
-    <Button type="button" variant="ghost" size="icon" className={ICON_BUTTON} onClick={close} aria-label={label} title={label}>
+    <Button type="button" variant="ghost" size="icon-xs" className={ICON_BUTTON} onClick={close} aria-label={label} title={label}>
       <X className="h-4 w-4" aria-hidden="true" />
     </Button>
   );

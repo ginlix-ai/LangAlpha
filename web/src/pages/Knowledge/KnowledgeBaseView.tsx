@@ -1,16 +1,20 @@
-import { useEffect, useEffectEvent, useRef } from 'react';
+import { useEffect, useEffectEvent, useId, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import { useTranslation } from 'react-i18next';
-import { HardDrive, Trash2 } from 'lucide-react';
+import { HardDrive, Trash2, Upload } from 'lucide-react';
 import { apiErrorStatus } from '@/api/errors';
-import { HeaderButton, ListError, ListSkeleton, TagBadge } from '@/components/mcp/McpPrimitives';
+import { HeaderButton, ListError, ListSkeleton } from '@/components/mcp/McpPrimitives';
 import { SidebarReveal } from '@/components/Sidebar/SidebarReveal';
+import { InfoHint } from '@/components/ui/info-hint';
+import { PublishToKnowledge } from '@/components/knowledge/LazyPublishToKnowledge';
 import { knowledgeHref } from '@/components/knowledge/knowledgeLinks';
 import { useAccount } from '@/hooks/useAccount';
 import { spaceLink } from '@/hooks/useDrive';
+import { useIsMobile } from '@/hooks/useIsMobile';
 import { entriesOf, useKnowledgeEntries, useKnowledgeEntry } from '@/hooks/useKnowledge';
 import { DRIVE_ROUTE, driveHref, readDriveLocation } from '@/lib/driveLinks';
 import { useScrollMemory } from '@/lib/scrollMemory';
+import { PaneAction } from '@/pages/Drive/components/PaneFrame';
 import { SpaceMenu } from '@/pages/Drive/components/SpaceSwitcher';
 import { spaceName, useDriveSpace } from '@/pages/Drive/driveSpaces';
 import { EmptyState } from '@/pages/Plugins/components/EmptyState';
@@ -37,8 +41,11 @@ export function KnowledgeBaseView({ space }: { space: DriveSpace }) {
   const { t } = useTranslation();
   const { organizationLabel } = useAccount();
   const navigate = useNavigate();
+  const isMobile = useIsMobile();
   const [params] = useSearchParams();
   const scrollRef = useRef<HTMLDivElement>(null);
+  const aboutId = useId();
+  const [publishing, setPublishing] = useState(false);
   useScrollMemory(scrollRef, `page:knowledge:${space.id}`);
   const { here } = useDriveSpace(space.id);
   const at = readDriveLocation(params);
@@ -102,22 +109,16 @@ export function KnowledgeBaseView({ space }: { space: DriveSpace }) {
   else if (items.length === 0) {
     body = (
       <EmptyState
-        message={(
-          <>
-            <span className="block">{t('knowledge:empty')}</span>
-            {space.can_publish && <span className="block mt-1" style={{ color: 'var(--color-text-tertiary)' }}>{t('knowledge:emptyHow')}</span>}
-          </>
-        )}
+        message={t('knowledge:empty')}
         action={space.can_publish && (
-          // The person's own Drive, where what they publish is kept.
-          <HeaderButton variant="primary" icon={HardDrive} onClick={() => navigate(DRIVE_ROUTE)}>{t('knowledge:openDrive')}</HeaderButton>
+          <HeaderButton icon={HardDrive} onClick={() => setPublishing(true)}>{t('knowledge:chooseFromDrive')}</HeaderButton>
         )}
       />
     );
   } else {
     body = (
       <>
-        <div className="flex flex-col gap-2">
+        <div className="knowledge-rows">
           {items.map((e) => (
             <EntryRow
               key={e.root_entry_id}
@@ -160,19 +161,19 @@ export function KnowledgeBaseView({ space }: { space: DriveSpace }) {
                   onPick={(to) => navigate(driveHref({ space: spaceLink(to) }))}
                 />
               </h1>
-              <span className="shrink-0">
-                <TagBadge soft>{t('knowledge:title')}</TagBadge>
-              </span>
-              {/* What was unpublished or withdrawn waits in the base's trash, which its managers keep. */}
-              {space.manager && (
+              <InfoHint id={aboutId} name={t('knowledge:title')}>{description}</InfoHint>
+              {(space.manager || space.can_publish) && (
                 <div className="drive-pane-actions">
-                  <HeaderButton icon={Trash2} onClick={() => navigate(driveHref({ space: space.id, trash: true }))}>
-                    {t('drive:trash.title')}
-                  </HeaderButton>
+                  {/* What was unpublished or withdrawn waits in the base's trash, which its managers keep. */}
+                  {space.manager && (
+                    <PaneAction compact={isMobile} icon={Trash2} label={t('drive:trash.title')} onClick={() => navigate(driveHref({ space: space.id, trash: true }))} />
+                  )}
+                  {space.can_publish && (
+                    <PaneAction compact={isMobile} variant="primary" icon={Upload} label={t('knowledge:publish.submit')} onClick={() => setPublishing(true)} />
+                  )}
                 </div>
               )}
             </div>
-            <p className="drive-subtitle">{description}</p>
           </div>
           <div ref={scrollRef} className="drive-pane-scroll">
             <div className="knowledge-list">{body}</div>
@@ -180,6 +181,7 @@ export function KnowledgeBaseView({ space }: { space: DriveSpace }) {
         </div>
       </div>
       {asks.dialogs}
+      {publishing && <PublishToKnowledge into={space.id} onClose={() => setPublishing(false)} />}
     </div>
   );
 }

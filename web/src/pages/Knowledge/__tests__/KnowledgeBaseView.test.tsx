@@ -14,6 +14,11 @@ const state: {
 } = { spaces: [], entries: [], linked: {} };
 const linkedAsked = vi.fn();
 
+vi.mock('@/components/knowledge/LazyPublishToKnowledge', () => ({
+  PublishToKnowledge: ({ into, onClose }: { into?: string; onClose: () => void }) => (
+    <button type="button" data-testid="publish-into" onClick={onClose}>{into}</button>
+  ),
+}));
 vi.mock('@/hooks/useKnowledge', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/hooks/useKnowledge')>()),
   useKnowledgeEntry: (space: string | null, root: string | null) => {
@@ -83,9 +88,8 @@ afterEach(() => {
 describe('KnowledgeBaseView', () => {
   it('titles the base with the Drive\'s space menu, marked as a knowledge base', () => {
     renderPage();
-    expect(screen.getByRole('heading', { name: 'Northfield' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: /^Knowledge base ?Northfield$/ })).toBeInTheDocument();
     expect(screen.getByTestId('drive-space-switcher')).toHaveTextContent('Northfield');
-    expect(screen.getByText('Knowledge base')).toBeInTheDocument();
     expect(screen.getByText(/documents everyone at Northfield shares/)).toBeInTheDocument();
   });
 
@@ -111,19 +115,22 @@ describe('KnowledgeBaseView', () => {
     expect(screen.getByTestId('where')).toHaveTextContent(/^\/drive\?space=sp-org&entry=root-1$/);
   });
 
-  it('says how to publish, with a way to the person\'s own Drive, when a base is empty', () => {
+  it('starts a publish into the base from its header, or from its list while that is empty', async () => {
     renderPage();
-    expect(screen.getByText('Nothing is published here yet.')).toBeInTheDocument();
-    expect(screen.getByText(/pick Publish to knowledge base/)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Open Drive' }));
-    expect(screen.getByTestId('where')).toHaveTextContent(/^\/drive$/);
+    expect(screen.getByText('Nothing published yet')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Choose from Drive' }));
+    expect(await screen.findByTestId('publish-into')).toHaveTextContent('sp-org');
+    fireEvent.click(screen.getByTestId('publish-into'));
+    expect(screen.queryByTestId('publish-into')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Publish' }));
+    expect(screen.getByTestId('publish-into')).toBeInTheDocument();
   });
 
-  it('keeps the how-to and the Drive button from someone who cannot publish', () => {
+  it('offers no publish to someone who cannot', () => {
     renderPage(undefined, { ...org, can_publish: false });
-    expect(screen.getByText('Nothing is published here yet.')).toBeInTheDocument();
-    expect(screen.queryByText(/pick Publish to knowledge base/)).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Open Drive' })).toBeNull();
+    expect(screen.getByText('Nothing published yet')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Choose from Drive' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Publish' })).toBeNull();
   });
 
   it('lists each entry with its title, summary, publisher and kind, and opens one in the Drive', () => {

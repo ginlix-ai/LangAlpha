@@ -6,6 +6,7 @@ import { useUser } from '@/hooks/useUser';
 import { SharedPeopleButton, SharedWorkspaceKind } from '@/components/sharedWorkspaces/SharedWorkspaceHeader';
 import { GroupChatsSection } from './groupChats/GroupChatsSection';
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
+import { Button } from '@/components/ui/button';
 import { HeaderButton } from '@/components/mcp/HeaderButton';
 import { WorkspaceSettingsHost } from './workspaceSettings/WorkspaceSettingsHost';
 import { ArrowLeft, Blocks, Folder, FileText, Archive } from 'lucide-react';
@@ -69,7 +70,7 @@ const THREAD_SKELETON_ROWS = 5;
 function ThreadCardSkeleton({ index }: { index: number }) {
   return (
     <div className="pb-2" aria-hidden="true" data-testid="thread-card-skeleton">
-      <div className="rounded-lg px-4 py-3 flex items-center gap-3" style={{ borderBottom: '1px solid var(--color-border-muted)' }}>
+      <div className="py-3 flex items-center gap-3">
         <div className="w-2 h-2 rounded-full shrink-0 animate-pulse" style={{ backgroundColor: 'var(--color-border-default)' }} />
         <div className="flex-1 min-w-0">
           <div className="text-sm"><SkeletonBar style={{ width: `${40 + (index % 3) * 15}%` }} /></div>
@@ -607,19 +608,19 @@ function ThreadGallery({ workspaceId, onBack, onThreadSelect }: ThreadGalleryPro
                 <h2 className="text-base font-medium" style={{ color: 'var(--color-text-primary)' }}>
                   {showArchived ? t('thread.archivedTasks') : t('thread.tasks')}
                 </h2>
-                <button
-                  type="button"
+                <Button
+                  variant="outline"
+                  size="compact"
                   onClick={() => {
                     setShowArchived((v) => !v);
                     setSwitchedIn(workspaceId);
                   }}
-                  className="flex items-center gap-1.5 text-xs px-2 py-1 rounded-md transition-colors hover:bg-foreground/5"
-                  style={{ color: showArchived ? 'var(--color-text-primary)' : 'var(--color-text-tertiary)' }}
+                  className={showArchived ? 'bg-(--color-bg-hover) text-(--color-text-primary)' : 'text-(--color-text-secondary)'}
                   aria-pressed={showArchived}
                 >
                   <Archive className="h-3.5 w-3.5" />
                   {t('thread.archived')}
-                </button>
+                </Button>
               </div>
 
               {/* The rows take the placeholders' places in one crossfade. */}

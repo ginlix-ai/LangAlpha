@@ -2,11 +2,11 @@ import { lazy, Suspense, useEffect, useId, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Navigate, useNavigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
-import { ChevronRight } from 'lucide-react';
+
 import { motion, AnimatePresence, useIsPresent } from '@/lib/framer';
 import { DURATION, TWEEN } from '@/lib/motion';
-import { cn } from '@/lib/utils';
 import ConfirmDialog from '@/components/ui/confirm-dialog';
+import { FoldArrow } from '@/components/ui/fold-arrow';
 import { Button } from '@/components/ui/button';
 import { WizardStepHeader } from '@/components/ui/wizard';
 import { NameTag, PayerBadge } from '@/components/model/PayerBadge';
@@ -448,7 +448,7 @@ function DefaultForm({ flow, redirect, choices, saved, all }: {
               style={{ color: 'var(--color-text-tertiary)' }}
               aria-expanded={customizing}
             >
-              <ChevronRight className={cn('h-3 w-3 transition-transform', customizing && 'rotate-90')} />
+              <FoldArrow open={customizing} className="size-3" />
               {t('setup:answers.default.customize')}
             </button>
             <AnimatePresence initial={false}>

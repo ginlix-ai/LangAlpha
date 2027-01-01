@@ -264,13 +264,11 @@
   font: inherit;
   text-align: left;
   cursor: pointer;
+  transition: border-color var(--motion-quick) var(--ease-out);
 }
-.sa-start-card:hover { background: var(--color-shell-fill, var(--color-bg-subtle)); }
-/* The chosen starting point outlined in full ink, as a chosen option is. */
-.sa-start-card[aria-checked="true"] {
-  border-color: var(--color-shell-ink, var(--color-text-tertiary));
-  background: var(--color-shell-fill, var(--color-bg-subtle));
-}
+/* Its edge says it, as `choiceEdge` has it. */
+.sa-start-card:hover { border-color: var(--color-shell-edge-hover, var(--color-border-strong)); }
+.sa-start-card[aria-checked="true"] { border-color: var(--color-shell-ink, var(--color-text-primary)); }
 .sa-start-text { flex: 1; min-width: 0; }
 .sa-start-l1 { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
 .sa-start-name { flex-shrink: 0; font-size: 0.8125rem; font-weight: 500; color: var(--color-text-primary); }

@@ -1,8 +1,7 @@
 import { useState, type ReactElement } from 'react';
 import { useTranslation } from 'react-i18next';
-import { AlarmClock, ChevronRight } from 'lucide-react';
-import { motion } from '@/lib/framer';
-import { SPRING_FOLD } from '@/lib/motion';
+import { AlarmClock } from 'lucide-react';
+import { FoldArrow } from '@/components/ui/fold-arrow';
 import { useLocale } from '@/hooks/useLocale';
 import { useNow } from '@/hooks/useNow';
 import { useLoadedHomeTimezone } from '@/hooks/useHomeTimezone';
@@ -45,15 +44,7 @@ export function QuietChecksRow({ checks, messageIds }: {
         >
           <AlarmClock aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
           <span>{quietHeaderText(checks, t, locale, now)}</span>
-          {/* Right while folded, down while open, as every transcript fold turns. */}
-          <motion.span
-            aria-hidden="true"
-            animate={{ rotate: open ? 90 : 0 }}
-            transition={SPRING_FOLD}
-            className="inline-flex shrink-0"
-          >
-            <ChevronRight className="h-3.5 w-3.5" />
-          </motion.span>
+          <FoldArrow open={open} />
         </button>
         <div className="min-w-4 flex-1" style={RULE} />
       </div>

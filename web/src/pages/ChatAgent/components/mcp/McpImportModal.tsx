@@ -1,7 +1,8 @@
 import React, { useDeferredValue, useEffect, useId, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
-import { Download, CheckCircle2, AlertTriangle, KeyRound, LogIn, Power, Wrench } from 'lucide-react';
+import { CheckCircle2, AlertTriangle, KeyRound, LogIn, Power, Wrench } from 'lucide-react';
+import { Button } from '@/components/ui/button';
 import { Loader } from '@/components/ui/loader';
 import { ModalShell } from '@/components/ui/ModalShell';
 import { McpQuietButton } from './McpQuietButton';
@@ -214,38 +215,14 @@ export function McpImportModal({
 
   const footer = (
     <div className="flex items-center justify-end gap-2">
-      {!result && step === 'credentials' && (
-        <button
-          type="button"
-          onClick={() => setStep('paste')}
-          disabled={importing}
-          className="px-3 py-1.5 text-xs rounded-md transition-colors hover:bg-foreground/10 disabled:opacity-50 disabled:pointer-events-none mr-auto"
-          style={{ color: 'var(--color-text-tertiary)' }}
-        >
-          {t('mcp:import.back')}
-        </button>
-      )}
-      <button
-        type="button"
-        onClick={close}
-        disabled={importing}
-        className="px-3 py-1.5 text-xs rounded-md transition-colors hover:bg-foreground/10 disabled:opacity-50 disabled:pointer-events-none"
-        style={{ color: 'var(--color-text-tertiary)' }}
-      >
+      <Button type="button" variant="ghost" onClick={close} disabled={importing}>
         {result ? t('mcp:import.done') : t('mcp:import.cancel')}
-      </button>
+      </Button>
       {!result && (
-        <button
-          type="button"
-          onClick={handleNext}
-          disabled={!canImport}
-          data-testid="mcp-import-primary"
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs rounded-md transition-colors disabled:opacity-50"
-          style={{ color: 'var(--color-btn-primary-text)', backgroundColor: 'var(--color-btn-primary-bg)' }}
-        >
-          {importing ? <Loader size={14} className="text-current" /> : <Download className="h-3.5 w-3.5" />}
+        <Button type="button" onClick={handleNext} disabled={!canImport} aria-busy={importing} className="gap-1.5" data-testid="mcp-import-primary">
+          {importing && <Loader size={14} className="text-current" />}
           {primaryLabel}
-        </button>
+        </Button>
       )}
     </div>
   );
@@ -254,12 +231,18 @@ export function McpImportModal({
     <ModalShell
       labelId={titleId}
       title={step === 'credentials' && !result ? t('mcp:import.credentialsTitle') : t('mcp:import.title')}
-      subtitle={step === 'credentials' && !result ? undefined : t('mcp:import.hint')}
+      subtitle={step === 'paste' && !result ? t('mcp:import.hint') : undefined}
       onClose={onClose}
       closeDisabled={importing}
       stacked={stacked}
       zIndex={stacked ? STACKED_FORM_LAYER : undefined}
       footer={footer}
+      footerStart={!result && step === 'credentials' && (
+        <Button type="button" variant="ghost" onClick={() => setStep('paste')} disabled={importing}>
+          {t('mcp:import.back')}
+        </Button>
+      )}
+      message={error}
     >
           {!result && step === 'paste' && (
             <>
@@ -310,12 +293,6 @@ export function McpImportModal({
                 })
               }
             />
-          )}
-
-          {error && (
-            <div className="text-xs p-2 rounded" style={{ backgroundColor: 'var(--color-bg-card)', color: 'var(--color-loss)' }}>
-              {error}
-            </div>
           )}
     </ModalShell>
   );

@@ -168,7 +168,8 @@ describe('WorkspaceBotsButton', () => {
   it('counts only the person’s bots in the workspace', () => {
     mine.bots = [place('Ada', 'workspace'), place('Juno', 'other_chats', 2), place('Kit', 'out')];
     render(<WorkspaceBotsButton workspaceId="w" />);
-    expect(button()).toHaveTextContent('Bots 2');
+    expect(button()).toHaveTextContent(/^2$/);
+    expect(button()).toHaveAccessibleName('Bots 2');
   });
 
   it('is absent for someone who may not bring bots here, or has none', () => {

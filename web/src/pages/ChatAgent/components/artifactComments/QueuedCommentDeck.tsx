@@ -13,10 +13,11 @@
  */
 import React, { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { AlertCircle, ChevronDown, X } from 'lucide-react';
-import { AnimatePresence, motion } from '@/lib/framer';
-import { DURATION, SPRING_FOLD } from '@/lib/motion';
+import { AlertCircle, X } from 'lucide-react';
+import { AnimatePresence } from '@/lib/framer';
+import { DURATION } from '@/lib/motion';
 import { Disclosure } from '@/components/ui/Disclosure';
+import { FoldArrow } from '@/components/ui/fold-arrow';
 import { ListFold } from '@/components/ui/ListFold';
 import { SwapCell } from '@/components/ui/crossfade';
 import { cn } from '@/lib/utils';
@@ -256,15 +257,7 @@ function DeckBody({ deck, running, compact, onOpen, onAddToTurn, focusComposer }
           <SwapCell swapKey={expanded ? 'less' : `more:${rest}`}>
             {expanded ? t('chatView:chat.artifactComments.deck.showLess') : t('chatView:chat.artifactComments.deck.more', { rest })}
           </SwapCell>
-          <motion.span
-            aria-hidden="true"
-            className="inline-flex"
-            initial={false}
-            animate={{ rotate: expanded ? 180 : 0 }}
-            transition={SPRING_FOLD}
-          >
-            <ChevronDown size={12} />
-          </motion.span>
+          <FoldArrow open={expanded} className="size-3" />
         </button>
       </Disclosure>
     </div>

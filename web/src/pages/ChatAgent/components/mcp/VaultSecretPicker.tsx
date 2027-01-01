@@ -253,9 +253,9 @@ export function VaultSecretPicker({
 
   return (
     <div className="flex flex-col gap-1 min-w-0 flex-1">
-      <div className="flex flex-col sm:flex-row gap-1.5 min-w-0 sm:items-start">
-        {lead && <div className="flex gap-1.5 min-w-0 sm:shrink-0">{lead}</div>}
-        <div className="flex gap-1.5 min-w-0 flex-1 items-start">
+      <div className="flex flex-col gap-1.5 min-w-0">
+        {lead && <div className="flex gap-1.5 min-w-0">{lead}</div>}
+        <div className="flex gap-1.5 min-w-0 items-start">
           {selectedRef !== null ? (
             <div
               className="flex-1 min-w-0 inline-flex items-center gap-1.5 px-2 py-1 text-xs rounded font-mono"

@@ -7,7 +7,7 @@
  * or the report still waiting to be read. How one ended when nobody was
  * looking is told by `ComputerMoveOutcomes`.
  */
-import { useId, useState, type ReactElement, type ReactNode } from 'react';
+import { useId, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { CheckCircle2, CircleAlert, Undo2 } from 'lucide-react';
 
@@ -16,7 +16,6 @@ import { Button } from '@/components/ui/button';
 import { InfoHint } from '@/components/ui/info-hint';
 import { Loader } from '@/components/ui/loader';
 import { ModalShell } from '@/components/ui/ModalShell';
-import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { useLocale } from '@/hooks/useLocale';
 import { useNow } from '@/hooks/useNow';
 import { AnimatePresence } from '@/lib/framer';
@@ -50,10 +49,10 @@ import { computerOption } from './computerOption';
 import { ComputerSelect } from './ComputerSelect';
 import CreateComputerDialog from './CreateComputerDialog';
 import KeepAwakeDialog from './KeepAwakeDialog';
-import { unsavedReasonLabel } from './filePanel/unsavedReason';
 import { computerMoveTargetName, freeBytes, neededBytes } from './computerMoveText';
 import { providerLabel, providerManagesSpec, providerOptions, takesMoveFrom } from './providerUi';
-import { SizeRefusal } from './specPicker';
+import { ShortList } from './ShortList';
+import { UnsavedFiles } from './UnsavedFiles';
 
 /** The pick that is not a computer there is. */
 const NEW = 'new';
@@ -278,7 +277,8 @@ function MoveComputerDialog({ computer, back = false, stacked = false, onClose }
     const n = report.unsaved_count;
     body = <Report computer={computer} move={move} now={now} busy={busy} onAgain={() => again(move)} />;
     if (short) {
-      refusal = t(move.target_kind ? 'computers:computer.move.noFit' : 'computers:computer.move.noRoom', {
+      // A cancel that failed is the news; the room is still short after it.
+      refusal ??= t(move.target_kind ? 'computers:computer.move.noFit' : 'computers:computer.move.noRoom', {
         needs: neededBytes(report.needs_bytes ?? 0, locale), free: freeBytes(report.has_bytes ?? 0, locale),
       });
     }
@@ -320,12 +320,8 @@ function MoveComputerDialog({ computer, back = false, stacked = false, onClose }
     <>
       <ModalShell labelId={titleId} title={title} onClose={onClose} closeDisabled={busy} covered={settingUp || !!asksAwake} stacked={stacked}
         width="standard" density="form" anchor="top"
-        footer={
-          <div className="computer-move-foot flex flex-wrap items-center justify-end gap-2">
-            {refusal && <SizeRefusal>{refusal}</SizeRefusal>}
-            <div className="flex shrink-0 items-center gap-2">{buttons}</div>
-          </div>
-        }>
+        message={refusal}
+        footer={<div className="flex flex-wrap items-center justify-end gap-2">{buttons}</div>}>
         {/* As tall as the choice of a computer, so one step gives way to the next in place. */}
         <div className="flex min-h-[84px] flex-col gap-4">{body}</div>
       </ModalShell>
@@ -398,21 +394,13 @@ function Report({ computer, move, now, busy, onAgain }: { computer: Computer; mo
           {move.from_backup ? t('computers:computer.move.fromBackup', { when: day }) : t(n ? 'computers:computer.move.unsaved' : 'computers:computer.move.saved')}
           {n > 0 && <span className="tabular-nums" style={{ color: 'var(--color-text-tertiary)' }}>{n}</span>}
           {n > 0 && (
-            <Button type="button" variant="outline" size="sm" className="ms-auto h-7 shrink-0 px-2.5 text-xs" onClick={onAgain} disabled={busy}>
+            <Button type="button" variant="outline" size="xs" className="ms-auto shrink-0" onClick={onAgain} disabled={busy}>
               {t('computers:computer.move.again')}
             </Button>
           )}
         </div>
         {n > 0 && (
-          <ShortList label={t('computers:computer.move.unsaved')} total={n}
-            rows={report.unsaved.map((f) => (
-              <div key={`${f.workspace_id}/${f.path}`} className="flex items-baseline gap-3" title={`${f.workspace}/${f.path}\n${unsavedReasonLabel(t, f, locale)}`}>
-                <FileName path={`${f.workspace}/${f.path}`} />
-                <span className="shrink-0" style={{ color: 'var(--color-text-secondary)' }}>
-                  {t(`computers:computer.move.why.${f.reason}`, { defaultValue: t('computers:computer.move.why.failed') })}
-                </span>
-              </div>
-            ))} />
+          <UnsavedFiles files={report.unsaved} total={n} />
         )}
         {move.from_backup && <p className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>{t('computers:computer.move.sinceBackup')}</p>}
       </section>
@@ -426,19 +414,6 @@ function Report({ computer, move, now, busy, onAgain }: { computer: Computer; mo
       )}
       {kept && <p className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>{kept}</p>}
     </>
-  );
-}
-
-/** Its folders give way first and its end never does, which is what tells two exports apart. */
-function FileName({ path }: { path: string }) {
-  const cut = path.lastIndexOf('/') + 1;
-  const file = path.slice(cut);
-  return (
-    <span className="flex min-w-0 flex-1 font-mono" style={{ color: 'var(--color-text-primary)' }}>
-      <span className="min-w-0 shrink-[9999] truncate" style={{ color: 'var(--color-text-tertiary)' }}>{path.slice(0, cut)}</span>
-      <span className="min-w-0 truncate">{file.slice(0, -14)}</span>
-      <span className="shrink-0">{file.slice(-14)}</span>
-    </span>
   );
 }
 
@@ -457,40 +432,6 @@ function Left({ label, names }: { label: string; names: string[] }) {
         {more > 0 && <span className="shrink-0 tabular-nums" style={{ color: 'var(--color-text-tertiary)' }}>+{more}</span>}
       </dd>
     </>
-  );
-}
-
-/** Rows a list shows where it stands. */
-const ROWS = 5;
-
-/** A few rows whole, and the others a press away, so the dialog never scrolls for them. */
-function ShortList({ label, rows, total }: { label: string; rows: ReactElement[]; total: number }) {
-  const { t } = useTranslation();
-  const shown = rows.length > ROWS ? ROWS - 1 : rows.length;
-  const more = total - shown;
-  const beyond = total - rows.length;
-  return (
-    <ul aria-label={label} className="flex flex-col gap-1.5 rounded-md border px-3 py-2 text-xs"
-      style={{ borderColor: 'var(--color-border-muted)', color: 'var(--color-text-primary)' }}>
-      {rows.slice(0, shown).map((row) => <li key={row.key}>{row}</li>)}
-      {more > 0 && (
-        <li className="flex">
-          <Popover>
-            <PopoverTrigger asChild>
-              <button type="button" className="tap-target tabular-nums underline underline-offset-2 text-(--color-text-secondary) hover:text-(--color-text-primary)">
-                {t('computers:homePlacement.andMore', { count: more })}
-              </button>
-            </PopoverTrigger>
-            <PopoverContent align="start" className="max-h-[min(280px,var(--radix-popover-content-available-height))] w-[min(440px,calc(100vw-32px))] overflow-y-auto p-3">
-              <ul aria-label={label} className="flex flex-col gap-1.5 text-xs">
-                {rows.slice(shown).map((row) => <li key={row.key}>{row}</li>)}
-                {beyond > 0 && <li className="tabular-nums" style={{ color: 'var(--color-text-tertiary)' }}>+{beyond}</li>}
-              </ul>
-            </PopoverContent>
-          </Popover>
-        </li>
-      )}
-    </ul>
   );
 }
 

@@ -1,9 +1,9 @@
 import { useState, useCallback, useId } from 'react';
 import { useNavigate } from 'react-router';
 import { motion, AnimatePresence } from '@/lib/framer';
-import { ChevronRight, Info } from 'lucide-react';
-import { cn } from '@/lib/utils';
+import { Info } from 'lucide-react';
 import { WizardStepHeader } from '@/components/ui/wizard';
+import { FoldArrow } from '@/components/ui/fold-arrow';
 import { TWEEN } from '@/lib/motion';
 import { SetupFooter } from '../SetupFooter';
 import { Loader } from '@/components/ui/loader';
@@ -199,9 +199,7 @@ function DefaultsForm({ prefsLoaded, prefsFailed }: { prefsLoaded: boolean; pref
           style={{ color: 'var(--color-text-tertiary)' }}
           aria-expanded={advancedOpen}
         >
-          <ChevronRight
-            className={cn('h-3 w-3 transition-transform', advancedOpen && 'rotate-90')}
-          />
+          <FoldArrow open={advancedOpen} className="size-3" />
           {t('settings:modelTuning.advanced')}
         </button>
 

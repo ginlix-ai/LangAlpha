@@ -6,6 +6,8 @@
  */
 import { useId } from 'react';
 import { useTranslation } from 'react-i18next';
+import { choiceEdge } from '@/components/ui/choice-edge';
+import { cn } from '@/lib/utils';
 import type { BotWorkspace } from '@/types/workspaceBots';
 import { FIELD_LABEL } from './layout';
 
@@ -39,11 +41,11 @@ export function WorkspacePicker({ choices, value, onChange, disabled }: {
               aria-pressed={on}
               disabled={disabled}
               onClick={() => onChange(choice)}
-              className="press tap-target max-w-full truncate rounded-full border px-3 py-1 text-[0.8125rem] font-medium transition-colors hover:bg-(--color-bg-hover) disabled:cursor-not-allowed disabled:opacity-50"
-              style={{
-                color: on ? 'var(--color-text-primary)' : 'var(--color-text-secondary)',
-                borderColor: on ? 'var(--color-text-primary)' : 'var(--color-border-default)',
-              }}
+              className={cn(
+                'press tap-target max-w-full truncate rounded-full border px-3 py-1 text-[0.8125rem] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50',
+                choiceEdge(on, { disabled }),
+              )}
+              style={{ color: on ? 'var(--color-text-primary)' : 'var(--color-text-secondary)' }}
             >
               {label}
             </button>

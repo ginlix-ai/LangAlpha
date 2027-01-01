@@ -15,7 +15,6 @@
 }
 .runtime-report summary, .runtime-toggle { cursor: pointer; }
 .runtime-report summary:hover, .runtime-toggle:hover { text-decoration: underline; }
-.runtime-report[open] > summary svg { transform: rotate(90deg); }
 .runtime-report dl { margin: 6px 0 12px; }
 .runtime-report dt { margin-top: 10px; font-size: 13px; }
 .runtime-report code { display: block; font-size: 12px; overflow-wrap: anywhere; color: var(--color-text-secondary); }
@@ -37,7 +36,6 @@
   padding-block: 6px;
   white-space: nowrap;
 }
-.runtime-toggle[aria-expanded="true"] svg { transform: rotate(90deg); }
 .runtime-packages {
   grid-column: 1 / -1;
   margin: 4px 0 4px 26px;

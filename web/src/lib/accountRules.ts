@@ -151,8 +151,17 @@ export function ruleSetterName(
   if (setter === 'deployment') {
     return { start: t('organization.who.deploymentStart'), mid: t('organization.who.deploymentMid') };
   }
-  if (organizationName) return { start: organizationName, mid: organizationName };
+  if (organizationName) return besideCjk(t, organizationName);
   return { start: t('organization.who.yourOrganizationStart'), mid: t('organization.who.yourOrganizationMid') };
+}
+
+/** Chinese copy writes the setter straight into the sentence, as its own words
+ *  ("你的组织") need; a name in Latin letters takes a space beside them. */
+function besideCjk(t: Translate, name: string): { start: string; mid: string } {
+  if (!/[\u4e00-\u9fff]/.test(t('organization.yourOrganization'))) return { start: name, mid: name };
+  const latin = /[A-Za-z0-9]/;
+  const after = latin.test(name.slice(-1)) ? ' ' : '';
+  return { start: `${name}${after}`, mid: `${latin.test(name[0]) ? ' ' : ''}${name}${after}` };
 }
 
 type ModelMeta = { access_type?: string; is_custom_model?: boolean; sdk?: string };

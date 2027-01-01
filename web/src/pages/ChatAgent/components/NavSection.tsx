@@ -5,8 +5,9 @@
  * header comes from the host and its rows from the tree.
  */
 import { useRef, type ReactNode } from 'react';
-import { ChevronRight, type LucideIcon } from 'lucide-react';
+import type { LucideIcon } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { FoldArrow } from '@/components/ui/fold-arrow';
 import { setSectionFolded, useSectionFolded, type NavSectionName } from '../utils/navPrefs';
 import { NeedsInputMark } from './navRowMarks';
 import { headerPlace, NAV_SCROLLER, travelTo } from './navSectionScroll';
@@ -49,7 +50,7 @@ export function NavSectionHeader({ section, title, titleId, foot = false, showsW
       <h2 className="sidebar-section-heading">
         <button type="button" className="sidebar-section-title tap-target" aria-expanded={!folded} onClick={toggle}>
           <span id={titleId} className="truncate">{title}</span>
-          <ChevronRight aria-hidden="true" className={cn('sidebar-section-chevron', !folded && 'rotate-90')} />
+          <FoldArrow open={!folded} className="size-3 sidebar-section-chevron" />
           {showsWaiting && <span className="sidebar-section-waiting"><NeedsInputMark /></span>}
         </button>
       </h2>

@@ -70,7 +70,7 @@ export function EntryView({ space, entry, at, onBack }: {
     <div className="knowledge-entry">
       <header className="knowledge-entry-head">
         <div className="flex min-w-0 items-center gap-2.5">
-          <Button type="button" variant="ghost" size="icon" className="tap-target h-7 w-7 shrink-0" onClick={onBack} aria-label={t('knowledge:entry.back')}>
+          <Button type="button" variant="ghost" size="icon-xs" onClick={onBack} aria-label={t('knowledge:entry.back')}>
             <ArrowLeft className="h-4 w-4" aria-hidden="true" />
           </Button>
           <EntryGlyphTile entry={entry} />

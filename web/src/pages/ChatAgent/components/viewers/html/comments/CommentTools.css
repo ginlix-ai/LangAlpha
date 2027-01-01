@@ -114,7 +114,7 @@ button.comment-tools-half {
   border-radius: 6px;
 }
 .page-comment-queue[data-bar] {
-  height: 30px;
+  height: 32px;
 }
 .page-comment-queue-count {
   display: inline-flex;
@@ -130,7 +130,7 @@ button.comment-tools-half {
   border-radius: 4px;
 }
 .page-comment-queue[data-bar] .page-comment-queue-send {
-  height: 24px;
+  height: 26px;
   padding: 0 8px;
 }
 /* Send all's outcome, for a moment, where the queue was. */
@@ -146,7 +146,7 @@ button.comment-tools-half {
 }
 .page-comment-queue-outcome[data-bar] {
   max-width: 24rem;
-  height: 30px;
+  height: 32px;
 }
 /* A narrow panel keeps the count's number and the button's arrow (the
    crumb row is the `file-crumbs` container, FilePanel.css). */

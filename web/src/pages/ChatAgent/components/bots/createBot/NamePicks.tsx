@@ -4,8 +4,10 @@
  */
 import { useId, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ArrowUp, ChevronDown, RefreshCw } from 'lucide-react';
+import { ArrowUp, RefreshCw } from 'lucide-react';
+import { choiceEdge } from '@/components/ui/choice-edge';
 import { Input } from '@/components/ui/input';
+import { FoldArrow } from '@/components/ui/fold-arrow';
 import { Loader } from '@/components/ui/loader';
 import { Disclosure } from '@/components/ui/Disclosure';
 import { isImeComposing } from '@/lib/ime';
@@ -57,7 +59,7 @@ export function NamePicks({ names, name, handle, onPick }: {
             className={cn(QUIET_CONTROL, 'p-1')}
             style={{ color: tuning ? 'var(--color-text-primary)' : 'var(--color-text-secondary)' }}
           >
-            <ChevronDown aria-hidden="true" className={cn('h-3.5 w-3.5 transition-transform', tuning && 'rotate-180')} />
+            <FoldArrow open={tuning} />
           </button>
         </div>
       </div>
@@ -82,11 +84,10 @@ export function NamePicks({ names, name, handle, onPick }: {
               // person is at the controls that asked for them.
               autoFocus={i === 0 && !redrawn}
               onClick={() => onPick(s)}
-              className="press flex w-full min-w-0 items-center gap-2 rounded-lg border px-3 py-1.5 text-left text-[0.8125rem] font-medium transition-colors hover:bg-(--color-bg-hover)"
-              style={{
-                color: 'var(--color-text-primary)',
-                borderColor: chosen ? 'var(--color-text-primary)' : 'var(--color-border-default)',
-              }}
+              className={cn(
+                'press flex w-full min-w-0 items-center gap-2 rounded-lg border px-3 py-1.5 text-left text-[0.8125rem] font-medium text-(--color-text-primary) transition-colors',
+                choiceEdge(chosen),
+              )}
             >
               <span className="min-w-0 truncate">{s.name}</span>
               <span className="min-w-0 flex-1 truncate font-mono text-xs font-normal" style={{ color: 'var(--color-text-tertiary)' }}>@{s.handle}</span>
@@ -141,7 +142,7 @@ function NameTuning({ style, note, busy, onStyle, onNote, onSend, onClose }: {
   const ids = { styles: useId(), note: useId() };
   const canSend = !!note.trim() && !busy;
   return (
-    <div className="flex flex-col gap-2 pt-1">
+    <div className="flex flex-wrap items-center gap-2 pt-1">
       <span id={ids.styles} className="sr-only">{t('bots:create.styleLabel')}</span>
       <div role="group" aria-labelledby={ids.styles} className="flex flex-wrap gap-1.5">
         {BOT_NAME_STYLES.map((s) => {
@@ -152,18 +153,15 @@ function NameTuning({ style, note, busy, onStyle, onNote, onSend, onClose }: {
               type="button"
               aria-pressed={on}
               onClick={() => onStyle(s)}
-              className="press rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors hover:bg-(--color-bg-hover)"
-              style={{
-                color: on ? 'var(--color-text-primary)' : 'var(--color-text-secondary)',
-                borderColor: on ? 'var(--color-text-primary)' : 'var(--color-border-default)',
-              }}
+              className={cn('press rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors', choiceEdge(on))}
+              style={{ color: on ? 'var(--color-text-primary)' : 'var(--color-text-secondary)' }}
             >
               {t(STYLE_LABELS[s])}
             </button>
           );
         })}
       </div>
-      <div className="relative" data-name-note="">
+      <div className="relative min-w-44 flex-1" data-name-note="">
         <label htmlFor={ids.note} className="sr-only">{t('bots:create.noteLabel')}</label>
         <Input
           id={ids.note}

@@ -673,6 +673,8 @@ export default function ExportPreviewModal({
       <DialogContent
         className="export-preview-modal w-[90vw]! max-w-7xl! p-0! overflow-hidden!"
         variant="centered"
+        // The preview scrolls, not the dialog, so its header has no edge to hold.
+        data-dialog-body={undefined}
         aria-describedby={undefined}
       >
         <DialogHeader className="px-6 pt-6 pb-0">

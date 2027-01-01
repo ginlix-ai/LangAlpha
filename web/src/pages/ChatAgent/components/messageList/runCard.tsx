@@ -1,6 +1,7 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
-import { AlertCircle, ChevronRight, StopCircle, type LucideIcon } from 'lucide-react';
+import { AlertCircle, StopCircle, type LucideIcon } from 'lucide-react';
 import { Loader } from '@/components/ui/loader';
+import { FoldArrow } from '@/components/ui/fold-arrow';
 import { RollingText } from '@/components/ui/rolling-text';
 import { useNow } from '@/hooks/useNow';
 import { formatClock } from '@/lib/elapsed';
@@ -146,13 +147,7 @@ export function RunGroupIcon({ children }: { children: React.ReactNode }): React
  *  turn's own fold turns. */
 export function RunFoldChevron({ open }: { open: boolean }): React.ReactElement {
   return (
-    <ChevronRight
-      aria-hidden
-      className={cn(
-        'h-3.5 w-3.5 shrink-0 text-(--color-text-tertiary) transition-transform duration-fold group-hover/run:text-(--color-text-secondary) motion-reduce:transition-none',
-        open && 'rotate-90',
-      )}
-    />
+    <FoldArrow open={open} className="text-(--color-text-tertiary) group-hover/run:text-(--color-text-secondary)" />
   );
 }
 

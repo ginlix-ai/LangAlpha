@@ -485,12 +485,12 @@
     "pathLegendComputer": "在 Agent 编写的 Python 中调用：多次调用及对结果的处理在一步内完成，工具定义按需读取。适合数据类工具。",
     "pathLegendDirect": "Agent 调用工具的常规方式：单次调用，完整结果原样读取，完整定义直接呈现。适合高优先级或调用频繁的工具。",
     "pathLegendBoth": "两条路径都可用，由 Agent 按每次调用自行选择。",
-    "bulkSelectHint": "选中多个工具，即可一次性把它们改到同一条路径。",
     "bulkRunAs": "运行方式",
     "toolParams": "参数",
     "toolReturns": "返回",
     "toolRequired": "必填",
-    "toolDefault": "默认"
+    "toolDefault": "默认",
+    "bulkDone": "完成"
   },
   "connectorsPage": {
     "needsAttention": "需要处理",
@@ -510,7 +510,6 @@
     "switchOnNeedsFix": "请先解决问题",
     "workspaces": "工作区…",
     "edit": "编辑",
-    "editDetaches": "编辑后将与 {{plugin}} 脱离",
     "remove": "移除",
     "removeConfirm": "移除 {{server}}？所有工作区会立即停止使用它。",
     "partOf": "属于",
@@ -548,9 +547,10 @@
     "details": "详情",
     "plugin": "插件",
     "keys": "密钥",
-    "openPluginButton": "打开 {{plugin}} 插件",
-    "pluginOwnedNote": "此连接器随 {{plugin}} 插件提供，卸载插件即可移除。",
-    "builtinNote": "随应用提供，关闭即可停止使用。"
+    "pluginOwnedNote": "卸载所属插件即可移除。",
+    "builtinNote": "随应用提供，关闭即可停止使用。",
+    "pluginOwnedEditNote": "卸载所属插件即可移除。编辑后它会脱离插件，成为你自己的连接器。",
+    "editDetaches": "编辑后将与 {{plugin}} 脱离"
   },
   "pluginsPage": {
     "needsAttention": "需要处理",
@@ -748,7 +748,9 @@
     "needKeyInstalled": "已保存在“密钥”中，可在那里更换。",
     "needKeyNamedInstalled": "你的 {{key}} 已保存在“密钥”中，可在那里更换。",
     "needSignInInstalled": "插件页面会显示你的 {{vendor}} 登录是否仍然有效。",
-    "needNothingInstalled": "已可直接使用。"
+    "needNothingInstalled": "已可直接使用。",
+    "orgSkillCount_other": "{{count}} 个来自 {{organization}} 的技能",
+    "orgSkillCountUnnamed_other": "{{count}} 个来自组织的技能"
   },
   "shell": {
     "section": {
@@ -1272,7 +1274,6 @@
     "item": {
       "liveVersion": "线上 v{{v}}",
       "draftVersion": "草稿 v{{v}}",
-      "versions": "版本数",
       "loadFailed": "无法加载这个技能。",
       "unpublish": "下架",
       "unpublishNote": "成员下一轮对话起就不再使用它。版本、草稿和使用范围都会保留，之后可以重新上线。",

@@ -92,7 +92,7 @@ function ProviderTile({ g, configured, onPick }: { g: ProviderGroup; configured:
  */
 export function KeyStepFrame({ children, footer }: { children: ReactNode; footer?: ReactNode }) {
   return (
-    <div className="flex h-[min(37rem,calc(85vh-5.5rem))] flex-col gap-4">
+    <div className="flex h-[min(37rem,calc(100dvh-8.5rem))] flex-col gap-4">
       <div className="flex min-h-0 flex-1 flex-col">{children}</div>
       {footer && <div className="flex shrink-0 items-center justify-between gap-2">{footer}</div>}
     </div>

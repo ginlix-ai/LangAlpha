@@ -21,6 +21,7 @@ import { isPlatformMode } from '@/config/hostMode';
 import { DESKTOP_DOWNLOAD_URL } from '@/config/supportLinks';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { useLocale } from '@/hooks/useLocale';
+import { cn } from '@/lib/utils';
 import { clientOs } from '@/lib/clientOs';
 import { useClientSystem } from '@/lib/clientSystem';
 import { appOnPc, isDesktopShell } from '@/lib/desktop';
@@ -37,7 +38,7 @@ import { NameRefusal } from './computerParts';
 import { SshSetup } from './sshSetup';
 import { useSshSetup } from './sshSetupState';
 import { RemoteControlActionButton, RemoteControlSetup } from './remoteControlSetup';
-import { CreateRefusal, ownMachineCreate } from './addComputer';
+import { TakeOverFolder, ownMachineCreate } from './addComputer';
 import { useAddThisMac } from './addThisMac';
 import { PlanUpgradeHint } from './planUpgradeHint';
 import {
@@ -58,7 +59,7 @@ import {
 } from './providerUi';
 import { useProviderGate } from '../hooks/useProviderGate';
 import { RadioCardGroup, type RadioCardOption } from './radioCardGroup';
-import { CreditsPerHour, planTier, SizeRefusal, SpecPicker, specInRange, specName, tierOfSpec } from './specPicker';
+import { CreditsPerHour, planTier, SpecPicker, specInRange, specName, tierOfSpec } from './specPicker';
 import { MachinePreview, MachineStage } from './machineArt/MachinePreview';
 import type { MachinePart } from './machineArt/HostedMachine';
 import { hostedPreview, localPreview, ownPreview } from './machineArt/machine';
@@ -172,13 +173,7 @@ function CreateComputerDialog({
   const [picked, setPicked] = useState<string | null>(initialPick);
   const [pickedTier, setPickedTier] = useState<ResourceTier>(moving ? normalizeTier(moving.computer.resource_tier) as ResourceTier : 'standard');
   const [sizeLeftToPlan, setSizeLeftToPlan] = useState(true);
-  const errorRef = useRef<HTMLDivElement>(null);
 
-  // The SSH summary makes the form taller than the dialog, so a refusal would
-  // land below the fold with nothing visible changing.
-  useEffect(() => {
-    if (error && !busy) errorRef.current?.scrollIntoView?.({ block: 'nearest' });
-  }, [error, busy]);
   // The field sits above a body that may have scrolled it away.
   useEffect(() => {
     if (nameError) nameRef.current?.focus();
@@ -362,13 +357,18 @@ function CreateComputerDialog({
   };
 
   const sizeRefusal = staged && !busy ? nameError ?? error : null;
+  const refusal = busy || staged || !error ? sizeRefusal : takeOverBody ? (
+    <div className="flex flex-col gap-1.5">
+      <p>{error}</p>
+      <TakeOverFolder onTakeOver={() => onSubmit(takeOverBody, null)} />
+    </div>
+  ) : error;
   const footer = (
     <div className="flex flex-wrap items-center justify-end gap-2">
-      {sizeRefusal && <SizeRefusal id={refusalId}>{sizeRefusal}</SizeRefusal>}
       {/* Beside the buttons, so a plan's limits never push the form past its panel. */}
       {upgradeLead && !sizeRefusal && (
-        <div className="me-auto max-sm:basis-full">
-          <PlanUpgradeHint lead={upgradeLead} testId="create-computer-plan-cta" />
+        <div className={cn('me-auto', !fit?.block && 'max-sm:basis-full')}>
+          <PlanUpgradeHint lead={upgradeLead} testId="create-computer-plan-cta" brief={!!fit?.block} />
         </div>
       )}
       <Button type="button" variant="ghost" onClick={onClose} disabled={busy}>
@@ -428,6 +428,8 @@ function CreateComputerDialog({
       stacked
       anchor={moving ? 'top' : undefined}
       footer={footer}
+      message={refusal}
+      messageId={refusalId}
     >
       <form id={formId} onSubmit={submit} className="spec-form" data-refused={sizeRefusal ? '' : undefined}>
         {options.length > 1 && !own?.ready && (
@@ -567,13 +569,6 @@ function CreateComputerDialog({
           </p>
         )}
 
-        {error && !busy && !staged && (
-          <CreateRefusal
-            ref={errorRef}
-            message={error}
-            onTakeOver={takeOverBody ? () => onSubmit(takeOverBody, null) : undefined}
-          />
-        )}
         </div>
         </div>
       </form>

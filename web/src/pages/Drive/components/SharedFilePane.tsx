@@ -95,7 +95,7 @@ function Shown({ file, meta, metadata, mobile, onStale }: {
           <PaneAction icon={Copy} label={t('drive:saveShared.submit')} compact={phone} onClick={() => ask.saveShared(file)} />
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button type="button" variant="ghost" size="icon" className={ICON_BUTTON} aria-label={t('drive:actions.more', { name })}>
+              <Button type="button" variant="ghost" size="icon-xs" className={ICON_BUTTON} aria-label={t('drive:actions.more', { name })}>
                 <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
               </Button>
             </DropdownMenuTrigger>

@@ -27,7 +27,7 @@ import { PluginDialog } from '../PluginDialog';
 import { PluginKeysStep } from '../PluginKeysStep';
 import { PluginOutcome, type PluginOutcomeOf } from '../PluginOutcome';
 import { RefusalView } from '../RefusalView';
-import { changedSubagents, pluginStatus, storedKeys, uninstallLines } from './pluginStatus';
+import { changedSubagents, pluginKeys, storedKeys, uninstallLines } from './pluginStatus';
 
 /**
  * Every verb a plugin answers (switch, update, export, uninstall), shared by
@@ -158,7 +158,7 @@ export function usePluginLifecycle(
    *  read leaves the sentence out rather than guessing. */
   async function keptKeys(): Promise<string[]> {
     const catalog = queryClient.getQueryData<CatalogServerList>(queryKeys.mcp.catalog());
-    const keys = pluginStatus(plugin, catalog?.servers ?? []).keys;
+    const keys = pluginKeys(plugin, catalog?.servers ?? []);
     if (keys.length === 0) return [];
     try {
       const vault = await queryClient.ensureQueryData({

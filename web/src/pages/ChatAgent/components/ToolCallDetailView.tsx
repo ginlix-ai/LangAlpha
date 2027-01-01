@@ -2,8 +2,9 @@ import React, { useContext, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import { useIsMobile } from '@/hooks/useIsMobile';
+import { FoldArrow } from '@/components/ui/fold-arrow';
 import { cn } from '@/lib/utils';
-import { ArrowRight, ArrowUpRight, ChevronRight, FileText } from 'lucide-react';
+import { ArrowRight, ArrowUpRight, FileText } from 'lucide-react';
 import { isTaskTool, parseTruncatedResult, stripLineNumbers } from './toolDisplayConfig';
 import { FaviconImg } from './charts/FaviconImg';
 import { TermCard } from './charts/TermCard';
@@ -341,13 +342,7 @@ function CodeToolLayout({ toolName, toolCallProcess, lead, output, fill = false 
             aria-expanded={inputExpanded}
             className="flex items-center gap-1.5 mb-2 px-1 group"
           >
-            <ChevronRight
-              className="h-3 w-3 shrink-0 transition-transform duration-fold"
-              style={{
-                color: 'var(--color-text-tertiary)',
-                transform: inputExpanded ? 'rotate(90deg)' : 'rotate(0deg)',
-              }}
-            />
+            <FoldArrow open={inputExpanded} className="size-3 text-(--color-text-tertiary)" />
             <span
               className="text-xs font-medium uppercase tracking-wider"
               style={{ color: 'var(--color-text-tertiary)' }}

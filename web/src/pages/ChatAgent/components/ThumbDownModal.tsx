@@ -1,6 +1,7 @@
 import React, { useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Info } from 'lucide-react';
+import { Button } from '@/components/ui/button';
 import {
   Dialog,
   DialogContent,
@@ -10,6 +11,8 @@ import {
   DialogFooter,
 } from '@/components/ui/dialog';
 import { issueCategoriesFor } from './thumbDownCategories';
+import { choiceEdge } from '@/components/ui/choice-edge';
+import { cn } from '@/lib/utils';
 import { useReportsState } from '@/hooks/useReportsEnabled';
 import { useServerPacks } from '@/hooks/useServerPacks';
 
@@ -94,12 +97,8 @@ function ThumbDownModal({ isOpen, humanReview = true, onSubmit, onCancel }: Thum
                 key={cat}
                 aria-pressed={selected}
                 onClick={() => toggleCategory(cat)}
-                className="px-3 py-1.5 rounded-full text-xs font-medium transition-colors"
-                style={{
-                  backgroundColor: selected ? 'var(--color-graphite-soft)' : 'transparent',
-                  color: selected ? 'var(--color-graphite)' : 'var(--color-text-secondary)',
-                  border: `1px solid ${selected ? 'var(--color-graphite)' : 'var(--color-border-muted)'}`,
-                }}
+                className={cn('rounded-full border px-3 py-1.5 text-xs font-medium transition-colors', choiceEdge(selected))}
+                style={{ color: selected ? 'var(--color-text-primary)' : 'var(--color-text-secondary)' }}
               >
                 {t(`chatView:report.thumbs.categories.${key}`)}
               </button>
@@ -155,24 +154,13 @@ function ThumbDownModal({ isOpen, humanReview = true, onSubmit, onCancel }: Thum
         )}
 
         {/* Action buttons */}
-        <DialogFooter className="flex-row justify-end gap-3 sm:gap-3">
-          <button
-            onClick={onCancel}
-            className="px-5 py-2 rounded-lg text-sm font-medium transition-colors"
-            style={{
-              color: 'var(--color-text-secondary)',
-              border: '1px solid var(--color-border-muted)',
-            }}
-          >
+        <DialogFooter>
+          <Button variant="ghost" onClick={onCancel}>
             {t('common.cancel')}
-          </button>
-          <button
-            onClick={handleSubmit}
-            disabled={selectedCategories.size === 0}
-            className="px-5 py-2 rounded-lg text-sm font-medium transition-colors disabled:opacity-30 disabled:cursor-not-allowed bg-(--color-btn-danger) text-white"
-          >
+          </Button>
+          <Button onClick={handleSubmit} disabled={selectedCategories.size === 0}>
             {t('chatView:report.thumbs.submit')}
-          </button>
+          </Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

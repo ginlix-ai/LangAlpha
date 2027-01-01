@@ -167,20 +167,17 @@ export function PageHeader({
 
 /** The meter's track (`.automation-meter-track`): the line, the stretch still
     to travel dotted, the level in the accent, and the price as a dot knocked
-    out of whatever it sits on. Positions are % of the track; `wash` is a
-    tint the host lays over the page, which the knock-out takes too. */
+    out of the page. Positions are % of the track. */
 export function Track({
   cur,
   thr,
   gap,
   width,
-  wash,
 }: {
   cur?: number;
   thr?: number;
   gap?: [number, number];
   width?: number;
-  wash?: string;
 }) {
   return (
     <span className="relative block h-[6px]" style={{ width }} aria-hidden>
@@ -210,7 +207,7 @@ export function Track({
           style={{
             left: `${cur}%`,
             background: 'var(--color-text-primary)',
-            boxShadow: `0 0 0 1px ${wash ?? 'transparent'}, 0 0 0 1px var(--color-bg-page)`,
+            boxShadow: '0 0 0 1px var(--color-bg-page)',
           }}
         />
       )}

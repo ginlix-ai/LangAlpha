@@ -373,6 +373,7 @@
       "organization.modelAccess.bothOff",
       "organization.modelAccess.keysOff",
       "organization.modelAccess.provided",
+      "organization.modelAccess.providedByIt",
       "organization.modelAccess.savedStays",
       "organization.refusal.chooseModel",
       "organization.setup.nothingToConnect",

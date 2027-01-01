@@ -8,6 +8,7 @@ import {
   type CatalogServer,
 } from '@/pages/ChatAgent/utils/api';
 import { useHomeWorkspaceId } from '@/hooks/useHomeWorkspace';
+import type { ConnectorRule } from '../components/connectors/connectorRule';
 import type { BulkScopeSpec } from '../components/BulkScopeMenu';
 import { scopeLocked } from '../utils/scopeOff';
 import type { ScopeWorkspace } from '../utils/reach';
@@ -15,7 +16,7 @@ import type { BulkRunOptions } from '../components/useBulkSelection';
 import { buildBulkActions, type BulkActions } from '../utils/bulkActions';
 import { connectorState } from '../utils/connectorState';
 import { isEffectivelyEnabled, isPluginOwned, isPluginSuppressed } from '../utils/provenance';
-import { connectorRowKey, type ConnectorRow } from '../utils/rowKeys';
+import { connectorRowKey, type SelectableConnectorRow } from '../utils/rowKeys';
 import type { PluginListSurface } from './usePluginListSurface';
 import { useScopeBulk } from './useScopeBulk';
 
@@ -24,12 +25,14 @@ export function useMcpBulkActions({
   builtins,
   catalog,
   surface,
+  availability,
   workspaces,
   signIn,
 }: {
   builtins: readonly BuiltinMcpServer[];
   catalog: readonly CatalogServer[];
   surface: PluginListSurface;
+  availability: ConnectorRule['availability'];
   /** Null until the list is read: a choice made against part of it would
    *  leave the rest as they were. */
   workspaces: ScopeWorkspace[] | null;
@@ -39,16 +42,18 @@ export function useMcpBulkActions({
 }): BulkActions & { scope: BulkScopeSpec } {
   const { t } = useTranslation();
   const { selected } = surface.selection;
+  const usable = (row: SelectableConnectorRow) => row.tier === 'builtin' || availability(row.server) === 'usable';
   const homeId = useHomeWorkspaceId() ?? null;
 
-  const rows: ConnectorRow[] = [
+  const rows: SelectableConnectorRow[] = [
     ...builtins.map((server) => ({ tier: 'builtin' as const, server })),
     ...catalog.map((server) => ({ tier: 'catalog' as const, server })),
   ].filter((row) => selected.has(connectorRowKey(row)));
 
   // Same eligibility as each row's WorkspaceReach: a locked checklist, off or
-  // under a plugin that is off, is out. No move: every server lives on the account.
-  const scope = useScopeBulk<ConnectorRow>(rows, {
+  // under a plugin that is off, is out, as is one the organization holds back.
+  // No move: every server lives on the account.
+  const scope = useScopeBulk<SelectableConnectorRow>(rows, {
     workspaces: workspaces ?? [],
     // Switching a connector on in a workspace is refused for a missing
     // sign-in as its account switch is.
@@ -56,7 +61,7 @@ export function useMcpBulkActions({
     key: connectorRowKey,
     name: (row) => row.server.name,
     denyMarkers: (row) =>
-      scopeLocked(row.server) || !workspaces || (row.tier === 'catalog' && !homeId)
+      scopeLocked(row.server) || !usable(row) || !workspaces || (row.tier === 'catalog' && !homeId)
         ? null
         : (row.server.disabled_workspace_ids ?? []),
     // Home, for user rows only, as each row's checklist offers it.
@@ -72,13 +77,13 @@ export function useMcpBulkActions({
       key: connectorRowKey,
       name: (row) => row.server.name,
       // Decided on the state the pills show, not on the row's own flag.
-      isOn: (row) => isEffectivelyEnabled(row.server),
+      isOn: (row) => isEffectivelyEnabled(row.server) && !(row.tier === 'catalog' && availability(row.server) === 'held-back'),
       held: (row) => isPluginSuppressed(row.server),
       // Held as the row's own switch holds it: a row a check refused would be
       // switched on as asked and sent failing to every workspace. A missing
       // sign-in is left in, since that switch-on is refused before anything is
       // written and the refusal is what offers the sign-in.
-      enableLocked: (row) => row.tier === 'catalog' && connectorState(row.server).kind === 'failing',
+      enableLocked: (row) => !usable(row) || (row.tier === 'catalog' && connectorState(row.server).kind === 'failing'),
       setEnabled: (row, on) =>
         row.tier === 'builtin'
           ? setBuiltinMcpServerEnabled(row.server.name, on)

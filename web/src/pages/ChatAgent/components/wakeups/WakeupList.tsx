@@ -85,8 +85,8 @@ function WakeupListItem({ wakeup, now, userTimezone, busy, error, onCancel }: Wa
       {wakeup.cancellable && (
         <Button
           variant="ghost"
-          size="sm"
-          className="h-7 shrink-0 px-2 text-xs"
+          size="xs"
+          className="shrink-0"
           style={{ color: 'var(--color-text-secondary)' }}
           disabled={busy}
           onClick={onCancel}
@@ -172,8 +172,7 @@ export function WakeupListRows({
         <li className="flex justify-end px-2 pt-1 pb-0.5">
           <Button
             variant="ghost"
-            size="sm"
-            className="h-7 px-2 text-xs"
+            size="xs"
             style={{ color: 'var(--color-text-secondary)' }}
             disabled={cancellable.every((id) => busy.has(id))}
             onClick={() => cancel('all', cancellable)}

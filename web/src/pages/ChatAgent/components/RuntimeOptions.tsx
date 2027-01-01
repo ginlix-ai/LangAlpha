@@ -1,7 +1,8 @@
 import { useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Check, ChevronRight } from 'lucide-react';
+import { Check } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { FoldArrow } from '@/components/ui/fold-arrow';
 import { CheckboxChoice } from '@/components/ui/choice';
 import { useLocale } from '@/hooks/useLocale';
 import { formatBytes } from '@/lib/format';
@@ -23,7 +24,7 @@ function InstallReport({ details, reuse }: { details: RuntimeDetails; reuse: boo
     <details className="runtime-report">
       <summary>
         <span>Python {details.version} · {t(managed ? 'computer.options.managed' : 'computer.options.system')}</span>
-        <span className="inline-flex items-center gap-1">{t('computer.options.sources')}<ChevronRight size={14} /></span>
+        <span className="inline-flex items-center gap-1">{t('computer.options.sources')}<FoldArrow open="details" /></span>
       </summary>
       <dl>
         <dt>{t('computer.options.binary')}</dt>
@@ -69,7 +70,7 @@ function PackageDetails({ title, names, installed, missing }: {
     <button type="button" className="runtime-toggle tap-target" aria-expanded={open} aria-controls={id}
       onClick={() => setOpen(!open)}>
       <span className="sr-only">{title} · </span>{status}
-      <ChevronRight aria-hidden size={14} />
+      <FoldArrow open={open} />
     </button>
     <div id={id} className="runtime-packages" hidden={!open}>
       {open && !!missing.length && <>

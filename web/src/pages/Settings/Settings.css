@@ -555,3 +555,12 @@ label.settings-row-label { cursor: pointer; }
   text-decoration: underline;
   font-weight: 500;
 }
+
+/* A row held for a page the account portal has yet to list. */
+.settings-rail-awaited { pointer-events: none; }
+.settings-rail-awaited > span {
+  width: 60%;
+  height: 8px;
+  border-radius: 4px;
+  background: var(--color-bg-hover);
+}

@@ -1,9 +1,9 @@
 import React, { createElement, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ChevronDown, File as FileIcon, MoreHorizontal } from 'lucide-react';
+import { File as FileIcon, MoreHorizontal } from 'lucide-react';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { FoldArrow } from '@/components/ui/fold-arrow';
 import { Disclosure } from '@/components/ui/Disclosure';
-import { cn } from '@/lib/utils';
 import { fileKindIcon } from '../../utils/filePaths';
 import type { OpenFileHandler } from '../../utils/fileLocation';
 import type { TurnFile } from '../../utils/turnFiles';
@@ -54,7 +54,7 @@ export function BotFileAttachment({ files, entering = false, onOpenFile, onDownl
             }}
           >
             <span>{open ? t('bots:deliverables.files.fewer') : t('bots:deliverables.files.more', { count: rest.length })}</span>
-            <ChevronDown aria-hidden className={cn('bot-att-chevron transition-transform motion-reduce:transition-none', open && 'rotate-180')} />
+            <FoldArrow open={open} className="bot-att-chevron" />
           </button>
         </>
       )}

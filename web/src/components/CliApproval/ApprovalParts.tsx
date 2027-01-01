@@ -184,7 +184,7 @@ function Footer({
           </>
         )}
       </p>
-      <DialogFooter className="flex-wrap gap-2 whitespace-nowrap sm:ml-auto sm:space-x-0">{children}</DialogFooter>
+      <DialogFooter className="flex-wrap whitespace-nowrap sm:ml-auto">{children}</DialogFooter>
     </div>
   );
 }

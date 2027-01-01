@@ -1,8 +1,9 @@
 import { useId, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ChevronRight } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { FoldArrow } from '@/components/ui/fold-arrow';
 import type { McpToolSummary } from '@/pages/ChatAgent/utils/api';
+import { SnakeName } from './surface/SnakeName';
 import { readToolDoc, type ToolDoc, type ToolParam } from './toolDoc';
 
 /**
@@ -29,7 +30,7 @@ export function ToolRow({
 
   const text = (
     <span className="tool-row-text">
-      <span className="tool-row-name">{tool.name}</span>
+      <span className="tool-row-name"><SnakeName name={tool.name} /></span>
       {doc.summary && <span className="tool-row-summary">{doc.summary}</span>}
     </span>
   );
@@ -46,7 +47,7 @@ export function ToolRow({
             aria-controls={bodyId}
             onClick={() => setOpen((o) => !o)}
           >
-            <ChevronRight className="tool-row-chevron" aria-hidden />
+            <FoldArrow open={open} className="tool-row-chevron" />
             {text}
           </button>
         ) : (

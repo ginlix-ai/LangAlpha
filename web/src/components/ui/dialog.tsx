@@ -5,8 +5,11 @@ import { useTranslation } from "react-i18next"
 
 import { cn } from "@/lib/utils"
 import { closeAutoFocus, focusIsLost } from "@/lib/inputModality"
+import { useHeldTop } from "@/hooks/useHeldTop"
 import { useIsMobile } from "@/hooks/useIsMobile"
+import { FooterMessage, type MessageTone } from "./footer-message"
 import { ModalOverlay } from "./overlay-portal"
+import "./dialog.css"
 
 // A sheet whose gesture fails to load still opens and closes, it just does not
 // swipe. index.html's preload listener reports a chunk a deploy removed.
@@ -38,7 +41,7 @@ function DialogOverlay({
 
 // Mobile swipe variant: flex column container, no overflow (inner scroll child handles it)
 const DIALOG_MOBILE_SHEET_CLASSES =
-  "fixed left-0 bottom-0 z-1030 flex flex-col w-full max-w-lg border bg-background shadow-lg rounded-t-3xl max-h-[90dvh] sheet-in";
+  "fixed inset-x-0 mx-auto bottom-0 z-1030 flex flex-col w-full max-w-lg border bg-background shadow-lg rounded-t-3xl max-h-[90dvh] sheet-in";
 
 // Desktop / centered: single-element grid with native overflow scroll.
 // Centred through `transform`, not translate-*: the pop-in keyframes carry the
@@ -46,8 +49,10 @@ const DIALOG_MOBILE_SHEET_CLASSES =
 // top of it for the length of the animation. Its one column grows to an item's
 // longest line unless the item may be narrower (`*:min-w-0`), and a long file
 // name would take everything in the dialog past its edge.
+// `useHeldTop` moves `top` as its height changes, so it opens centred and then
+// keeps its top edge: a section folding open moves only its bottom.
 const DIALOG_CENTERED_CLASSES =
-  "fixed left-[50%] top-[50%] z-1030 grid w-full max-w-lg gap-4 border bg-background p-6 shadow-lg [transform:translate(-50%,-50%)] rounded-lg max-h-[85vh] overflow-y-auto pop-in-center *:min-w-0";
+  "fixed left-[50%] top-[50%] z-1030 grid w-full max-w-lg gap-4 border bg-background p-6 shadow-lg [transform:translate(-50%,-50%)] rounded-lg max-h-[calc(100dvh-3rem)] overflow-y-auto pop-in-center *:min-w-0";
 
 // Pinned near the top and centred by its margins, not a transform, so it can
 // grow downward without its first row moving: the command palette.
@@ -85,8 +90,15 @@ function DialogContent({
   overlayRef?: React.Ref<HTMLDivElement>;
 }) {
   const { t } = useTranslation();
+  // The layout it opened in, kept until it closes: the sheet and the centred
+  // panel hold their children in different elements, so a window narrowed or a
+  // tablet turned while it was open mounted them afresh, and a half-typed form
+  // was gone.
   const isMobile = useIsMobile();
-  const swipeEnabled = isMobile && variant === 'default';
+  const [shown, setShown] = React.useState(false);
+  const [asSheet, setAsSheet] = React.useState(isMobile);
+  if (!shown && asSheet !== isMobile) setAsSheet(isMobile);
+  const swipeEnabled = asSheet && variant === 'default';
 
   // Radix hands focus back to a Dialog.Trigger on close, and a dialog opened
   // from state has none, so a keyboard user would be dropped on <body>. What
@@ -117,6 +129,21 @@ function DialogContent({
     });
   };
 
+  // The centred panel holds its top edge; every other variant is pinned by its CSS.
+  const holdTop = useHeldTop(!swipeEnabled && (variant === 'default' || variant === 'centered'));
+  const panelRef = React.useCallback((node: HTMLDivElement | null) => {
+    const release = holdTop(node);
+    setShown(!!node);
+    if (typeof ref === 'function') ref(node);
+    else if (ref) (ref as React.MutableRefObject<HTMLDivElement | null>).current = node;
+    return () => {
+      release?.();
+      setShown(false);
+      if (typeof ref === 'function') ref(null);
+      else if (ref) (ref as React.MutableRefObject<HTMLDivElement | null>).current = null;
+    };
+  }, [holdTop, ref]);
+
   // Hidden close button ref — clicking it triggers Radix's onOpenChange(false)
   const closeRef = React.useRef<HTMLButtonElement>(null);
   const dismiss = React.useCallback(() => closeRef.current?.click(), []);
@@ -129,6 +156,7 @@ function DialogContent({
   // Merge forwarded ref + container state setter
   const containerRefCb = React.useCallback((node: HTMLDivElement | null) => {
     setContainerNode(node);
+    setShown(!!node);
     if (typeof ref === 'function') ref(node);
     else if (ref) (ref as React.MutableRefObject<HTMLDivElement | null>).current = node;
   }, [ref]);
@@ -166,7 +194,8 @@ function DialogContent({
           {/* Scrollable content — mirrors MobileBottomSheet inner div */}
           <div
             ref={setContentNode}
-            className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden grid gap-4 px-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] *:min-w-0"
+            data-dialog-body=""
+            className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden grid content-start gap-4 px-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] *:min-w-0"
             style={{ overscrollBehaviorY: 'contain' }}
           >
             {children}
@@ -193,11 +222,12 @@ function DialogContent({
   // A drawer keeps its own header and actions outside the scroll area.
   return (
     <DialogPortal>
-      {variant !== 'lightbox' && <DialogOverlay ref={overlayRef} className={variant === 'drawer' ? "bg-(--color-bg-overlay)" : undefined} />}
+      {variant !== 'lightbox' && <DialogOverlay ref={overlayRef} />}
       <DialogPrimitive.Content
         data-slot={variant === 'lightbox' ? 'lightbox' : 'dialog'}
+        data-dialog-body={variant === 'default' || variant === 'centered' ? '' : undefined}
         aria-describedby={undefined}
-        ref={ref}
+        ref={panelRef}
         className={cn(
           variant === 'drawer' ? DIALOG_DRAWER_CLASSES
             : variant === 'command' ? DIALOG_COMMAND_CLASSES
@@ -211,7 +241,7 @@ function DialogContent({
         <ModalOverlay />
         {variant !== 'command' && variant !== 'lightbox' && <DialogPrimitive.Close disabled={closeDisabled}
           className={cn(
-            "absolute right-4 top-4 rounded-sm opacity-70 transition-opacity hover:opacity-100 disabled:pointer-events-none data-[state=open]:bg-accent data-[state=open]:text-muted-foreground",
+            "absolute right-4 top-4 z-2 rounded-sm opacity-70 transition-opacity hover:opacity-100 disabled:pointer-events-none data-[state=open]:bg-accent data-[state=open]:text-muted-foreground",
             variant === 'drawer' && "tap-target top-[calc(0.75rem+env(safe-area-inset-top))] md:top-[calc(1rem+env(safe-area-inset-top))] inline-flex size-8 items-center justify-center rounded-md hover:bg-(--color-bg-hover)"
           )}>
           <X className="h-4 w-4" />
@@ -227,19 +257,62 @@ const DialogHeader = ({
   ...props
 }: React.HTMLAttributes<HTMLDivElement>) => (
   <div
+    data-slot="dialog-header"
     className={cn("flex flex-col space-y-1.5 text-center sm:text-left", className)}
     {...props} />
 )
 DialogHeader.displayName = "DialogHeader"
 
+/**
+ * A dialog's buttons, in sight whatever the rest does: where the window is too
+ * short for the dialog, the body scrolls under them (dialog.css). `message` is
+ * what stopped the last press, said beside the buttons it is about, where it
+ * pushes nothing down and is never below the fold; with `messageTone="status"`,
+ * what the press waits for. `start` is a control at the other end, which stays
+ * there as a message lands between them. On a phone the buttons stand in a
+ * column, or side by side with `row`.
+ */
 const DialogFooter = ({
   className,
+  message,
+  messageTone,
+  start,
+  row = false,
+  children,
   ...props
-}: React.HTMLAttributes<HTMLDivElement>) => (
-  <div
-    className={cn("flex flex-col-reverse sm:flex-row sm:justify-end sm:space-x-2", className)}
-    {...props} />
-)
+}: React.HTMLAttributes<HTMLDivElement> & {
+  message?: React.ReactNode;
+  messageTone?: MessageTone;
+  start?: React.ReactNode;
+  row?: boolean;
+}) => {
+  const sentence = typeof message === 'string';
+  // The buttons keep their place in the tree as a message comes and goes, so
+  // the one just pressed keeps focus.
+  return (
+    <div
+      data-slot="dialog-buttons"
+      className={cn(
+        "flex gap-2 sm:flex-row sm:items-center sm:justify-end",
+        row ? "flex-row flex-wrap items-center justify-end" : "flex-col-reverse",
+        message && (sentence ? "sm:flex-nowrap" : "sm:flex-wrap sm:gap-y-3"),
+        className,
+      )}
+      {...props}
+    >
+      {start && <div className="mr-auto">{start}</div>}
+      {message ? (
+        <FooterMessage
+          tone={messageTone}
+          className={cn(row ? "order-first basis-full" : "order-last", sentence ? "sm:order-none" : "sm:order-first")}
+        >
+          {message}
+        </FooterMessage>
+      ) : null}
+      {children}
+    </div>
+  );
+}
 DialogFooter.displayName = "DialogFooter"
 
 function DialogTitle({
@@ -250,7 +323,7 @@ function DialogTitle({
     <DialogPrimitive.Title
       data-slot="dialog-title"
       data-bracket="title"
-      className={cn("text-lg font-semibold leading-none tracking-tight", className)}
+      className={cn("text-lg font-semibold leading-6 tracking-tight", className)}
       {...props} />
   )
 }

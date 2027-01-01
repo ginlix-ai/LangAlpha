@@ -123,8 +123,11 @@ beforeEach(() => {
 });
 
 /** The inline confirm under a row; the row's own trash button is also "Delete". */
+/** The open delete questions; the page's folds are groups too. */
+const confirmStrips = () => screen.queryAllByRole('group').filter((el) => el.tagName !== 'DETAILS');
+
 function confirmStrip() {
-  return within(screen.getByRole('group'));
+  return within(confirmStrips()[0]);
 }
 
 // ===========================================================================
@@ -417,8 +420,8 @@ describe('SecretsManager via the user vault adapter — delete', () => {
     const [shared, solo, idle] = screen.getAllByTitle('Delete');
     // The confirm a click replaces folds away first, so wait for one strip.
     const strip = async () => {
-      await waitFor(() => expect(screen.getAllByRole('group')).toHaveLength(1));
-      return screen.getByRole('group');
+      await waitFor(() => expect(confirmStrips()).toHaveLength(1));
+      return confirmStrips()[0];
     };
 
     fireEvent.click(shared);
@@ -440,7 +443,7 @@ describe('SecretsManager via the user vault adapter — delete', () => {
     fireEvent.click(screen.getByTitle('Delete'));
     fireEvent.click(confirmStrip().getByRole('button', { name: 'Cancel' }));
 
-    await waitFor(() => expect(screen.queryByRole('group')).not.toBeInTheDocument());
+    await waitFor(() => expect(confirmStrips()).toHaveLength(0));
     expect(userVault.del).not.toHaveBeenCalled();
   });
 
@@ -467,7 +470,7 @@ describe('SecretsManager via the user vault adapter — delete', () => {
     fireEvent.click(screen.getByTitle('Delete'));
     fireEvent.click(confirmStrip().getByRole('button', { name: 'Delete' }));
 
-    await waitFor(() => expect(screen.queryByRole('group')).not.toBeInTheDocument());
+    await waitFor(() => expect(confirmStrips()).toHaveLength(0));
     expect(screen.queryByText(/Not deleted/)).not.toBeInTheDocument();
   });
 });

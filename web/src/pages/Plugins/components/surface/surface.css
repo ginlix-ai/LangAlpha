@@ -256,11 +256,31 @@
   min-width: 20px;
   color: var(--color-text-secondary);
 }
-.surface-cell-menu { display: flex; opacity: 0; }
-.surface-cell:hover .surface-cell-menu,
-.surface-cell:focus-within .surface-cell-menu,
-.surface-cell-menu:has([data-state='open']) { opacity: 1; }
-@media (hover: none) { .surface-cell-menu { opacity: 1; } }
+/* The menu comes in over the end of the text rather than beside it: a place
+   held for it cut every name and line short by its width, and one made on
+   hover would cut them again under the pointer. It wears the cell's own fill,
+   so what it covers fades out behind it. */
+.surface-cell-menu { display: flex; }
+@media (hover: hover) {
+  .surface-cell-menu {
+    position: absolute;
+    right: calc(100% + 2px);
+    top: 50%;
+    height: 40px;
+    margin-top: -20px;
+    padding-left: 22px;
+    align-items: center;
+    opacity: 0;
+    pointer-events: none;
+    background: var(--color-bg-page);
+    mask-image: linear-gradient(to right, transparent, black 20px);
+  }
+  .surface-cell:hover .surface-cell-menu,
+  .surface-cell:focus-within .surface-cell-menu,
+  .surface-cell-menu:has([data-state='open']) { opacity: 1; pointer-events: auto; }
+  .surface-cell:hover .surface-cell-menu,
+  .surface-cell:focus-within .surface-cell-menu { background: linear-gradient(var(--color-bg-hover) 0 0), var(--color-bg-page); }
+}
 
 .surface-cell.is-off .surface-cell-mark { opacity: 0.45; }
 .surface-cell.is-off .surface-cell-name { color: var(--color-text-secondary); font-weight: 400; }
@@ -373,7 +393,8 @@
 :root:not([data-card-style]) .surface-tag { padding-inline: 0; border-radius: 0; }
 
 /* Detail pages (DetailPage, under the page's DetailPageProvider) */
-.detail-page { min-width: 0; container-type: inline-size; }
+.detail-page,
+.accounts-page { min-width: 0; container-type: inline-size; }
 .detail-crumbs {
   display: flex;
   align-items: center;
@@ -453,9 +474,19 @@
   gap: 40px;
   align-items: start;
 }
-.detail-page-body.is-single { grid-template-columns: minmax(0, 1fr); }
+/* The side column is up to three pieces, in this order whatever order the
+   page writes them in: the setting it is opened for, the facts, the verbs.
+   The last row takes the height the main column has over them. */
+.detail-page-body { grid-template-rows: auto auto 1fr; row-gap: 26px; }
+.detail-page-body > * { grid-column: 2; }
+.detail-page-body > .detail-page-main { grid-column: 1; grid-row: 1 / span 3; }
+.detail-page-body > .detail-page-first { grid-row: 1; }
+.detail-page-body > .detail-page-first ~ .detail-page-aside { grid-row: 2; }
+.detail-page-body > .detail-page-verbs { grid-row: 3; }
+.detail-page-body.is-single { display: block; }
 .detail-page-lead { margin-bottom: 28px; }
 .detail-page-main { min-width: 0; display: flex; flex-direction: column; gap: 32px; }
+.detail-page-first,
 .detail-page-aside { display: flex; flex-direction: column; gap: 26px; min-width: 0; }
 .detail-aside-block h3 {
   margin: 0 0 10px;
@@ -514,6 +545,19 @@
   white-space: pre;
   overflow-x: auto;
 }
+.accounts-aside-more { margin-top: 8px; }
+.accounts-aside-more > summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  list-style: none;
+  font-size: 0.75rem;
+  color: var(--color-text-tertiary);
+  cursor: pointer;
+}
+.accounts-aside-more > summary::-webkit-details-marker { display: none; }
+.accounts-aside-more > summary:hover { color: var(--color-text-primary); }
+.accounts-aside-more > .accounts-aside-list { margin-top: 8px; }
 .accounts-aside-list {
   margin: 0;
   padding: 0;
@@ -543,7 +587,7 @@
 }
 @media (min-width: 1800px) {
   .detail-page-body,
-  .accounts { grid-template-columns: minmax(0, 1fr) 300px; gap: 48px; }
+  .accounts { grid-template-columns: minmax(0, 1fr) 300px; column-gap: 48px; }
 }
 /* Brokerages' lead, above the cards once the aside stacks below them. */
 .accounts-lead-stacked { display: none; }
@@ -553,9 +597,13 @@
    between 1024px and 1060px. 720px keeps the main column at 400px or more
    beside the 280px aside. */
 @container (max-width: 719px) {
-  .detail-page-body { grid-template-columns: minmax(0, 1fr); gap: 32px; }
-}
-@media (max-width: 1023px) {
+  .detail-page-body { display: flex; flex-direction: column; align-items: stretch; gap: 32px; }
+  /* A button the width of a page is no easier to press. */
+  .detail-page-first .reach-actions > button,
+  .detail-page-verbs :is(.connector-verbs-row, .pp-verbs, .pp-verbs-row) > button { flex: none; align-self: flex-start; }
+  .detail-page-first + .detail-page-verbs { margin-top: -12px; padding-top: 0; border-top: 0; }
+  /* Right under the page's head, whose own line would be drawn twice. */
+  .detail-page-verbs:first-child { padding-top: 0; border-top: 0; }
   .accounts { grid-template-columns: minmax(0, 1fr); gap: 32px; }
   .accounts-lead-stacked {
     display: block;

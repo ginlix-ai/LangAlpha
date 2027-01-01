@@ -67,10 +67,10 @@ export function CommentEditBox({ initial, onSave, onCancel }: {
         </p>
       )}
       <div className="flex items-center justify-end gap-1">
-        <Button type="button" size="sm" variant="ghost" className="h-6 rounded-md px-2 text-xs" disabled={busy} onClick={onCancel}>
+        <Button type="button" size="xs" variant="ghost" disabled={busy} onClick={onCancel}>
           {t('common.cancel')}
         </Button>
-        <Button type="button" size="sm" className="h-6 rounded-md px-2.5 text-xs" disabled={empty || busy} onClick={save}>
+        <Button type="button" size="xs" disabled={empty || busy} onClick={save}>
           {t('common.save')}
         </Button>
       </div>

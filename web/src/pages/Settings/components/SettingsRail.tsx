@@ -29,10 +29,14 @@ interface RailGroup {
   key: string;
   label: string;
   links: RailLink[];
+  /** Rows held for pages the portal has yet to list. */
+  awaited?: number;
 }
 
-/** Whether the rail draws the section: once the account portal has listed its
- *  pages, the sections that only led out to it give way to them. */
+/** How many rows the portal's own pages add to the Account group, beside the
+ *  Plan row they replace. */
+const AWAITED_ROWS = 3;
+
 /** A search result: a setting of Settings' own, or a page of the portal. */
 type SearchResult = { kind: 'setting'; entry: SettingEntry } | { kind: 'portal'; page: PortalSearchPage };
 
@@ -62,26 +66,34 @@ const portalLink = (item: PortalNavItem): RailLink => ({
 /**
  * The rail's groups. Once the account portal has listed its pages they are
  * sections here: the account's own join the Account group, and each
- * organization's follows it as a group of its own.
+ * organization's is a group of its own, last. The portal answers after the
+ * rail is up on a browser's first visit, so a group of nine pages lands where
+ * nothing is under it, and the account's few have rows waiting for them.
  */
-function railGroups(t: (key: string) => string, nav: PortalNavGroup[] | null, offered: OfferedPacks): RailGroup[] {
+function railGroups(t: (key: string) => string, nav: PortalNavGroup[] | null, offered: OfferedPacks, awaited: boolean): RailGroup[] {
   const personal = nav?.find((group) => group.label === null)?.items.map(portalLink) ?? [];
   const named = nav?.filter((group) => group.label !== null) ?? [];
-  return GROUPS.flatMap((group) => {
-    const sections = group.sections.filter((s) => sectionOffered(s, nav !== null, offered));
+  const own = GROUPS.map((group): RailGroup => {
+    // A page of the portal's that stands in another group until it is listed
+    // is not drawn there while the listing is on its way, only to leave.
+    const listed = nav !== null || (awaited && !group.portalAfter);
+    const sections = group.sections.filter((s) => sectionOffered(s, listed, offered));
     const links = sections.map((section): RailLink => ({
       id: `section:${section}`,
       to: `/settings?tab=${section}`,
       Icon: SECTIONS[section].icon,
       label: t(SECTIONS[section].labelKey),
     }));
-    if (!nav || !group.portalAfter) return [{ key: group.labelKey, label: t(group.labelKey), links }];
+    const drawn = { key: group.labelKey, label: t(group.labelKey), links };
+    if (!group.portalAfter) return drawn;
+    if (!nav) return awaited ? { ...drawn, awaited: AWAITED_ROWS } : drawn;
     links.splice(portalIndex(group, sections), 0, ...personal);
-    return [
-      { key: group.labelKey, label: t(group.labelKey), links },
-      ...named.map((g, i) => ({ key: `portal:${i}:${g.label}`, label: g.label ?? '', links: g.items.map(portalLink) })),
-    ];
+    return drawn;
   });
+  return [
+    ...own,
+    ...named.map((g, i) => ({ key: `portal:${i}:${g.label}`, label: g.label ?? '', links: g.items.map(portalLink) })),
+  ];
 }
 
 /** The rail link `view` is on: a portal page is on the listed page it sits under. */
@@ -100,7 +112,8 @@ function currentLinkId(view: Exclude<SettingsView, { kind: 'away' }>, nav: Porta
 export function SettingsRail({ view }: { view: Exclude<SettingsView, { kind: 'away' }> }) {
   const { t } = useTranslation();
   // The portal's pages as it listed them; null where they do not open here or are not listed yet.
-  const nav = usePortalHost()?.nav ?? null;
+  const host = usePortalHost();
+  const nav = host?.nav ?? null;
   const navigate = useNavigate();
   const listId = useId();
   const [query, setQuery] = useState('');
@@ -138,7 +151,7 @@ export function SettingsRail({ view }: { view: Exclude<SettingsView, { kind: 'aw
       .map((entry): SearchResult => ({ kind: 'setting', entry })),
     ...portalSearchPages(nav).map((page): SearchResult => ({ kind: 'portal', page })),
   ], [features, nav, offered]);
-  const groups = railGroups(t, nav, offered);
+  const groups = railGroups(t, nav, offered, host?.listing ?? false);
   const currentId = currentLinkId(view, nav);
   const words = queryWords(query);
   const matches = words.length === 0
@@ -280,6 +293,9 @@ export function SettingsRail({ view }: { view: Exclude<SettingsView, { kind: 'aw
                   </Link>
                 );
               })}
+              {Array.from({ length: group.awaited ?? 0 }, (_, i) => (
+                <div key={i} className="page-rail-link settings-rail-awaited" aria-hidden="true"><span /></div>
+              ))}
             </div>
           ))}
         </nav>

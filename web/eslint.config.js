@@ -190,6 +190,39 @@ const intlSelectors = [
   },
 ];
 
+// An arrow says what a press does (DESIGN.md § Arrows), so the one that turns
+// is drawn once: FoldArrow. A menu's never turns, and swapping one arrow for
+// another is a flip with no motion.
+const arrowSelectors = [
+  {
+    selector: [
+      ...['Literal[value=/(^|[\\s:])-?rotate-/]', 'TemplateElement[value.raw=/(^|[\\s:])-?rotate-/]', 'Property[key.name=/^(rotate|transform)$/]']
+        .map((turned) => `JSXOpeningElement[name.name=/^Chevrons?(Up|Down|Left|Right)$/] ${turned}`),
+      'ConditionalExpression[consequent.openingElement.name.name=/^Chevrons?(Up|Down|Right)$/][alternate.openingElement.name.name=/^Chevrons?(Up|Down|Right)$/]',
+      'ConditionalExpression[consequent.name=/^Chevrons?(Up|Down|Right)$/][alternate.name=/^Chevrons?(Up|Down|Right)$/]',
+    ].join(', '),
+    message: 'An arrow that turns is FoldArrow from @/components/ui/fold-arrow; the arrow of a menu never does.',
+  },
+];
+
+// The controls of one row share a height, which holds only while the heights
+// are the sizes in button-class.ts. `h-auto`, for a link inside a sentence, passes.
+const BUTTON_HEIGHT = '(^|[\\s:])((min-|max-)?h|size|py)-[\\d\\[]';
+const buttonSelectors = [
+  {
+    selector: ['Literal[value', 'TemplateElement[value.raw']
+      .flatMap((text) => [
+        `JSXOpeningElement[name.name=/^(Button|HeaderButton)$/] > JSXAttribute[name.name="className"] ${text}=/${BUTTON_HEIGHT}/]`,
+        // A link drawn as a button.
+        `CallExpression[callee.name="buttonClass"] Property[key.name="className"] ${text}=/${BUTTON_HEIGHT}/]`,
+      ])
+      .join(', '),
+    message: 'A height written on a Button. Pick a `size` (components/ui/button-class.ts) and give it to every control of the row.',
+  },
+];
+
+const layoutSelectors = [...arrowSelectors, ...buttonSelectors];
+
 export default [
   // Skip what git ignores. Flat config never reads .gitignore itself, so build
   // output or local tooling in a checkout would fail lint where a fresh clone
@@ -319,14 +352,14 @@ export default [
       '**/*.test.{ts,tsx}',
     ],
     rules: {
-      'no-restricted-syntax': ['error', ...motionSelectors, ...overlaySelectors, ...intlSelectors],
+      'no-restricted-syntax': ['error', ...motionSelectors, ...overlaySelectors, ...intlSelectors, ...layoutSelectors],
     },
   },
   // Where formatters are made.
   {
     files: ['src/lib/format.ts'],
     rules: {
-      'no-restricted-syntax': ['error', ...motionSelectors, ...overlaySelectors],
+      'no-restricted-syntax': ['error', ...motionSelectors, ...overlaySelectors, ...layoutSelectors],
     },
   },
   // Where overlays are made: the motion rules still hold.
@@ -334,12 +367,12 @@ export default [
     files: ['src/components/ui/**/*.{ts,tsx}'],
     ignores: ['**/__tests__/**', '**/*.test.{ts,tsx}'],
     rules: {
-      'no-restricted-syntax': ['error', ...motionSelectors, ...intlSelectors],
+      'no-restricted-syntax': ['error', ...motionSelectors, ...intlSelectors, ...layoutSelectors],
     },
   },
 
   {
-    files: ['vite.config.js', 'scripts/**/*.mjs'],
+    files: ['vite.config.js', 'vite.dialogs.config.js', 'scripts/**/*.mjs'],
     languageOptions: {
       ecmaVersion: 'latest',
       sourceType: 'module',

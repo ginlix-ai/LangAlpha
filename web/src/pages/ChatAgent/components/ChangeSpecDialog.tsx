@@ -5,17 +5,19 @@ import { Button } from '@/components/ui/button';
 import { Loader } from '@/components/ui/loader';
 import { ModalShell } from '@/components/ui/ModalShell';
 import { useLocale } from '@/hooks/useLocale';
+import { cn } from '@/lib/utils';
 import type { Computer, ComputerDisk, ComputerProviderOption, ComputerSize, ResourceTier, WorkspaceQuota } from '@/types/api';
 import { TierRadioGroup } from './tierRadioGroup';
 import { customSize, isLargerTier, knownTier, needsBiggerPlan, normalizeTier, sizeBlockReason, sizeOf, tierLabel } from './tierUi';
 import { DiskBar, diskUsageLabel, isDiskAlertLevel, roomierSize } from './computerDiskUi';
-import { specErrorFiles, type SpecError } from './specErrors';
+import { UnsavedFiles } from './UnsavedFiles';
+import type { SpecError } from './specErrors';
 import { specChangeEffect } from './specChangeEffect';
 import { activeSpecChange, effectiveSize, specChangeLabel } from './specChangeUi';
 import { PlanUpgradeHint } from './planUpgradeHint';
 import { useTierPick } from './tierPick';
 import type { SpecRequest } from '../hooks/computerPanelStore';
-import { CreditsPerHour, sameSpec, SizeRefusal, specName, SpecPicker, tierOfSpec } from './specPicker';
+import { CreditsPerHour, sameSpec, specName, SpecPicker, tierOfSpec } from './specPicker';
 import { providerLabel } from './providerUi';
 import { AllowanceMeter } from './AllowanceMeter';
 import { fitAllowance, shortName, stopsFirst } from './computerAllowance';
@@ -82,7 +84,6 @@ function ChangeSpecPanel({
   planInPlace = false,
 }: Omit<ChangeSpecDialogProps, 'target'> & { target: SpecTarget }) {
   const { t } = useTranslation();
-  const locale = useLocale();
   const titleId = useId();
   const { currentTier, offer, quota, tier, setPicked } = useTierPick(target, provider, planQuota, request?.tier ?? null);
   // Where the provider runs sizes of the user's own, the dials stand in for
@@ -102,11 +103,13 @@ function ChangeSpecPanel({
   const unchanged = staged ? sameSpec(now, spec) : tier === currentTier;
   const isRunning = target.status === 'running';
   // For a user whose computers are held to totals, what the new size comes to,
-  // against the size the row holds, which the server counts.
-  const fit = planQuota?.allowance && computers && spec && !unchanged
+  // against the size the row holds, which the server counts. Shown before a
+  // change is made too, so the dials never move as the first one lands.
+  const fit = planQuota?.allowance && computers && spec
     ? fitAllowance(planQuota.allowance, computers, spec, { computer_id: target.computer_id ?? '', status: target.status, spec: target.spec ?? now }) : null;
-  const stop = stopsFirst(fit);
-  const errorFiles = specErrorFiles(error?.files, t, locale);
+  const block = unchanged ? null : fit?.block ?? null;
+  const stop = block ? stopsFirst(fit) : null;
+  const errorFiles = error?.files ?? [];
   const change = activeSpecChange(target);
   // The box it becomes: the size picked, or the one a running change moves to.
   const shownTier = change ? normalizeTier(change.target_tier) : tier;
@@ -114,7 +117,7 @@ function ChangeSpecPanel({
   // points to where that is decided instead of leaving a dead end. Only where
   // a bigger plan opens it: a plan at the top size is not told to upgrade.
   const planLimited =
-    !change && ((!!fit?.block && !stop && !!planQuota?.allowance?.can_grow) ||
+    !change && ((!!block && !stop && !!planQuota?.allowance?.can_grow) ||
     offer.tiers.some((id) => isLargerTier(offer.specs, id, currentTier) && needsBiggerPlan(quota, id)));
   // The row is the only witness to where the change is. It reads 'starting'
   // from before the backup until the new sandbox is up, so that one phase
@@ -137,12 +140,12 @@ function ChangeSpecPanel({
         : t('computers:computer.spec.planLimited', 'Need a bigger spec than your plan includes?')}
       planUrl={request?.planUrl ?? undefined}
       inPlace={planInPlace}
+      brief={!!block}
     />
   );
   const footer = (
     <div className="flex flex-wrap items-center justify-end gap-2">
-      {staged && refused && <SizeRefusal>{refused.message}</SizeRefusal>}
-      {staged && !refused && upgrade && <div className="me-auto max-sm:basis-full">{upgrade}</div>}
+      {staged && !refused && upgrade && <div className={cn('me-auto', !block && 'max-sm:basis-full')}>{upgrade}</div>}
       <Button type="button" variant="ghost" onClick={onClose} disabled={busy}>
         {change ? t('common.close', 'Close') : t('common.cancel')}
       </Button>
@@ -154,7 +157,7 @@ function ChangeSpecPanel({
             const size = named ?? spec;
             if (size) onSubmit(size, stop);
           }}
-          disabled={busy || unchanged || (dials && sizeBlockReason(offer, quota, spec) !== null) || (!!fit?.block && !stop)}
+          disabled={busy || unchanged || (dials && sizeBlockReason(offer, quota, spec) !== null) || (!!block && !stop)}
           aria-busy={busy}
           data-computer-power={stop ? '' : undefined}
         >
@@ -187,6 +190,13 @@ function ChangeSpecPanel({
       density="form"
       stacked={stacked}
       footer={footer}
+      // Beside the dials the files have a place of their own, in the body.
+      message={refused && (!staged && errorFiles.length > 0 ? (
+        <>
+          <p>{refused.message}</p>
+          <div className="mt-1.5"><UnsavedFiles files={errorFiles} shows={4} /></div>
+        </>
+      ) : refused.message)}
     >
       {staged && !change ? (
         <div className="spec-form" data-refused={refused ? '' : undefined}>
@@ -204,9 +214,7 @@ function ChangeSpecPanel({
               )}
               {fit && <AllowanceMeter fit={fit} />}
               {refused && errorFiles.length > 0 ? (
-                <ul className="spec-effects spec-refused-files" tabIndex={0}>
-                  {errorFiles.map((line) => <li key={line}>{line}</li>)}
-                </ul>
+                <UnsavedFiles files={errorFiles} shows={4} />
               ) : (
                 <SizeEffects running={isRunning} keepsDisk={!!provider?.keeps_disk_on_resize} />
               )}
@@ -245,20 +253,6 @@ function ChangeSpecPanel({
         />
       )}
       {!staged && upgrade}
-      {refused && !staged && (
-        <div
-          role="alert"
-          className="rounded-md px-3 py-2 text-sm"
-          style={{ backgroundColor: 'var(--color-loss-soft)', color: 'var(--color-text-primary)' }}
-        >
-          <p>{refused.message}</p>
-          {errorFiles.length > 0 && (
-            <ul className="mt-1.5 list-disc pl-5 text-xs font-mono break-all" style={{ color: 'var(--color-text-secondary)' }}>
-              {errorFiles.map((line) => <li key={line}>{line}</li>)}
-            </ul>
-          )}
-        </div>
-      )}
     </ModalShell>
   );
 }

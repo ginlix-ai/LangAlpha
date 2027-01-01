@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { screen } from '@testing-library/react';
+import { fireEvent, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { renderWithProviders } from '@/test/utils';
 import type { McpToolSummary } from '@/pages/ChatAgent/utils/api';
@@ -142,6 +142,8 @@ describe('a server with no capability groups', () => {
       />,
     );
 
+    expect(screen.queryByRole('checkbox')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Select' }));
     expect(screen.getByRole('checkbox', { name: 'Select fetch_page' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'bind fetch_page' })).toBeInTheDocument();
     expect(screen.getByRole('checkbox', { name: 'Select every tool shown' })).toBeInTheDocument();

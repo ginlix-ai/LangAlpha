@@ -1,25 +1,7 @@
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import {
-  ArrowUpDown,
-  BookMarked,
-  CandlestickChart,
-  CheckSquare,
-  ChevronDown,
-  ChevronRight,
-  FilePlus,
-  FileSpreadsheet,
-  FileText,
-  Folder,
-  FolderOpen,
-  Globe,
-  HardDrive,
-  RefreshCw,
-  Search,
-  Settings,
-  Upload,
-  type LucideIcon,
-} from 'lucide-react';
+import { ArrowUpDown, BookMarked, CandlestickChart, CheckSquare, FilePlus, FileSpreadsheet, FileText, Folder, FolderOpen, Globe, HardDrive, RefreshCw, Search, Settings, Upload, type LucideIcon } from 'lucide-react';
+import { FoldArrow } from '@/components/ui/fold-arrow';
 import { cn } from '@/lib/utils';
 import type { BaseIntroVisualId } from '../../registry';
 import { BarChart, type Bar } from './charts';
@@ -286,10 +268,9 @@ function TreeFolder({
   openAt?: number;
 }) {
   const t = useSceneTime();
-  const Chevron = t >= openAt ? ChevronDown : ChevronRight;
   return (
     <Appear at={at} className="flex h-4 min-w-0 items-center gap-[3.5px] px-[9px]">
-      <Chevron className="h-2 w-2 shrink-0" style={{ color: 'var(--color-text-tertiary)' }} />
+      <FoldArrow open={t >= openAt} className="size-2 text-(--color-text-tertiary)" />
       <Folder className="h-2 w-2 shrink-0" style={{ color: 'var(--color-text-tertiary)' }} />
       <span
         className="truncate text-[7px] font-medium leading-none"

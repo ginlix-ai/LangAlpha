@@ -96,76 +96,74 @@ function Orders() {
 
   return (
     <>
-      <div className="orders-page">
-        <AccountsLayout className="orders-layout" aside={!failed && Aside && <Aside />}>
-          {/* Outside the list, whose own width its container queries read. */}
-          {!failed && Line && <Line />}
-          <div className="orders">
-            {/* Left to the empty states where they say it themselves. */}
-            {!failed && (!empty || filtered) && <p className="orders-scope">{t('orders:scope')}</p>}
-            {(failed ? detailId : !empty || filtered) && (
-              <OrdersToolbar
-                filters={filters}
-                facets={offered}
-                valuesHidden={valuesHidden}
-                onChange={setFilters}
-                onToggleValues={toggleValuesHidden}
-              />
-            )}
+      <AccountsLayout className="orders-page" aside={!failed && Aside && <Aside />}>
+        {/* Outside the list, whose own width its container queries read. */}
+        {!failed && Line && <Line />}
+        <div className="orders">
+          {/* Left to the empty states where they say it themselves. */}
+          {!failed && (!empty || filtered) && <p className="orders-scope">{t('orders:scope')}</p>}
+          {(failed ? detailId : !empty || filtered) && (
+            <OrdersToolbar
+              filters={filters}
+              facets={offered}
+              valuesHidden={valuesHidden}
+              onChange={setFilters}
+              onToggleValues={toggleValuesHidden}
+            />
+          )}
 
-            {/* Only when there is nothing to show. The same `error` is raised by a
-                later page failing, and the pages already read stay in the cache
-                throughout, so reading it alone threw away a list the query was
-                still holding. */}
-            {failed ? (
-              <LoadFailed what={t('orders:loadFailed')} error={list.error} onRetry={() => void list.refetch()} />
-            ) : list.isLoading ? (
-              <ListSkeleton rows={5} />
-            ) : empty ? (
-              filtered ? (
-                <ListEmpty>{t('orders:noMatches')}</ListEmpty>
-              ) : hasBrokerage === false ? (
-                <EmptyState
-                  message={t('orders:empty.noBrokerage')}
-                  action={
-                    <HeaderButton
-                      variant="primary"
-                      icon={Blocks}
-                      onClick={() => navigate(CONNECTIONS_HREF)}
-                    >
-                      {t('orders:empty.noBrokerageAction')}
-                    </HeaderButton>
-                  }
-                />
-              ) : (
-                <EmptyState message={t('orders:empty.noOrders')} />
-              )
+          {/* Only when there is nothing to show. The same `error` is raised by a
+              later page failing, and the pages already read stay in the cache
+              throughout, so reading it alone threw away a list the query was
+              still holding. */}
+          {failed ? (
+            <LoadFailed what={t('orders:loadFailed')} error={list.error} onRetry={() => void list.refetch()} />
+          ) : list.isLoading ? (
+            <ListSkeleton rows={5} />
+          ) : empty ? (
+            filtered ? (
+              <ListEmpty>{t('orders:noMatches')}</ListEmpty>
+            ) : hasBrokerage === false ? (
+              <EmptyState
+                message={t('orders:empty.noBrokerage')}
+                action={
+                  <HeaderButton
+                    variant="primary"
+                    icon={Blocks}
+                    onClick={() => navigate(CONNECTIONS_HREF)}
+                  >
+                    {t('orders:empty.noBrokerageAction')}
+                  </HeaderButton>
+                }
+              />
             ) : (
-              <>
-                <OrdersList orders={orders} hasMore={!!list.hasNextPage} valuesHidden={valuesHidden} onOpen={openDetail} />
-                {list.hasNextPage && (
-                  <div className="orders-more">
-                    {list.isFetchNextPageError && <span className="order-sub">{t('orders:loadMoreFailed')}</span>}
-                    <HeaderButton
-                      variant="secondary"
-                      onClick={() => void list.fetchNextPage()}
-                      disabled={list.isFetchingNextPage}
-                    >
-                      {t(
-                        list.isFetchingNextPage
-                          ? 'orders:loading'
-                          : list.isFetchNextPageError
-                            ? 'common.retry'
-                            : 'orders:loadMore',
-                      )}
-                    </HeaderButton>
-                  </div>
-                )}
-              </>
-            )}
-          </div>
-        </AccountsLayout>
-      </div>
+              <EmptyState message={t('orders:empty.noOrders')} />
+            )
+          ) : (
+            <>
+              <OrdersList orders={orders} hasMore={!!list.hasNextPage} valuesHidden={valuesHidden} onOpen={openDetail} />
+              {list.hasNextPage && (
+                <div className="orders-more">
+                  {list.isFetchNextPageError && <span className="order-sub">{t('orders:loadMoreFailed')}</span>}
+                  <HeaderButton
+                    variant="secondary"
+                    onClick={() => void list.fetchNextPage()}
+                    disabled={list.isFetchingNextPage}
+                  >
+                    {t(
+                      list.isFetchingNextPage
+                        ? 'orders:loading'
+                        : list.isFetchNextPageError
+                          ? 'common.retry'
+                          : 'orders:loadMore',
+                    )}
+                  </HeaderButton>
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      </AccountsLayout>
       {/* Beside the list, not in it: the list is a query container, which in older
           browsers holds a fixed overlay to itself rather than to the screen. */}
       <AnimatePresence>

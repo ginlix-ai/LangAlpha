@@ -69,6 +69,8 @@ export function DetailPage({
   header,
   footer,
   aside,
+  first,
+  verbsFirst = false,
   crumb,
   lead,
   children,
@@ -83,6 +85,13 @@ export function DetailPage({
   footer?: React.ReactNode;
   /** Settings beside the content: availability, the key, facts. */
   aside?: React.ReactNode;
+  /** The setting someone opens the page for (who it reaches, where it is on).
+   *  It heads the side column, and once the page is one column it comes before
+   *  the content, however long that is; the rest of the side follows it. */
+  first?: React.ReactNode;
+  /** The verbs come before the content too once the page is one column, for
+   *  content that can run to dozens of rows. */
+  verbsFirst?: boolean;
   /** The item's name in the breadcrumb. */
   crumb?: string;
   children: React.ReactNode;
@@ -94,7 +103,8 @@ export function DetailPage({
     document.getElementById(labelId)?.closest('.plugins-scroll')?.scrollTo({ top: 0 });
   }, [labelId]);
 
-  const side = aside || footer;
+  const side = first || aside || footer;
+  const verbs = footer && <div className="detail-page-verbs">{footer}</div>;
   return (
     <article className="detail-page" aria-labelledby={labelId}>
       <nav className="detail-crumbs" aria-label={t('plugins:breadcrumb')}>
@@ -115,11 +125,13 @@ export function DetailPage({
       <header className="detail-page-head">{header}</header>
       {lead && <div className="detail-page-lead">{lead}</div>}
       <div className={side ? 'detail-page-body' : 'detail-page-body is-single'}>
+        {first && <div className="detail-page-first">{first}</div>}
+        {verbsFirst && verbs}
         <div className="detail-page-main">{children}</div>
-        {side && (
+        {(aside || (verbs && !verbsFirst)) && (
           <aside className="detail-page-aside">
             {aside}
-            {footer && <div className="detail-page-verbs">{footer}</div>}
+            {!verbsFirst && verbs}
           </aside>
         )}
       </div>

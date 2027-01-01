@@ -1,6 +1,7 @@
 import type { CSSProperties, ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ChevronDown, ChevronRight } from 'lucide-react';
+import { ChevronDown } from 'lucide-react';
+import { FoldArrow } from '@/components/ui/fold-arrow';
 import { useLocale } from '@/hooks/useLocale';
 import { cn } from '@/lib/utils';
 import { weekdayInitials } from '@/pages/Automations/utils/time';
@@ -17,10 +18,9 @@ import { Track } from './automationParts';
 /** Monday to Friday, Monday first, as the week strip and day picker read it. */
 export const WEEKDAYS = [true, true, true, true, true, false, false] as const;
 
-/** The chosen chip or day: a darker edge, a washed fill and full ink. */
+/** The chosen chip or day: its edge and its text in full ink. */
 const ON: CSSProperties = {
-  borderColor: 'var(--color-text-secondary)',
-  background: 'var(--color-bg-hover)',
+  borderColor: 'var(--color-text-primary)',
   color: 'var(--color-text-primary)',
 };
 
@@ -50,13 +50,13 @@ function WeekStrip({ days }: { days: readonly boolean[] }) {
 }
 
 /** A price watch's mark (`MeterMark`), at the week strip's width. */
-function MeterMark({ wash }: { wash?: string }) {
-  return <Track width={42} cur={30} thr={72} gap={[30, 42]} wash={wash} />;
+function MeterMark() {
+  return <Track width={42} cur={30} thr={72} gap={[30, 42]} />;
 }
 
 /** A one-time run's mark (`OnceMark`): one point on the track. */
-function OnceMark({ wash }: { wash?: string }) {
-  return <Track width={42} cur={62} wash={wash} />;
+function OnceMark() {
+  return <Track width={42} cur={62} />;
 }
 
 /* ── the form ──────────────────────────────────────────────────────────── */
@@ -144,7 +144,6 @@ export function TriggerChips({
     <div className="flex gap-1">
       {kinds.map((kind) => {
         const on = kind.id === value;
-        const wash = on ? 'var(--color-bg-hover)' : undefined;
         return (
           <div
             key={kind.id}
@@ -162,9 +161,9 @@ export function TriggerChips({
               {kind.id === 'cron' ? (
                 <WeekStrip days={days} />
               ) : kind.id === 'once' ? (
-                <OnceMark wash={wash} />
+                <OnceMark />
               ) : (
-                <MeterMark wash={wash} />
+                <MeterMark />
               )}
             </span>
             <span className="text-[7px] font-medium leading-none">{kind.label}</span>
@@ -258,10 +257,7 @@ export function MoreToggle({ open, summary }: { open: boolean; summary: string }
         style={{ color: open ? 'var(--color-text-primary)' : 'var(--color-text-secondary)' }}
       >
         {t('automation:moreOptions')}
-        <ChevronRight
-          className="h-[7px] w-[7px] transition-transform duration-fold"
-          style={{ transform: open ? 'rotate(90deg)' : undefined }}
-        />
+        <FoldArrow open={open} className="size-[7px]" />
       </span>
       {!open && (
         <span

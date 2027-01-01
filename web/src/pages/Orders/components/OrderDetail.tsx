@@ -2,7 +2,6 @@ import { useId, useState, type ReactNode } from 'react';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
-import { ChevronRight } from 'lucide-react';
 import { ListError, ListSkeleton } from '@/components/mcp/McpPrimitives';
 import { orderFailureText } from '@/components/orders/failure';
 import { orderPlanText } from '@/components/orders/plan';
@@ -14,6 +13,7 @@ import { OrderModeBadge } from '@/components/orders/OrderModeBadge';
 import { OrderStatusPill } from '@/components/orders/OrderStatusPill';
 import { orderStatusLabel, orderStatusShortLabel, vendorNamedEnd } from '@/components/orders/status';
 import { Disclosure } from '@/components/ui/Disclosure';
+import { FoldArrow } from '@/components/ui/fold-arrow';
 import { useLocale } from '@/hooks/useLocale';
 import { cn } from '@/lib/utils';
 import { isDefinitiveOrderError, useOrder } from '@/hooks/useOrders';
@@ -128,7 +128,7 @@ function Technical({ order }: { order: OrderAttempt }) {
   return (
     <div>
       <button type="button" className="order-technical tap-target" aria-expanded={open} aria-controls={id} onClick={() => setOpen((v) => !v)}>
-        <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+        <FoldArrow open={open} />
         {t('orders:detail.technical')}
       </button>
       <Disclosure open={open} id={id} className="pt-3">

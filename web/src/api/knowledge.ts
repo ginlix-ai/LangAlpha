@@ -48,7 +48,7 @@ export async function getPublishedAs(target: KnowledgeTarget): Promise<Knowledge
 /** The source a publish reads, as the server names it. */
 export function sourceOf(target: KnowledgeTarget): KnowledgeSourceIn {
   return target.kind === 'drive'
-    ? { kind: 'drive', space: target.space, path: target.path }
+    ? { kind: 'drive', space: target.space, path: target.path, entry_id: target.entryId }
     : { kind: 'thread', thread_id: target.threadId };
 }
 

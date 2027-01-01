@@ -70,8 +70,8 @@ export function PublishWarning({ issue, artifact, otherLink, canLeaveOut, canAsk
       {repair && send && (
         <Button
           variant="outline"
-          size="sm"
-          className="tap-target h-8 shrink-0 gap-1.5 px-2.5 text-xs text-(--color-text-primary)"
+          size="compact"
+          className="shrink-0 px-2.5 text-xs text-(--color-text-primary)"
           disabled={disabled}
           onClick={() => {
             const message = repairRequest(t, repair, artifact.path, updateNotice);

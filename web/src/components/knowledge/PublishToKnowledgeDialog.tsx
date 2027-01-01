@@ -21,7 +21,8 @@ import { ToastAction } from '@/components/ui/toast';
 import { toast } from '@/components/ui/use-toast';
 import { useKnowledgeBases, useKnowledgeLookup, usePublishedAs, usePublishToKnowledge } from '@/hooks/useKnowledge';
 import { drivePathKey } from '@/pages/Drive/drivePaths';
-import { spaceLabel } from '@/pages/Drive/driveSpaces';
+import { EntryPicker, type PickedEntry } from '@/pages/Drive/components/EntryPicker';
+import { spaceLabel, useDriveSpace } from '@/pages/Drive/driveSpaces';
 import {
   KNOWLEDGE_NOTE_MAX,
   KNOWLEDGE_SUMMARY_MAX,
@@ -43,10 +44,24 @@ export interface EntryUpdate {
 }
 
 export type PublishToKnowledgeProps = { onClose: () => void } & (
+  /** A knowledge base's own Publish: what goes in it is picked from the Drive first. */
+  | { into: string; target?: never; update?: never }
   /** A Drive item or a thread: a new entry, or an update of what it was published as. */
-  | { target: KnowledgeTarget; update?: never }
-  | { update: EntryUpdate; target?: never }
+  | { target: KnowledgeTarget; update?: never; into?: never }
+  | { update: EntryUpdate; target?: never; into?: never }
 );
+
+interface PublishFormProps {
+  target?: KnowledgeTarget;
+  update?: EntryUpdate;
+  /** The knowledge base it publishes to until another is picked, for one opened from a base. */
+  into?: string;
+  /** Another step of the dialog is on screen; what was written here is kept. */
+  hidden?: boolean;
+  onClose: () => void;
+  /** Goes back a step in place of Cancel. */
+  onBack?: () => void;
+}
 
 /** The entries a target was published as in a base, that the person may change. */
 function changeableIn(found: readonly KnowledgePublishedIn[] | undefined, base: string | undefined): KnowledgeEntry[] {
@@ -78,7 +93,7 @@ function takenBy(err: unknown, choices: readonly KnowledgeEntry[]): KnowledgeEnt
  * again. The dialog holds it, and a share panel inline, where a dialog over
  * its popover would close the popover and itself with it.
  */
-export function PublishForm({ target, update, onClose }: PublishToKnowledgeProps) {
+export function PublishForm({ target, update, into, hidden, onClose, onBack }: PublishFormProps) {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const ids = useId();
@@ -88,14 +103,14 @@ export function PublishForm({ target, update, onClose }: PublishToKnowledgeProps
   const found = publishedAs.data;
   const [picked, setPicked] = useState<string | null>(null);
   // A base it was published to that takes a publish, to begin with; else the first that does.
-  const startBase = update?.space ?? open.find((s) => changeableIn(found, s.id).length > 0)?.id;
+  const startBase = update?.space ?? into ?? open.find((s) => changeableIn(found, s.id).length > 0)?.id;
   // The base it starts on is kept once known, so a refetch never moves the publish to another base
   // (and an update to a new entry there); a kept base that is no longer offered holds the publish.
   const [startedBase, setStartedBase] = useState<string | null>(null);
   const known = !!update || (spaces.isSuccess && !(target && publishedAs.isPending));
   const firstBase = startBase ?? open[0]?.id;
   if (!startedBase && known && firstBase) setStartedBase(firstBase);
-  const want = picked ?? startedBase;
+  const want = picked ?? startedBase ?? into ?? null;
   const base = want ? open.find((s) => s.id === want) : open.find((s) => s.id === startBase) ?? open[0];
   const baseGone = !!want && spaces.isSuccess && !base;
   const matches = changeableIn(found, base?.id);
@@ -172,7 +187,7 @@ export function PublishForm({ target, update, onClose }: PublishToKnowledgeProps
   const busy = publish.isPending;
   const noBase = spaces.isSuccess && open.length === 0;
   return (
-    <div className="flex flex-col gap-3">
+    <div className="flex flex-col gap-3" hidden={hidden}>
       {noBase ? (
         <p className="text-sm" style={{ color: 'var(--color-text-secondary)' }}>{t('knowledge:publish.noBase')}</p>
       ) : spaces.isError ? (
@@ -189,13 +204,14 @@ export function PublishForm({ target, update, onClose }: PublishToKnowledgeProps
             <Select
               id={`${ids}-base`}
               value={base?.id ?? ''}
-              disabled={!base || busy || !!update}
+              disabled={(!base && !baseGone) || busy || !!update}
               onChange={(e) => {
                 setPicked(e.target.value);
                 setTyped({ note: typed.note });
                 setError(null);
               }}
             >
+              {baseGone && <option value="" disabled>{t('knowledge:publish.pickBase')}</option>}
               {open.map((s) => (
                 <option key={s.id} value={s.id}>{spaceLabel(t, s)}</option>
               ))}
@@ -232,7 +248,9 @@ export function PublishForm({ target, update, onClose }: PublishToKnowledgeProps
             <p className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>{t('knowledge:publish.othersFailed')}</p>
           )}
           {baseGone && (
-            <p role="alert" className="text-xs" style={{ color: 'var(--color-loss)' }}>{t('knowledge:publish.baseGone')}</p>
+            <p role="alert" className="text-xs" style={{ color: 'var(--color-loss)' }}>
+              {t(update ? 'knowledge:publish.baseGone' : 'knowledge:publish.baseGonePick')}
+            </p>
           )}
           {unresolved && (
             <p role="alert" className="text-xs" style={{ color: 'var(--color-loss)' }}>{t('knowledge:publish.publishedAsFailed')}</p>
@@ -269,13 +287,12 @@ export function PublishForm({ target, update, onClose }: PublishToKnowledgeProps
               />
             </Field>
           )}
-          {error && <p role="alert" className="text-xs" style={{ color: 'var(--color-loss)' }}>{error}</p>}
           {/* Enter in a field submits; the footer's button does the same. */}
           <button type="submit" hidden aria-hidden="true" tabIndex={-1} />
         </form>
       )}
-      <DialogFooter>
-        <Button variant="ghost" onClick={onClose} disabled={busy}>{t('common.cancel')}</Button>
+      <DialogFooter message={error}>
+        <Button variant="ghost" onClick={onBack ?? onClose} disabled={busy}>{onBack ? t('common.back') : t('common.cancel')}</Button>
         {!noBase && (
           <Button onClick={submit} disabled={!ready || busy}>
             {busy ? t('knowledge:publish.publishing') : updating ? t('knowledge:publish.submitUpdate') : t('knowledge:publish.submit')}
@@ -286,19 +303,69 @@ export function PublishForm({ target, update, onClose }: PublishToKnowledgeProps
   );
 }
 
-/** The publish form in a dialog, from the Drive's menus and a knowledge base entry. */
-export default function PublishToKnowledgeDialog(props: PublishToKnowledgeProps) {
+/** The first step of a knowledge base's own Publish: the file or folder to publish. */
+function ChooseSource({ hidden, picked, onPick, onNext, onClose }: {
+  hidden: boolean;
+  picked: PickedEntry | null;
+  onPick: (picked: PickedEntry | null) => void;
+  onNext: () => void;
+  onClose: () => void;
+}) {
   const { t } = useTranslation();
-  const { target, update, onClose } = props;
-  const name = update ? update.entry.title : target.name;
+  const { here } = useDriveSpace(null);
+  return (
+    <div className="flex flex-col gap-4" hidden={hidden}>
+      <EntryPicker here={here} picked={picked} onPick={onPick} />
+      <DialogFooter>
+        <Button variant="ghost" onClick={onClose}>{t('common.cancel')}</Button>
+        <Button onClick={onNext} disabled={!picked}>{t('knowledge:publish.next')}</Button>
+      </DialogFooter>
+    </div>
+  );
+}
+
+/** The publish form in a dialog, from the Drive's menus, a knowledge base entry, and a base's own Publish. */
+export default function PublishToKnowledgeDialog({ target, update, into, onClose }: PublishToKnowledgeProps) {
+  const { t } = useTranslation();
+  const [picked, setPicked] = useState<PickedEntry | null>(null);
+  const [step, setStep] = useState<'choose' | 'publish'>(into ? 'choose' : 'publish');
+  const choosing = step === 'choose';
+  // The file its form was opened for: both steps stay mounted from there, so
+  // Back and on again finds what was written.
+  const [formFor, setFormFor] = useState<string | null>(null);
+  const from: KnowledgeTarget | undefined = target ?? (picked
+    ? { kind: 'drive', space: picked.space, path: picked.entry.path, entryId: picked.entry.id, name: picked.entry.name, entryKind: picked.entry.kind }
+    : undefined);
+  const name = update ? update.entry.title : from?.name;
   return (
     <Dialog open onOpenChange={(next) => { if (!next) onClose(); }}>
       <DialogContent className="sm:max-w-md border dash-form" data-testid="knowledge-publish-dialog">
         <DialogHeader>
-          <DialogTitle>{name ? t('knowledge:publish.title', { name }) : t('knowledge:publish.titleThread')}</DialogTitle>
+          <DialogTitle className="wrap-anywhere">
+            {choosing ? t('knowledge:publish.chooseTitle') : name ? t('knowledge:publish.title', { name }) : t('knowledge:publish.titleThread')}
+          </DialogTitle>
           <DialogDescription>{t('knowledge:publish.description')}</DialogDescription>
         </DialogHeader>
-        <PublishForm {...props} />
+        {into && (
+          <ChooseSource
+            hidden={!choosing}
+            picked={picked}
+            onPick={setPicked}
+            onNext={() => { setFormFor(picked?.entry.id ?? null); setStep('publish'); }}
+            onClose={onClose}
+          />
+        )}
+        {(!into || (picked && picked.entry.id === formFor)) && (
+          <PublishForm
+            key={from?.kind === 'drive' ? from.entryId : undefined}
+            hidden={choosing}
+            target={from}
+            update={update}
+            into={into}
+            onClose={onClose}
+            onBack={into ? () => setStep('choose') : undefined}
+          />
+        )}
       </DialogContent>
     </Dialog>
   );

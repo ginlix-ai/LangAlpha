@@ -595,7 +595,9 @@ describe('ComputersDialog: removing a computer', () => {
     await user.click(await secondRemove(user));
 
     const confirm = await screen.findByRole('dialog', { name: 'Remove Second machine?' });
-    expect(within(confirm).getByRole('button', { name: 'Remove computer' })).toBeDisabled();
+    // Laid out by the row's count, so nothing moves when the names land.
+    expect(within(confirm).getByText('1 workspace is on this computer:')).toBeInTheDocument();
+    expect(within(confirm).getByRole('button', { name: 'Move and remove' })).toBeDisabled();
     await act(async () => answer({
       workspaces: [workspaceOn(SECOND_ID, 'ws-here', 'Listed here'), workspaceOn(PRIMARY_ID, 'ws-away', 'On the primary')],
       total: 2,

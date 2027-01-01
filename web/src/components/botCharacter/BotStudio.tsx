@@ -186,8 +186,8 @@ export function BotStudio({ look, onChange, name, photoUpload, previewSize = 168
                   <Button
                     type="button"
                     variant="ghost"
-                    size="sm"
-                    className="tap-target -my-1 h-7 gap-1.5 px-2 text-xs"
+                    size="xs"
+                    className="-my-1"
                     style={{ color: 'var(--color-text-secondary)' }}
                     onClick={() => onChange(shuffledLook(character))}
                   >
@@ -213,7 +213,7 @@ export function BotStudio({ look, onChange, name, photoUpload, previewSize = 168
                     }}
                     className="h-10 min-w-0 flex-1"
                   />
-                  <Button type="button" variant="outline" size="sm" className="h-10 shrink-0" onClick={apply}>
+                  <Button type="button" variant="outline" className="shrink-0 px-3" onClick={apply}>
                     {t('bots:studio.apply')}
                   </Button>
                 </div>

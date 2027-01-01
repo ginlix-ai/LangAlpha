@@ -113,10 +113,6 @@ button.bot-live-head {
   width: 0.75rem;
   height: 0.75rem;
   color: var(--color-text-quaternary);
-  transition: transform var(--motion-enter) var(--ease-out);
-}
-.bot-live-chevron[data-open] {
-  transform: rotate(180deg);
 }
 .bot-live-head:not(:has(.bot-live-meta)) .bot-live-chevron {
   margin-left: auto;
@@ -176,10 +172,6 @@ button.bot-live-head {
   width: 0.6875rem;
   height: 0.6875rem;
   color: var(--color-text-quaternary);
-  transition: transform var(--motion-quick) var(--ease-out);
-}
-.bot-work-chevron[data-open] {
-  transform: rotate(90deg);
 }
 .bot-work-subject {
   min-width: 0;

@@ -1,8 +1,10 @@
 import { useState, useCallback, useId } from 'react';
 import { useNavigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
-import { Ticket, Key, Monitor, ChevronDown, ChevronRight, ChevronUp } from 'lucide-react';
+import { Ticket, Key, Monitor, ChevronRight } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { Disclosure } from '@/components/ui/Disclosure';
+import { FoldArrow } from '@/components/ui/fold-arrow';
 import { WizardStepHeader } from '@/components/ui/wizard';
 import { SetupFooter } from '../SetupFooter';
 import { Loader } from '@/components/ui/loader';
@@ -99,14 +101,12 @@ function ConnectedSummary({
         </span>
         <span className="inline-flex items-center gap-1 text-xs" style={{ color: 'var(--color-text-secondary)' }}>
           {t('models:modelAccess.manage')}
-          {expanded
-            ? <ChevronUp aria-hidden="true" className="h-3.5 w-3.5" />
-            : <ChevronDown aria-hidden="true" className="h-3.5 w-3.5" />}
+          <FoldArrow open={expanded} />
         </span>
       </button>
 
-      {expanded && (
-        <ul id={listId} style={{ borderTop: '1px solid var(--color-border-muted)' }}>
+      <Disclosure open={expanded} id={listId}>
+        <ul style={{ borderTop: '1px solid var(--color-border-muted)' }}>
           {providers.map((p) => (
             <li
               key={p.provider}
@@ -143,7 +143,7 @@ function ConnectedSummary({
             </li>
           ))}
         </ul>
-      )}
+      </Disclosure>
     </div>
   );
 }

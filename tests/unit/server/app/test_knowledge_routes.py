@@ -11,6 +11,7 @@ from dataclasses import replace
 from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
+from uuid import uuid4
 
 import pytest
 from fastapi import HTTPException
@@ -169,6 +170,27 @@ async def test_a_persons_publish_is_never_held(client):
     (space, _actor, source), kwargs = client.publish.await_args
     assert (space, source) == (KB_ALPHA, knowledge.DriveSource(SOURCE, "notes/playbook.md"))
     assert (kwargs["to"], kwargs["update"]) == (None, None)
+
+
+@pytest.mark.asyncio
+async def test_a_picked_item_is_asked_about_and_published_where_it_is_now(client):
+    picked = str(uuid4())
+    # Moved since, with another file at the path it was picked at.
+    moved = _at(picked, "archive/playbook.md")
+    client.entries |= {
+        (SOURCE.space_id, picked): moved,
+        (SOURCE.space_id, "archive/playbook.md"): moved,
+        (SOURCE.space_id, "notes/playbook.md"): _at("another", "notes/playbook.md"),
+    }
+    body = {**PUBLISH, "source": {**PUBLISH["source"], "entry_id": picked}}
+    async with client.make(SESSION) as c:
+        assert (await c.post(f"{URL}/publish", json=body)).status_code == 200
+    assert client.publish.await_args.args[2] == knowledge.DriveSource(
+        SOURCE, "archive/playbook.md", picked, picked=True
+    )
+    async with client.make(COMPUTER) as c:
+        await c.post(f"{URL}/publish", json=body)
+    assert client.asks[0].details["source"] == "personal/archive/playbook.md"
 
 
 @pytest.mark.asyncio

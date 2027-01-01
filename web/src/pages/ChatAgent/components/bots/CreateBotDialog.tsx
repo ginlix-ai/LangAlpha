@@ -18,12 +18,11 @@
 import { useId, useRef, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { useBotOptions, useCreateBot } from '@/hooks/useBots';
 import { useBotWorkspaceChoices, useCreateWorkspaceBot } from '@/hooks/useWorkspaceBots';
-import { useIsMobile } from '@/hooks/useIsMobile';
 import { ComposerPopoverHost } from '@/components/ui/chat-input.composerPopover';
 import { botRefusal } from '@/api/botRefusal';
 import { apiErrorObject, apiErrorReason } from '@/api/errors';
@@ -41,7 +40,7 @@ import { WorkspacePicker } from './createBot/WorkspacePicker';
 import { botPresets, presetSetup, type BotPreset } from './createBot/presets';
 import { NewBotLook, NewBotLookPage } from './createBot/NewBotLook';
 import { useNewBotLook } from './createBot/lookState';
-import { DIALOG_FILL, FIELD_LABEL, StickyFooter } from './createBot/layout';
+import { DIALOG_FILL, FIELD_LABEL } from './createBot/layout';
 import { NamePicks } from './createBot/NamePicks';
 import { SetupPickers } from './createBot/SetupPickers';
 import { CustomizePage, StartOptions } from './createBot/StartOptions';
@@ -166,7 +165,6 @@ function CreateBotSession({ open, onOpenChange, onCreated, workspaceId }: Create
   // While a request runs the dialog stays open.
   const busy = !!names.state.first || sending;
   const close = () => onOpenChange(false);
-  const isMobile = useIsMobile();
   // The model and workspace pickers open inside the dialog, which keeps focus
   // and presses to itself, so they draw in its box (ComposerPopoverHost). On
   // a desktop that box would clip them if it scrolled, so the body scrolls in
@@ -274,30 +272,31 @@ function CreateBotSession({ open, onOpenChange, onCreated, workspaceId }: Create
       sharedWith={owner ? ownerName : null}
     />
   ) : (
-    <form className="flex flex-col gap-4" onSubmit={(e) => void submit(e)}>
+    <form className="flex flex-col gap-3" onSubmit={(e) => void submit(e)}>
       <NewBotLook
         look={look}
         name={trimmedName}
         disabled={sending}
         onEdit={() => setAt({ step: 'look', opened: look.made })}
         focusEdit={at.step === 'name' && at.returnTo === 'look'}
-      />
-      <div className="flex items-baseline gap-3 text-[0.8125rem] leading-relaxed" style={{ color: 'var(--color-text-secondary)' }}>
-        {learns ? (
-          <p className="min-w-0 flex-1">{t('bots:create.learnsSummary')}</p>
-        ) : (
-          <p className="line-clamp-2 min-w-0 flex-1" title={trimmedDescription}>{trimmedDescription}</p>
-        )}
-        <button
-          type="button"
-          className="shrink-0 rounded-sm underline underline-offset-4"
-          style={{ color: 'var(--color-text-primary)' }}
-          onClick={() => setAt({ step: 'describe' })}
-          disabled={sending}
-        >
-          {learns ? t('bots:create.writeOne') : t('bots:create.editDescription')}
-        </button>
-      </div>
+      >
+        <div className="flex w-full items-baseline gap-3 text-[0.8125rem] leading-relaxed" style={{ color: 'var(--color-text-secondary)' }}>
+          {learns ? (
+            <p className="min-w-0 flex-1">{t('bots:create.learnsSummary')}</p>
+          ) : (
+            <p className="line-clamp-2 min-w-0 flex-1" title={trimmedDescription}>{trimmedDescription}</p>
+          )}
+          <button
+            type="button"
+            className="shrink-0 rounded-sm underline underline-offset-4"
+            style={{ color: 'var(--color-text-primary)' }}
+            onClick={() => setAt({ step: 'describe' })}
+            disabled={sending}
+          >
+            {learns ? t('bots:create.writeOne') : t('bots:create.editDescription')}
+          </button>
+        </div>
+      </NewBotLook>
 
       {names.state.shown.length > 0 && (
         <NamePicks names={names} name={trimmedName} handle={field.handle} onPick={field.fill} />
@@ -356,24 +355,14 @@ function CreateBotSession({ open, onOpenChange, onCreated, workspaceId }: Create
         disabled={sending}
       />
 
-      {owner && (
-        <p data-testid="shared-bot-disclosure" className="rounded-lg border px-3 py-2.5 text-[0.8125rem] leading-relaxed" style={{ borderColor: 'var(--color-border-muted)', color: 'var(--color-text-secondary)' }}>
-          {t('bots:create.sharedDisclosure', { workspace: ownerName })}
-        </p>
-      )}
-
-      {formError && (
-        <p role="alert" className="text-[0.8125rem]" style={{ color: 'var(--color-loss)' }}>{formError}</p>
-      )}
-
-      <StickyFooter>
+      <DialogFooter message={formError}>
         <Button type="button" variant="ghost" onClick={() => setAt({ step: 'describe' })} disabled={sending}>
           {t('common.back')}
         </Button>
         <Button type="submit" disabled={!canCreate} aria-busy={sending}>
           {sending ? t('bots:create.creating') : t('bots:create.submit')}
         </Button>
-      </StickyFooter>
+      </DialogFooter>
     </form>
   );
 
@@ -393,7 +382,7 @@ function CreateBotSession({ open, onOpenChange, onCreated, workspaceId }: Create
         closeDisabled={busy}
         // The look page widens the dialog, so the studio takes the two
         // columns it has on the settings page and fits without scrolling.
-        className={cn(step === 'look' ? 'sm:max-w-3xl' : 'sm:max-w-lg', !isMobile && 'overflow-visible p-0')}
+        className={cn('not-data-sheet:overflow-visible not-data-sheet:p-0', step === 'look' ? 'sm:max-w-3xl' : 'sm:max-w-lg')}
         style={{ backgroundColor: DIALOG_FILL, borderColor: 'var(--color-shell-edge, var(--color-border-muted))' }}
         // Escape in an open picker, or in the note on names, closes that, not
         // the dialog; on the look or Customize page it is that page's Cancel,
@@ -409,10 +398,10 @@ function CreateBotSession({ open, onOpenChange, onCreated, workspaceId }: Create
       >
         <ComposerPopoverHost value={host}>
           {/* The body keeps its scrollbar's gutter while it fits too, so a
-              page long enough to scroll never shifts what is in it. */}
-          {isMobile ? body : (
-            <div className="grid max-h-[85vh] gap-4 overflow-y-auto rounded-[inherit] p-6 [scrollbar-gutter:stable] *:min-w-0">{body}</div>
-          )}
+              page long enough to scroll never shifts what is in it. A phone's
+              sheet scrolls itself, so there it is no box at all; one tree for
+              both, so a field being typed in outlives a change of width. */}
+          <div data-dialog-body="" className="not-in-data-sheet:grid not-in-data-sheet:max-h-[calc(100dvh-3rem)] not-in-data-sheet:gap-4 not-in-data-sheet:overflow-y-auto not-in-data-sheet:p-6 not-in-data-sheet:[scrollbar-gutter:stable] in-data-sheet:contents rounded-[inherit] *:min-w-0">{body}</div>
         </ComposerPopoverHost>
       </DialogContent>
     </Dialog>

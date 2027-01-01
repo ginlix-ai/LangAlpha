@@ -40,12 +40,6 @@ export function specName(t: Translate, offer: TierOffer, spec: ComputerSize): st
   return tier ? tierLabel(t, tier) : t('computers:computer.spec.custom', 'Custom');
 }
 
-/** A refusal of the size form, said beside its buttons: the form fills its
- *  panel, so a line more in the body would push it out of sight. */
-export function SizeRefusal({ id, children }: { id?: string; children: string }) {
-  return <p id={id} role="alert" className="spec-refusal">{children}</p>;
-}
-
 const twoDigits = createFormatter({ maximumSignificantDigits: 2 });
 const threeDigits = createFormatter({ maximumSignificantDigits: 3 });
 

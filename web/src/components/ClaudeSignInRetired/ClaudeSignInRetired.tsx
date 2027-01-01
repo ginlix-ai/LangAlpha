@@ -71,8 +71,7 @@ export default function ClaudeSignInRetired() {
       <Button
         type="button"
         variant="ghost"
-        size="icon"
-        className="tap-target h-8 w-8 shrink-0"
+        size="icon-compact"
         aria-label={t('claudeSignInRetired.dismiss')}
         onClick={() => updatePreferences.mutate(claudeSignInRetiredSeenPatch())}
       >

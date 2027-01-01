@@ -1,6 +1,7 @@
 import { Fragment, useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Search, X } from 'lucide-react';
+import { ListChecks, Search, X } from 'lucide-react';
+import { FoldArrow } from '@/components/ui/fold-arrow';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { TagBadge } from '@/components/mcp/McpPrimitives';
 import type {
@@ -77,6 +78,9 @@ export function ToolList({
 }) {
   const { t } = useTranslation();
   const [query, setQuery] = useState('');
+  // The boxes come with the choice to use them: a list read far more often
+  // than it is changed several at a time carries no column for that.
+  const [selecting, setSelecting] = useState(false);
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   // Counted from the last apply, so the bar can say what stayed put. Cleared
   // by any change to the selection, which is what the number was about.
@@ -94,8 +98,9 @@ export function ToolList({
     [movableAll, selected],
   );
 
+  const canSelect = !!onBulkPatch && !!renderControl && movableAll.length > 1;
   const selection: ToolListSelection | undefined =
-    onBulkPatch && renderControl
+    canSelect && selecting
       ? {
           selected,
           onToggle: (name) => {
@@ -140,10 +145,28 @@ export function ToolList({
 
   return (
     <div className="flex flex-col gap-2.5">
-      {/* Before the filter and the rows, because every row ends in a control
-          whose three words mean nothing until this has been read once. A list
-          with nothing movable draws no such control, so it gets no legend. */}
-      {renderControl && movableAll.length > 0 && <ToolPathLegend />}
+      {/* A list with nothing movable draws no control, so it has no words to
+          explain and nothing to pick. */}
+      {renderControl && movableAll.length > 0 && (
+        <div className="tool-list-top">
+          <ToolPathLegend />
+          {canSelect && (
+            <button
+              type="button"
+              className="list-controls-btn"
+              aria-pressed={selecting}
+              onClick={() => {
+                setSelecting(!selecting);
+                setSelected(new Set());
+                setSkipped(0);
+              }}
+            >
+              <ListChecks className="h-3.5 w-3.5" aria-hidden />
+              {selecting ? t('plugins:detail.bulkDone') : t('plugins:bulk.select')}
+            </button>
+          )}
+        </div>
+      )}
 
       {tools.length >= FILTER_FROM && (
         <ToolFilter value={query} onChange={setQuery} />
@@ -174,17 +197,6 @@ export function ToolList({
           >
             {t('plugins:detail.bulkSelectAll', { count: movableShown.length })}
           </button>
-          {/* What ticking a box is for, said before anything is ticked. Once
-              something is, the bar below carries the same sentence as an
-              action, and repeating it here would be twice on one screen. */}
-          {targets.length === 0 && (
-            <span
-              className="text-xs"
-              style={{ color: 'var(--color-text-quaternary)' }}
-            >
-              {t('plugins:detail.bulkSelectHint')}
-            </span>
-          )}
         </div>
       )}
 
@@ -234,6 +246,7 @@ export function ToolList({
  * What the three words at the end of every row mean, in what they cost the
  * user rather than in how they are wired. Prose in the reading order of the
  * segments, so the line and the control it explains line up left to right.
+ * Folded: it is read once, and the list under it every time.
  *
  * A legend rather than a tooltip per segment: the question is which of three
  * to pick, and an answer you can only reach one at a time by hovering is the
@@ -242,10 +255,11 @@ export function ToolList({
 function ToolPathLegend() {
   const { t } = useTranslation();
   return (
-    <div className="flex flex-col gap-1">
-      <p className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
+    <details className="tool-legend">
+      <summary>
         {t('plugins:detail.pathLegendTitle')}
-      </p>
+        <FoldArrow open="details" />
+      </summary>
       <dl className="grid grid-cols-[auto_1fr] gap-x-2 gap-y-0.5 text-xs">
         {BINDING_PATHS.map((path) => (
           <Fragment key={path.binding}>
@@ -258,7 +272,7 @@ function ToolPathLegend() {
           </Fragment>
         ))}
       </dl>
-    </div>
+    </details>
   );
 }
 

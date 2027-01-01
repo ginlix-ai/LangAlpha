@@ -47,11 +47,11 @@ export function ShareTopBarAction({ icon: Icon, label, onClick, disabled }: Shar
     <Button
       type="button"
       variant="outline"
-      size="sm"
+      size="compact"
       onClick={onClick}
       disabled={disabled}
       aria-label={label}
-      className="h-[30px] gap-1.5 px-2 text-xs sm:px-2.5"
+      className="px-2 text-xs sm:px-2.5"
     >
       <Icon className="h-3.5 w-3.5" />
       <span className="hidden sm:inline">{label}</span>
