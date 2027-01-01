@@ -556,12 +556,9 @@ def return_command_with_state_update(result: dict, tool_call_id: str) -> Command
     """Convert a subagent's final state into the parent-facing ToolMessage Command."""
     # Validate that the result contains a 'messages' key
     if "messages" not in result:
-        error_msg = (
-            "CompiledSubAgent must return a state containing a 'messages' key. "
-            "Custom StateGraphs used with CompiledSubAgent should include 'messages' "
-            "in their state schema to communicate results back to the main agent."
+        raise ValueError(
+            "The subagent ended with no state containing a 'messages' key."
         )
-        raise ValueError(error_msg)
 
     state_update = {
         k: v for k, v in result.items() if k not in _EXCLUDED_STATE_KEYS

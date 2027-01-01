@@ -388,7 +388,7 @@ async def aoffload_base64_content(
                 )
                 # Fall back to simple placeholder
                 if "pdf" in label:
-                    new_blocks.append({"type": "text", "text": f"[PDF: {label}]"})
+                    new_blocks.append({"type": "text", "text": f"[PDF: {label.removeprefix('pdf_')}]"})
                 else:
                     new_blocks.append({"type": "text", "text": "[Image]"})
                 msg_changed = True

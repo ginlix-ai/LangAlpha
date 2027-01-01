@@ -100,6 +100,7 @@ def create_grep_tool(backend: FilesystemBackend) -> BaseTool:
             output_mode selects.
         """
         search_path = path if path is not None else "."
+        output_mode = output_mode or "files_with_matches"
         try:
             # Validate regex pattern to prevent crashes from malformed patterns
             try:
@@ -176,12 +177,10 @@ def create_grep_tool(backend: FilesystemBackend) -> BaseTool:
                     if isinstance(entry, GrepLine):
                         entry = entry.at(lexical_path(entry.path))
                     result += f"{entry}\n"
-            elif output_mode == "count":
+            else:
                 result = f"Match counts for pattern '{pattern}':\n"
                 for file_path, count in results:
                     result += f"{lexical_path(file_path)}: {count}\n"
-            else:
-                result = str(results)
 
             logger.info(
                 "Grep completed successfully",

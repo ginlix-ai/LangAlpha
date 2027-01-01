@@ -270,6 +270,18 @@ async def test_run_subagent_graph_returns_command_with_final_text():
     assert cmd.update["scratch"] == "kept"
 
 
+def test_a_subagent_that_left_no_messages_is_reported():
+    from harness.agent.middleware.background_subagent.subagent import (
+        return_command_with_state_update,
+    )
+
+    with pytest.raises(ValueError) as refused:
+        return_command_with_state_update({"scratch": "kept"}, "tc-1")
+    assert str(refused.value) == (
+        "The subagent ended with no state containing a 'messages' key."
+    )
+
+
 def test_a_run_that_ends_on_refusals_hands_back_what_the_subagent_said():
     """The repeat guard ends a run on refused calls with no closing reply, so
     its last message is a refusal: the answer is the last thing the subagent
