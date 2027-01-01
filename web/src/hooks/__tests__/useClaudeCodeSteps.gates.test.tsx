@@ -6,6 +6,7 @@
  */
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { renderHook } from '@testing-library/react';
+import { isPlatformMode } from '@/config/hostMode';
 
 const h = vi.hoisted(() => ({
   providers: undefined as unknown,
@@ -68,12 +69,17 @@ describe('useClaudeCodeSteps: what the steps wait on', () => {
     h.custody = { mode: 'local', offered: ['stored'] };
     h.home = HOME;
     h.others = [];
-    h.quota = null;
+    h.quota = isPlatformMode ? { performance: null, max: null, always_on: null } : null;
     h.feature = { key: 'claude_code_runtime', gate: 'opt_in', enabled: false, set_by_organization: false };
   });
 
   it('applies once Home\'s provider and the account are read', () => {
     expect(status()).toBe('pending');
+  });
+
+  it('requires a quota response only on hosted deployments', () => {
+    h.quota = null;
+    expect(status()).toBe(isPlatformMode ? 'none' : 'pending');
   });
 
   it('offers no step where the providers could not be read, or name no entry for Home', () => {
