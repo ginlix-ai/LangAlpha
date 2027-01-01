@@ -8,6 +8,7 @@
  * /api/v1/workspaces/{id}/skills, mirroring workspace MCP servers.
  */
 import { api } from '@/api/client';
+import { uploadConfig } from './uploadConfig';
 
 export interface SkillInfo {
   name: string;
@@ -45,16 +46,6 @@ export interface SkillInfo {
   catalog_draft?: boolean;
   /** An own skill whose name a delivered catalog skill takes, so the agent gets that one instead. */
   shadowed_by_org?: boolean;
-}
-
-function uploadConfig(onProgress: ((percent: number) => void) | null) {
-  return {
-    onUploadProgress: onProgress
-      ? (e: { loaded: number; total?: number }) => {
-          if (e.total) onProgress(Math.round((e.loaded / e.total) * 100));
-        }
-      : undefined,
-  };
 }
 
 export async function getSkills(opts?: {

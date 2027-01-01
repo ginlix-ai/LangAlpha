@@ -21,7 +21,8 @@ import {
   DialogTitle,
   DialogDescription,
 } from '@/components/ui/dialog';
-import { buildGroups, domainFromUrl, queryText, type SourceRowData, type SourceGroup } from '../utils/sourceGroups';
+import { buildGroups, queryText, type SourceRowData, type SourceGroup } from '../utils/sourceGroups';
+import { hostOf } from './charts/cardReaders';
 import { countDedupedSources, type ProvenanceRecord } from '@/types/chat';
 import type { ProvenanceSourceType } from '@/types/sse';
 import { formatBytes, formatCredits, formatTimestamp } from '@/lib/format';
@@ -95,7 +96,7 @@ function SourceThumb({
   record: ProvenanceRecord;
   size?: number;
 }): React.ReactElement {
-  const domain = URL_SOURCE_TYPES.has(record.source_type) ? domainFromUrl(record.identifier) : record.site;
+  const domain = URL_SOURCE_TYPES.has(record.source_type) ? hostOf(record.identifier) : record.site;
   // Inner glyph tracks the tile so the larger dialog tile doesn't look hollow;
   // row/deck thumbs (≤28) keep their original 14px icon.
   const inner = size <= 28 ? 14 : Math.round(size * 0.5);
@@ -498,7 +499,7 @@ function SourceRow({
   const frontLabel = isWebSearch
     ? queryText(record) || t('chatView:chat.sources.groups.web_search')
     : isWebFetch
-      ? domainFromUrl(record.identifier) || title
+      ? hostOf(record.identifier) || title
       : title;
 
   return (
@@ -601,7 +602,7 @@ function SourceDeck({
         // a page's fetch prompt still shows even though the path is the title.
         const cardLabel =
           variant === 'query'
-            ? domainFromUrl(r.identifier)
+            ? hostOf(r.identifier)
             : variant === 'domain'
               ? (argsSummary(r.args, URL_REDUNDANT_ARGS) ?? '')
               : (argsSummary(r.args) ?? kind);

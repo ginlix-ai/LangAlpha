@@ -21,10 +21,7 @@ export const WORKSPACE_NAME_MAX_LENGTH = 80;
  * two and a field using it stops at 40 emoji the server would take 80 of.
  */
 export function clampWorkspaceName(value: string): string {
-  const chars = Array.from(value);
-  return chars.length > WORKSPACE_NAME_MAX_LENGTH
-    ? chars.slice(0, WORKSPACE_NAME_MAX_LENGTH).join('')
-    : value;
+  return Array.from(value).slice(0, WORKSPACE_NAME_MAX_LENGTH).join('');
 }
 
 /**

@@ -3,6 +3,7 @@ import type { TFunction } from 'i18next';
 import i18n from '@/i18n';
 import { toast } from '@/components/ui/use-toast';
 import { authSessionCheck, registerAuthReset } from '@/lib/authResets';
+import { createEmitter } from '@/lib/emitter';
 import { holdReload } from '@/lib/reloadHolds';
 import { DownloadProgress, DownloadStarted } from '../components/filePanel/DownloadProgress';
 import type { ReadFrom } from './api/readFrom';
@@ -23,7 +24,7 @@ const AWAY_NOTICE_MS = 8000;
 
 const inFlight = new Map<string, Promise<boolean>>();
 const started = new Map<string, ReturnType<typeof setTimeout>>();
-const listeners = new Set<() => void>();
+const { emit: notify, subscribe } = createEmitter();
 // Each running save's notice teardown. A save can stall past sign-out, and its
 // pending timer would otherwise open a notice naming the previous account's file.
 const notices = new Set<() => void>();
@@ -39,17 +40,6 @@ registerAuthReset(() => {
   notices.clear();
   notify();
 });
-
-function notify() {
-  listeners.forEach((listener) => listener());
-}
-
-function subscribe(listener: () => void) {
-  listeners.add(listener);
-  return () => {
-    listeners.delete(listener);
-  };
-}
 
 export function workspaceDownloadKey(workspaceId: string, filePath: string): string {
   return `${workspaceId}:${filePath}`;

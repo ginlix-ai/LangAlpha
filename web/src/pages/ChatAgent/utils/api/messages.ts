@@ -558,14 +558,13 @@ export function getAgentMessageLiveness(messageId: string): Promise<AgentMessage
 type LivenessWaiter = { resolve: (row: AgentMessageLiveness | null) => void; reject: (error: unknown) => void };
 const livenessAsks = new Map<string, LivenessWaiter[]>();
 let livenessFlush: ReturnType<typeof setTimeout> | null = null;
-const LIVENESS_IDS_PER_CALL = 100;
 
 function flushLivenessAsks(): void {
   livenessFlush = null;
   const asks = [...livenessAsks];
   livenessAsks.clear();
-  for (let i = 0; i < asks.length; i += LIVENESS_IDS_PER_CALL) {
-    const batch = asks.slice(i, i + LIVENESS_IDS_PER_CALL);
+  for (let i = 0; i < asks.length; i += LIVENESS_IDS_PER_REQUEST) {
+    const batch = asks.slice(i, i + LIVENESS_IDS_PER_REQUEST);
     // Bounded, as the cancel call is: the client sets no timeout of its own,
     // and a slip's Open waits on this read before it goes.
     api.get('/api/v1/threads/dispatches/liveness', { params: { messages: batch.map(([id]) => id).join(',') }, timeout: 5000 })

@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import * as z from 'zod/mini';
+import { createEmitter } from '@/lib/emitter';
 import { readSavedJson } from '@/lib/savedJson';
 
 /**
@@ -78,7 +79,7 @@ const savedSchema = z.pipe(
 
 let _prefs: NavDisplayPrefs =
   readSavedJson(() => localStorage.getItem(STORAGE_KEY), savedSchema) ?? { ...NAV_PREFS_DEFAULTS };
-const _listeners = new Set<() => void>();
+const _changes = createEmitter();
 
 export function getNavPrefs(): NavDisplayPrefs {
   return _prefs;
@@ -91,7 +92,7 @@ export function setNavPrefs(update: Partial<NavDisplayPrefs>): void {
   } catch {
     // Storage unavailable (private mode) — prefs still apply for the session.
   }
-  _listeners.forEach((fn) => fn());
+  _changes.emit();
 }
 
 export function resetNavPrefs(): void {
@@ -101,20 +102,15 @@ export function resetNavPrefs(): void {
   } catch {
     // ignore
   }
-  _listeners.forEach((fn) => fn());
-}
-
-function subscribe(fn: () => void): () => void {
-  _listeners.add(fn);
-  return () => _listeners.delete(fn);
+  _changes.emit();
 }
 
 export function useNavPrefs(): NavDisplayPrefs {
-  return useSyncExternalStore(subscribe, getNavPrefs);
+  return useSyncExternalStore(_changes.subscribe, getNavPrefs);
 }
 
 export function useSectionFolded(section: NavSectionName): boolean {
-  return useSyncExternalStore(subscribe, () => _prefs.foldedSections.includes(section));
+  return useSyncExternalStore(_changes.subscribe, () => _prefs.foldedSections.includes(section));
 }
 
 export function setSectionFolded(section: NavSectionName, folded: boolean): void {

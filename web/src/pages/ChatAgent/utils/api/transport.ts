@@ -34,13 +34,7 @@ export function parseRunIdFromContentLocation(
   if (!contentLocation) return null;
   const qIdx = contentLocation.indexOf('?');
   if (qIdx === -1) return null;
-  try {
-    const params = new URLSearchParams(contentLocation.slice(qIdx + 1));
-    const runId = params.get('run_id');
-    return runId && runId.length > 0 ? runId : null;
-  } catch {
-    return null;
-  }
+  return new URLSearchParams(contentLocation.slice(qIdx + 1)).get('run_id') || null;
 }
 
 /**
@@ -116,13 +110,7 @@ export async function streamFetch(
   // so the run_id can be latched before the first `metadata` event arrives.
   // Closes the reconnect race window between "clear stale run_id" and "new
   // turn's first metadata frame" (see useChatMessages.resumeWithHitlResponse).
-  if (onHeaders) {
-    try {
-      onHeaders(contentLocation);
-    } catch (e) {
-      console.warn('[api] onHeaders callback threw', e);
-    }
-  }
+  onHeaders?.(contentLocation);
   if (!res.ok) {
     // Handle 429 (rate limit) with structured detail
     if (res.status === 429) {

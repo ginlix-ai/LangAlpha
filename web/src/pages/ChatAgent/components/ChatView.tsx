@@ -59,7 +59,6 @@ import {
   routeStopAction,
   compactionErrorCode,
   isUserStoppedCompaction,
-  shouldClearCompactingFlag,
   isManualCompactionInFlight,
 } from '../utils/compactionControl';
 import './FilePanel.css';
@@ -1091,7 +1090,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
     // Snapshot the generation BEFORE the await so a superseded compaction's late
     // settlement leaves the active one's isCompacting flag alone (RT#2).
     const clearIfCurrent = (myGeneration: number) => {
-      if (shouldClearCompactingFlag(myGeneration, compactionGenerationRef.current)) {
+      if (myGeneration === compactionGenerationRef.current) {
         setIsCompacting(false);
       }
     };

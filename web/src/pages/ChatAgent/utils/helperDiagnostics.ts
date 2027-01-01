@@ -30,12 +30,6 @@ export interface CollectOptions {
 const POLL_INTERVAL_MS = 1000;
 const POLL_TIMEOUT_MS = 30_000;
 
-/** This ask's report. Every ask has an id of its own, so a report carrying it answers no other. */
-export function isAnswer(report: HelperDiagnostics, id: string): boolean {
-  // A report the helper sent without an id can't be shown to answer this ask.
-  return report.id === id;
-}
-
 /**
  * Ask, then read until this ask's report is there. A 404 is no report yet;
  * any other refusal ends it, as does the ask's own (a 409 says the machine
@@ -64,7 +58,9 @@ export async function collectDiagnostics(computerId: string, options: CollectOpt
       await delay(interval, stop.signal);
       try {
         const report = await read(computerId, { signal: stop.signal });
-        if (isAnswer(report, id)) return report;
+        // Every ask has an id of its own, and a report the helper sent without
+        // one can't be shown to answer this ask.
+        if (report.id === id) return report;
       } catch (err) {
         if (stop.signal.aborted || apiErrorStatus(err) !== 404) throw err;
       }

@@ -175,11 +175,9 @@ export function parseResultPreview(
   const salvaged = salvageTruncatedObject(body);
   if (!salvaged) return null;
 
-  const entries = Object.entries(salvaged);
-  if (entries.length === 0) return null;
   // The disclosure shows what actually arrived, marker and all, rather than a
   // re-serialized copy of the recovered prefix.
-  return { entries, raw: content, truncated: true };
+  return { entries: Object.entries(salvaged), raw: content, truncated: true };
 }
 
 /** `total_revenue` → `Total revenue`; `marketCap` → `Market Cap`; `EPS` → `EPS`. */
