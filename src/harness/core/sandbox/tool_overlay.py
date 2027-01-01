@@ -83,20 +83,6 @@ def doc_name(tool_name: str, untrusted: bool) -> str:
     return tool_name
 
 
-def union_ledger_holds(ledger: dict, claim: str) -> bool:
-    """Whether a workspace already has a view of the computer's union.
-
-    The claim is the only per-workspace fact on the computer; the asset
-    manifest carries none, which is why a workspace joining a computer whose
-    union is already current needs this to know it still owes itself an
-    overlay.
-    """
-    claims = ledger.get("claims") or {}
-    return any(
-        isinstance(holders, list) and claim in holders for holders in claims.values()
-    )
-
-
 async def read_union_ledger(sandbox: "Sandbox", layout: SandboxLayout) -> dict:
     """Only a missing ledger means there is no previous publication.
 

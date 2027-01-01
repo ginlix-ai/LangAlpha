@@ -307,10 +307,6 @@ async def _reconnect(
         f"total={total:.0f}ms ({phases})"
     )
 
-    # SKIP: _setup_workspace() - directories already exist
-    # SKIP: _upload_mcp_server_files() - files already uploaded
-    # SKIP: _install_tool_modules() - tool modules already installed
-
     # Before the MCP servers start, which read their keys from it; a daemon
     # already running holds the old env, so a change replaces it.
     env_changed = await sandbox.converge_env()
