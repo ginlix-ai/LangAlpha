@@ -25,13 +25,6 @@ from harness.core.paths import LEGACY_ROOT_TOOLS_DIR, SandboxLayout, WorkspaceLa
 
 logger = structlog.get_logger(__name__)
 
-TOOL_SUMMARY_TEMPLATE = """
-{server_name}:
-{tools}
-"""
-
-TOOL_ITEM_TEMPLATE = "  - {tool_name}({parameters}) -> {return_type}: {description}"
-
 # Hard caps for untrusted (source 'user') server-level text
 # rendered into the prompt. Match the API write-time caps so a user can't
 # balloon the prompt.
@@ -180,12 +173,10 @@ def format_tool_summary(
         return _format_tool_summary_per_server(tools_by_server, server_configs or {}, mode)
 
     # Fallback to global mode when no server configs
-    if mode == "summary":
-        return _format_tool_summary_brief(tools_by_server, server_configs)
     if mode == "detailed":
-        return _format_tool_summary_detailed(tools_by_server, server_configs)
+        return _format_tool_summary_detailed(tools_by_server)
     # Default to summary for unknown modes
-    return _format_tool_summary_brief(tools_by_server, server_configs)
+    return _format_tool_summary_brief(tools_by_server)
 
 
 def _format_tool_summary_per_server(
@@ -363,25 +354,21 @@ def _format_server_compact(server_name: str, tools: list, config: Any) -> list[s
         if not name:
             continue
         params = tool.get("parameters") or {}
-        if isinstance(params, list):
-            # Older callers supply just a list of names.
-            args = [_safe_param_name(p, workspace=workspace) for p in params]
-        else:
-            args = []
-            # Registry snapshots have already resolved collisions in wire order.
-            if "server_name" not in tool:
-                params = prompt_parameters(params)
-            for arg, info in params.items():
-                domains = choices.setdefault(arg, {})
-                domains.setdefault(_compact_choices(info), []).append(name)
-                for rule in _choice_restrictions(info, params):
-                    restrictions.append(f"{name}.{arg} {rule}")
-                hint = base_annotation(info, max_values=0)
-                if hint.startswith(("list", "dict")):
-                    arg += f": {hint}"
-                if not info.get("required"):
-                    arg += f"={info.get('default')!r}"
-                args.append(_safe_param_text(arg, workspace=workspace))
+        args = []
+        # Registry snapshots have already resolved collisions in wire order.
+        if "server_name" not in tool:
+            params = prompt_parameters(params)
+        for arg, info in params.items():
+            domains = choices.setdefault(arg, {})
+            domains.setdefault(_compact_choices(info), []).append(name)
+            for rule in _choice_restrictions(info, params):
+                restrictions.append(f"{name}.{arg} {rule}")
+            hint = base_annotation(info, max_values=0)
+            if hint.startswith(("list", "dict")):
+                arg += f": {hint}"
+            if not info.get("required"):
+                arg += f"={info.get('default')!r}"
+            args.append(_safe_param_text(arg, workspace=workspace))
         shape = tool.get("data_shape")
         suffix = f" → {_safe_param_text(shape, workspace=workspace)}" if shape else ""
         lines.append(f"- {name}({', '.join(args)}){suffix}")
@@ -415,24 +402,20 @@ def _format_server_detailed(server_name: str, tools: list, config: Any) -> list:
 
         # Add parameters
         if tool.get("parameters"):
-            params = tool["parameters"]
-            if isinstance(params, list):
-                tool_line += ", ".join(params)
-            elif isinstance(params, dict):
-                param_strs = []
-                for pname, pinfo in params.items():
-                    safe_name = _safe_param_name(pname, workspace=workspace)
-                    safe_type = _safe_param_text(
-                        pinfo.get("type", "any"), workspace=workspace
+            param_strs = []
+            for pname, pinfo in tool["parameters"].items():
+                safe_name = _safe_param_name(pname, workspace=workspace)
+                safe_type = _safe_param_text(
+                    pinfo.get("type", "any"), workspace=workspace
+                )
+                if pinfo.get("required", False):
+                    param_strs.append(f"{safe_name}: {safe_type}")
+                else:
+                    safe_default = _safe_param_text(
+                        pinfo.get("default", "None"), workspace=workspace
                     )
-                    if pinfo.get("required", False):
-                        param_strs.append(f"{safe_name}: {safe_type}")
-                    else:
-                        safe_default = _safe_param_text(
-                            pinfo.get("default", "None"), workspace=workspace
-                        )
-                        param_strs.append(f"{safe_name}: {safe_type} = {safe_default}")
-                tool_line += ", ".join(param_strs)
+                    param_strs.append(f"{safe_name}: {safe_type} = {safe_default}")
+            tool_line += ", ".join(param_strs)
 
         tool_line += ")"
 
@@ -453,20 +436,11 @@ def _format_server_detailed(server_name: str, tools: list, config: Any) -> list:
     return lines
 
 
-def _format_tool_summary_brief(
-    tools_by_server: dict,
-    server_configs: dict | None = None,
-) -> str:
-    """Format brief tool summary (server names, descriptions, and module locations).
+def _format_tool_summary_brief(tools_by_server: dict) -> str:
+    """Format brief tool summary (server names and module locations), for a
+    registry read without server configs.
 
     This is the recommended mode for token efficiency.
-
-    Args:
-        tools_by_server: Dictionary mapping server names to lists of tool info dicts
-        server_configs: Optional dict mapping server names to MCPServerConfig objects
-
-    Returns:
-        Formatted string for prompt
     """
     lines = []
 
@@ -474,19 +448,7 @@ def _format_tool_summary_brief(
         tool_count = len(tools)
         tools_word = "tool" if tool_count == 1 else "tools"
 
-        # Get server config for description/instruction
-        config = server_configs.get(server_name) if server_configs else None
-
-        # Server header with description
-        if config and config.description:
-            lines.append(f"\n{server_name}: {config.description}")
-        else:
-            lines.append(f"\n{server_name}:")
-
-        # Add instruction if available
-        if config and config.instruction:
-            lines.append(f"  Instructions: {config.instruction}")
-
+        lines.append(f"\n{server_name}:")
         lines.append(f"  - Module: {WorkspaceLayout.TOOLS_DIR}/{server_name}.py")
         lines.append(f"  - Tools: {tool_count} {tools_word} available")
         lines.append(f"  - Import: from tools.{server_name} import <tool_name>")
@@ -500,80 +462,14 @@ def _format_tool_summary_brief(
     return "\n".join(lines)
 
 
-def _format_tool_summary_detailed(
-    tools_by_server: dict,
-    server_configs: dict | None = None,
-) -> str:
-    """Format detailed tool summary (full tool signatures and descriptions).
-
-    Args:
-        tools_by_server: Dictionary mapping server names to lists of tool info dicts
-        server_configs: Optional dict mapping server names to MCPServerConfig objects
-
-    Returns:
-        Formatted string for prompt
-    """
+def _format_tool_summary_detailed(tools_by_server: dict) -> str:
+    """Format detailed tool summary (full tool signatures and descriptions),
+    for a registry read without server configs."""
     lines = []
 
     for server_name, tools in tools_by_server.items():
-        # Get server config for description/instruction
-        config = server_configs.get(server_name) if server_configs else None
-
-        # Server header with description
-        if config and config.description:
-            lines.append(f"\n{server_name}: {config.description}")
-        else:
-            lines.append(f"\n{server_name}:")
-
-        # Add instruction if available
-        if config and config.instruction:
-            lines.append(f"  Instructions: {config.instruction}")
-
-        lines.append(f"  Module: {WorkspaceLayout.TOOLS_DIR}/{server_name}.py")
-        lines.append("  Available tools:")
-
-        workspace = _is_workspace_source(config)
-        for tool in tools:
-            tool_line = f"    - {_safe_tool_name(tool['name'], workspace=workspace)}("
-
-            # Add parameters
-            if tool.get("parameters"):
-                params = tool["parameters"]
-                if isinstance(params, list):
-                    tool_line += ", ".join(params)
-                elif isinstance(params, dict):
-                    param_strs = []
-                    for pname, pinfo in params.items():
-                        safe_name = _safe_param_name(pname, workspace=workspace)
-                        safe_type = _safe_param_text(
-                            pinfo.get("type", "any"), workspace=workspace
-                        )
-                        if pinfo.get("required", False):
-                            param_strs.append(f"{safe_name}: {safe_type}")
-                        else:
-                            safe_default = _safe_param_text(
-                                pinfo.get("default", "None"), workspace=workspace
-                            )
-                            param_strs.append(
-                                f"{safe_name}: {safe_type} = {safe_default}"
-                            )
-                    tool_line += ", ".join(param_strs)
-
-            tool_line += ")"
-
-            # Add return type
-            if tool.get("return_type"):
-                tool_line += (
-                    f" -> {_safe_param_text(tool['return_type'], workspace=workspace)}"
-                )
-
-            # Add description
-            if tool.get("description"):
-                tool_line += (
-                    f": {_safe_param_text(tool['description'], workspace=workspace)}"
-                )
-
-            lines.append(tool_line)
+        header, *listing = _format_server_detailed(server_name, tools, None)
+        lines += [header, f"  Module: {WorkspaceLayout.TOOLS_DIR}/{server_name}.py", *listing]
 
     if not lines:
         return "\nNo MCP servers configured."
@@ -758,14 +654,7 @@ def format_subagent_summary(subagents: list[dict]) -> str:
         tools = subagent.get("tools", [])
 
         # Format tool names
-        tool_names = []
-        for tool in tools:
-            if hasattr(tool, "name"):
-                tool_names.append(tool.name)
-            elif isinstance(tool, str):
-                tool_names.append(tool)
-            else:
-                tool_names.append(str(tool))
+        tool_names = [tool.name if hasattr(tool, "name") else str(tool) for tool in tools]
 
         # Build subagent entry
         lines.append(f"- **{name}**: {description}")
