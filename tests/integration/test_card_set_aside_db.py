@@ -17,6 +17,9 @@ from unittest.mock import AsyncMock, patch
 import pytest
 import pytest_asyncio
 
+from tests.integration.thread_fixtures import app_rows as _app_rows
+from tests.integration.thread_fixtures import start_agent_run as _run
+
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio(loop_scope="session")]
 
 MAX = 5
@@ -25,7 +28,6 @@ _POST = "src.server.services.report_back.notify_turn.post_notification_turn"
 
 @pytest_asyncio.fixture(loop_scope="session")
 async def thread(seed_workspace, patched_get_db_connection, monkeypatch):
-    from tests.integration.test_report_back_park_db import _app_rows
     from src.server.database.conversation import create_thread
 
     thread_id = str(uuid.uuid4())
@@ -46,19 +48,6 @@ async def thread(seed_workspace, patched_get_db_connection, monkeypatch):
         user_id=seed_workspace["user_id"],
         workspace_id=str(seed_workspace["workspace_id"]),
     )
-
-
-async def _run(thread) -> str:
-    from src.server.database.runs.lifecycle import start_run
-
-    run_id = str(uuid.uuid4())
-    await start_run(
-        run_id=run_id,
-        thread_id=thread.id,
-        request_key=str(uuid.uuid4()),
-        metadata={"msg_type": "agent", "user_id": thread.user_id},
-    )
-    return run_id
 
 
 async def _pause(thread, run_id: str, reason: str | None = "user_question") -> None:
