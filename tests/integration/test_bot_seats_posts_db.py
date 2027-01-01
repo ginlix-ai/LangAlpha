@@ -1184,18 +1184,7 @@ async def test_a_call_stays_open_until_its_closing_words_are_posted(
     await seats.seat_bot(MAYA, s.mira, s.ws)
     call = (await service.post_as_member(MAYA, s.shared, _post("@mira margins?", s.mira))).post
     async with patched_get_db_connection() as conn:
-        cur = await conn.execute(
-            "INSERT INTO conversation_responses"
-            " (conversation_thread_id, turn_index, status, created_at)"
-            " VALUES (%s, 0, 'in_progress', NOW()) RETURNING conversation_response_id::text AS id",
-            (conversation,),
-        )
-        run = (await cur.fetchone())["id"]
-        await conn.execute(
-            "UPDATE conversation_responses SET status = 'completed'"
-            " WHERE conversation_response_id = %s",
-            (run,),
-        )
+        run = await _turn_run(conn, conversation, 0, "completed")
         await conn.execute(
             "UPDATE hook_outbox SET status = 'done',"
             " payload = payload || jsonb_build_object('dispatched_run_id', %s::text)"

@@ -28,18 +28,11 @@ from tests.integration.drive_helpers import (  # noqa: F401
     save_text,
     space,
 )
+from tests.integration.test_chart_comment_records_db import _thread
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio(loop_scope="session")]
 
 ANCHOR = {"kind": "block", "lines": "1", "quote": "hello"}
-
-
-async def _thread(workspace_id: str) -> str:
-    from src.server.database.conversation.threads_write import create_thread
-
-    thread_id = str(uuid.uuid4())
-    await create_thread(thread_id, workspace_id, "completed")
-    return thread_id
 
 
 async def _setup(space):

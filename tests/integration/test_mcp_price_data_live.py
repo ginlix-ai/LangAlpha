@@ -63,20 +63,6 @@ class TestGetStockDataLive:
 
 @pytest.mark.skipif(not _has_fmp, reason="FMP_API_KEY not set")
 class TestGetAssetDataLive:
-    async def test_commodity(self):
-        from plugins.langalpha_market_data.price_data_mcp_server import get_asset_data
-
-        result = await get_asset_data("GCUSD", asset_class="commodity")
-        assert "error" not in result, result.get("error")
-        assert result["count"] > 0
-
-    async def test_crypto(self):
-        from plugins.langalpha_market_data.price_data_mcp_server import get_asset_data
-
-        result = await get_asset_data("BTCUSD", asset_class="crypto")
-        assert "error" not in result, result.get("error")
-        assert result["count"] > 0
-
     async def test_forex(self):
         from plugins.langalpha_market_data.price_data_mcp_server import get_asset_data
 

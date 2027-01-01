@@ -581,14 +581,18 @@ async def _stop(computer_id):
     await update_computer_status(computer_id, "stopped")
 
 
-async def _age_runs(pool, computer_id, days):
+async def _age_runs_minutes(pool, computer_id, minutes):
+    """Move the computer's runs, and what was answered of them, into the past."""
     await _raw(
         pool,
-        "UPDATE computer_runs SET started_at = started_at - make_interval(days => %s),"
-        " ended_at = ended_at - make_interval(days => %s),"
-        " allocation_checked_at = allocation_checked_at - make_interval(days => %s)"
-        " WHERE computer_id = %s",
-        days, days, days, computer_id,
+        "UPDATE computer_runs SET "
+        + ", ".join(
+            f"{c} = {c} - make_interval(mins => %s)"
+            for c in ("started_at", "ended_at", "first_ended_at", "seen_down_at",
+                      "allocation_checked_at")
+        )
+        + " WHERE computer_id = %s",
+        *([minutes] * 5), computer_id,
     )
 
 
@@ -622,7 +626,7 @@ async def test_a_restart_after_the_archive_holds_the_disk_only_until_it(
     await _answer(
         "daytona", "sb-1", _alloc("stopped", archive_after_s=86400)
     )
-    await _age_runs(test_db_pool, computer_id, 30)
+    await _age_runs_minutes(test_db_pool, computer_id, 30 * 24 * 60)
     await update_computer_status(computer_id, "running")
 
     await runs_db.settle_holds()
@@ -637,7 +641,7 @@ async def test_a_hold_waits_for_the_archive_moment_until_the_provider_is_asked(
     computer_id = await _computer(seed_user)
     await update_computer_status(computer_id, "running")
     await _stop(computer_id)
-    await _age_runs(test_db_pool, computer_id, 30)
+    await _age_runs_minutes(test_db_pool, computer_id, 30 * 24 * 60)
     await update_computer_status(computer_id, "running")
 
     first, _second = await _runs(test_db_pool, computer_id)
@@ -658,7 +662,7 @@ async def test_the_sweep_settles_a_hold_once_the_archive_interval_has_passed(
     await _answer("daytona", "sb-1", _alloc("stopped"))
     assert await runs_db.settle_holds() == 0
 
-    await _age_runs(test_db_pool, computer_id, 8)
+    await _age_runs_minutes(test_db_pool, computer_id, 8 * 24 * 60)
     assert await runs_db.settle_holds() == 1
     [run] = await _runs(test_db_pool, computer_id)
     assert run["held_end"] == "archived"
@@ -713,7 +717,7 @@ async def test_a_gone_sandbox_keeps_the_tiers_size_and_ends_its_hold(
     with patch.object(transitions, "resolve_spec", return_value=(1.0, 2.0, 5.0)):
         await update_computer_status(computer_id, "running")
     await _stop(computer_id)
-    await _age_runs(test_db_pool, computer_id, 30)
+    await _age_runs_minutes(test_db_pool, computer_id, 30 * 24 * 60)
 
     await _gone(
         "daytona", "sb-1", archive_after_s=7 * 86400
@@ -751,12 +755,10 @@ async def test_the_sweep_asks_about_unsized_and_still_held_sandboxes_only(
         "daytona", "sb-sized", _alloc("running", archive_after_s=None)
     )
 
-    due = await runs_db.get_sandboxes_due_allocation(
-        kinds=["daytona"], size_every_seconds=240, held_every_seconds=3600, limit=50
-    )
+    due = await _due()
 
-    assert {row["provider_sandbox_id"] for row in due} >= {"sb-held"}
-    assert "sb-sized" not in {row["provider_sandbox_id"] for row in due}
+    assert due >= {"sb-held"}
+    assert "sb-sized" not in due
 
 
 async def test_a_stop_the_provider_never_finished_runs_until_a_check_finds_it_down(
@@ -769,10 +771,7 @@ async def test_a_stop_the_provider_never_finished_runs_until_a_check_finds_it_do
     [stopped] = await _runs(test_db_pool, computer_id)
 
     # Closed after its last check, so the sweep asks at once.
-    due = await runs_db.get_sandboxes_due_allocation(
-        kinds=["daytona"], size_every_seconds=240, held_every_seconds=3600, limit=50
-    )
-    assert "sb-1" in {row["provider_sandbox_id"] for row in due}
+    assert "sb-1" in await _due()
 
     await asyncio.sleep(0.05)
     await _answer("daytona", "sb-1", _alloc("stopping"))
@@ -786,18 +785,12 @@ async def test_a_stop_the_provider_never_finished_runs_until_a_check_finds_it_do
         " WHERE computer_id = %s",
         computer_id,
     )
-    due = await runs_db.get_sandboxes_due_allocation(
-        kinds=["daytona"], size_every_seconds=240, held_every_seconds=3600, limit=50
-    )
-    assert "sb-1" in {row["provider_sandbox_id"] for row in due}
+    assert "sb-1" in await _due()
 
     await _answer("daytona", "sb-1", _alloc("stopped"))
     [down] = await _runs(test_db_pool, computer_id)
     assert down["ended_at"] == still_up["ended_at"]
-    due = await runs_db.get_sandboxes_due_allocation(
-        kinds=["daytona"], size_every_seconds=240, held_every_seconds=3600, limit=50
-    )
-    assert "sb-1" not in {row["provider_sandbox_id"] for row in due}
+    assert "sb-1" not in await _due()
 
 
 async def test_a_hold_whose_archive_moment_is_unknown_settles_once_asked(
@@ -850,10 +843,7 @@ async def test_a_later_answer_completes_a_size_the_provider_left_out(
         " WHERE computer_id = %s",
         computer_id,
     )
-    due = await runs_db.get_sandboxes_due_allocation(
-        kinds=["e2b"], size_every_seconds=240, held_every_seconds=3600, limit=50
-    )
-    assert "e2b-1" in {row["provider_sandbox_id"] for row in due}
+    assert "e2b-1" in await _due("e2b")
 
     await _answer(
         "e2b", "e2b-1", SandboxAllocation(
@@ -910,7 +900,7 @@ async def test_no_archive_ends_a_hold_until_a_check_finds_the_sandbox_down(
     await update_computer_status(computer_id, "running")
     await _answer("daytona", "sb-1", _alloc("running"))
     await _stop(computer_id)
-    await _age_runs(test_db_pool, computer_id, 8)
+    await _age_runs_minutes(test_db_pool, computer_id, 8 * 24 * 60)
 
     # The stop may never have finished: neither the archive moment nor a
     # check that failed ends the hold.
@@ -996,7 +986,7 @@ async def test_a_gone_vm_keeps_holding_its_disk_with_no_archive(
     await update_computer_status(computer_id, "running")
     await _stop(computer_id)
     await _answer("daytona", "sb-1", _alloc("stopped", archive_after_s=None))
-    await _age_runs(test_db_pool, computer_id, 30)
+    await _age_runs_minutes(test_db_pool, computer_id, 30 * 24 * 60)
 
     await _gone("daytona", "sb-1", archive_after_s=7 * 86400)
 
@@ -1012,7 +1002,7 @@ async def test_a_sandbox_found_up_as_its_computer_starts_confirms_no_stop(
     await update_computer_status(computer_id, "running")
     await _answer("daytona", "sb-1", _alloc("running"))
     await _stop(computer_id)
-    await _age_runs(test_db_pool, computer_id, 8)
+    await _age_runs_minutes(test_db_pool, computer_id, 8 * 24 * 60)
 
     # A start claim keeps the run from stretching; the stop is still unknown.
     assert await try_claim_computer_for_start(computer_id, from_status="stopped")
@@ -1098,21 +1088,6 @@ async def _started_earlier(pool, computer_id, minutes):
         "UPDATE computer_runs SET started_at = NOW() - make_interval(mins => %s)"
         " WHERE computer_id = %s AND ended_at IS NULL",
         minutes, computer_id,
-    )
-
-
-async def _age_runs_minutes(pool, computer_id, minutes):
-    """Move the computer's runs, and what was answered of them, into the past."""
-    await _raw(
-        pool,
-        "UPDATE computer_runs SET "
-        + ", ".join(
-            f"{c} = {c} - make_interval(mins => %s)"
-            for c in ("started_at", "ended_at", "first_ended_at", "seen_down_at",
-                      "allocation_checked_at")
-        )
-        + " WHERE computer_id = %s",
-        *([minutes] * 5), computer_id,
     )
 
 

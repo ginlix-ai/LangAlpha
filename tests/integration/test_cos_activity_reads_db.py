@@ -100,7 +100,7 @@ class TestRecentThreadsForUser:
 
         oldest = await _thread(db, ws_id, 0, age_seconds=300)
         middle = await _thread(db, ws_id, 1, age_seconds=60)
-        archived = await _thread(db, ws_id, 2, age_seconds=30, archived=True)
+        await _thread(db, ws_id, 2, age_seconds=30, archived=True)
         excluded = await _thread(db, ws_id, 3, age_seconds=10)
         newest = await _thread(db, ws_id, 4, age_seconds=0)
 
@@ -113,7 +113,6 @@ class TestRecentThreadsForUser:
             middle,
             oldest,
         ]
-        assert archived not in [str(r["conversation_thread_id"]) for r in rows]
         assert rows[0]["workspace_name"] == seed_workspace["name"]
 
     async def test_excludes_automation_origin_other_user_and_deleted_workspace(
@@ -305,7 +304,7 @@ class TestListSettledSince:
         )
         aid = str(auto["automation_id"])
 
-        too_early = await _execution(
+        await _execution(
             db, aid, status="completed", completed_at=since - timedelta(minutes=1)
         )
         completed = await _execution(
@@ -317,7 +316,7 @@ class TestListSettledSince:
         timed_out = await _execution(
             db, aid, status="timeout", completed_at=since + timedelta(minutes=3)
         )
-        still_running = await _execution(db, aid, status="running")
+        await _execution(db, aid, status="running")
 
         other_user = await create_user(
             user_id="test-user-integration-003",
@@ -331,7 +330,7 @@ class TestListSettledSince:
             instruction="other",
             cron_expression="0 9 * * *",
         )
-        other_execution = await _execution(
+        await _execution(
             db,
             str(other_auto["automation_id"]),
             status="completed",
@@ -342,9 +341,6 @@ class TestListSettledSince:
         ids = [str(r["automation_execution_id"]) for r in rows]
 
         assert ids == [timed_out, failed, completed]
-        assert too_early not in ids
-        assert still_running not in ids
-        assert other_execution not in ids
         assert all(r["automation_name"] == "Daily Briefing" for r in rows)
 
 

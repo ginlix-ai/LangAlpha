@@ -17,24 +17,14 @@ from src.server.services.runs import fence_presence
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
 
-def _uri() -> str:
-    host = os.getenv("TEST_DB_HOST", "localhost")
-    port = os.getenv("TEST_DB_PORT", "5432")
-    name = os.getenv("TEST_DB_NAME", "langalpha_test")
-    user = os.getenv("TEST_DB_USER", "postgres")
-    password = os.getenv("TEST_DB_PASSWORD", "postgres")
-    sslmode = os.getenv("TEST_DB_SSLMODE", "prefer")
-    return f"postgresql://{user}:{password}@{host}:{port}/{name}?sslmode={sslmode}"
-
-
 @pytest.fixture(scope="module")
-def database() -> str:
+def database(test_db_uri) -> str:
     """The test database's URI, asked once for the module, briefly."""
     try:
-        psycopg.connect(_uri(), connect_timeout=2).close()
+        psycopg.connect(test_db_uri, connect_timeout=2).close()
     except psycopg.Error as e:
         pytest.skip(f"no test database: {e}")
-    return _uri()
+    return test_db_uri
 
 
 @pytest_asyncio.fixture

@@ -594,8 +594,6 @@ async def _parked_verdict(execution_id: str) -> dict | None:
 async def test_a_firing_parked_for_a_machine_is_released_once_and_only_once_it_is_back(
     machine, test_db_pool
 ):
-    import asyncio
-
     _, execution_id = await _parked_firing(test_db_pool, machine)
 
     # Nothing to do with it yet, so it takes no place in the sweep's page.
