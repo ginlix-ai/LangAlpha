@@ -857,7 +857,6 @@ test.describe('chart actions on touch screens', () => {
   });
 });
 
-// Observe the final layout export, excluding individual chart canvases.
 test('the chart remembers the candle type and each volume toggle', async ({ page }) => {
   await mockAPI(page, { 'GET /market-data/daily/stocks/AAPL': { data: bars } });
   await page.setViewportSize({ width: 1850, height: 1000 });

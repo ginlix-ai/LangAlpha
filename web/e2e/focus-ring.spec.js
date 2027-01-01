@@ -195,7 +195,6 @@ async function mountChartFixture(page, chart, bar) {
   }, { chart, bar });
 }
 
-/** What is focused right now, and the outline actually computed on it. */
 test.describe('a chart clicked with the mouse', () => {
   test.beforeEach(async ({ page }) => {
     await mountChartFixture(page, CHART, BAR_BOX);

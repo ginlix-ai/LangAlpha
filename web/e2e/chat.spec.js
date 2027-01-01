@@ -75,10 +75,6 @@ async function configureEmptyReplay() {
   });
 }
 
-// ================================================================
-// Workspace Gallery (/chat)
-// ================================================================
-
 test.describe('Workspace Gallery', () => {
   test.beforeEach(async () => {
     await resetMockServer();
@@ -88,7 +84,6 @@ test.describe('Workspace Gallery', () => {
     await mockAPI(page, workspaceOverrides());
     await page.goto('/chat');
 
-    // Both workspace names should appear
     await expect(workspaceCard(page, 'Research')).toBeVisible({ timeout: 10000 });
     await expect(workspaceCard(page, 'Alpha Research')).toBeVisible();
   });
@@ -102,7 +97,6 @@ test.describe('Workspace Gallery', () => {
     });
     await page.goto('/chat');
 
-    // The empty state shows a "Create Workspace" button
     await expect(page.locator('button', { hasText: 'Create Workspace' })).toBeVisible({ timeout: 10000 });
   });
 
@@ -157,18 +151,15 @@ test.describe('Workspace Gallery', () => {
     });
     await page.goto('/chat');
 
-    // Wait for gallery to load
     await expect(workspaceCard(page, 'Research')).toBeVisible({ timeout: 10000 });
 
     // The gallery header's button: the sidebar's workspace section has its own
     // "New workspace" action, rendered once the workspace list loads.
     await page.locator('header').getByRole('button', { name: 'New workspace' }).click();
 
-    // Modal should appear
     const dialog = page.getByRole('dialog', { name: 'Create New Workspace' });
     await expect(dialog).toBeVisible();
 
-    // Fill in the name and submit
     await dialog.getByRole('textbox').first().fill('New Project');
     await dialog.getByRole('button', { name: 'Create', exact: true }).click();
 
@@ -199,7 +190,6 @@ test.describe('Workspace Gallery', () => {
     });
     await page.goto('/chat');
 
-    // Wait for card to appear
     const researchCard = workspaceCard(page, 'Research');
     await expect(researchCard).toBeVisible({ timeout: 10000 });
 
@@ -212,7 +202,6 @@ test.describe('Workspace Gallery', () => {
     // Click Delete in the dropdown (Radix renders menu items as role="menuitem")
     await page.getByRole('menuitem', { name: 'Delete' }).click();
 
-    // Confirm deletion in the modal
     await expect(page.locator('h2', { hasText: 'Delete Workspace' })).toBeVisible();
     await page.getByRole('button', { name: 'Delete' }).click();
 
@@ -226,21 +215,15 @@ test.describe('Workspace Gallery', () => {
     });
     await page.goto('/chat');
 
-    // Wait for Research card
     const researchCard = workspaceCard(page, 'Research');
     await expect(researchCard).toBeVisible({ timeout: 10000 });
 
-    // Click the workspace card
     await researchCard.click();
 
     // Should navigate to thread gallery - workspace name appears as header
     await expect(page.locator('h1', { hasText: 'Research' })).toBeVisible({ timeout: 10000 });
   });
 });
-
-// ================================================================
-// Thread Gallery (/chat/:wsId)
-// ================================================================
 
 test.describe('Thread Gallery', () => {
   test.beforeEach(async () => {
@@ -255,7 +238,6 @@ test.describe('Thread Gallery', () => {
 
     await page.goto('/chat/a0000001-0000-4000-8000-000000000001');
 
-    // Thread titles should be visible
     await expect(page.getByRole('heading', { name: 'Test conversation', exact: true })).toBeVisible({ timeout: 10000 });
     await expect(page.getByRole('heading', { name: 'Second thread', exact: true })).toBeVisible();
   });
@@ -270,7 +252,6 @@ test.describe('Thread Gallery', () => {
 
     await page.goto('/chat/a0000001-0000-4000-8000-000000000001');
 
-    // Click on first thread
     const threadCard = page.getByRole('heading', { name: 'Test conversation', exact: true });
     await expect(threadCard).toBeVisible({ timeout: 10000 });
     await threadCard.click();
@@ -306,7 +287,6 @@ test.describe('Thread Gallery', () => {
 
     await page.goto('/chat/a0000001-0000-4000-8000-000000000001');
 
-    // Wait for thread to appear
     const threadTitle = page.getByRole('heading', { name: 'Test conversation', exact: true });
     await expect(threadTitle).toBeVisible({ timeout: 10000 });
 
@@ -317,7 +297,6 @@ test.describe('Thread Gallery', () => {
     // Click delete button (title="Delete thread")
     await threadRow.locator('button[title="Delete thread"]').click();
 
-    // Confirm in the delete modal
     await expect(page.locator('h2', { hasText: 'Delete Thread' })).toBeVisible();
     // Click the destructive Delete button inside the modal (last one)
     const modal = page.locator('div.fixed');
@@ -329,10 +308,6 @@ test.describe('Thread Gallery', () => {
   });
 });
 
-// ================================================================
-// Chat View -- SSE Streaming (/chat/t/:tid)
-// ================================================================
-
 test.describe('Chat View -- SSE Streaming', () => {
   test.beforeEach(async () => {
     await resetMockServer();
@@ -341,7 +316,6 @@ test.describe('Chat View -- SSE Streaming', () => {
   test('history replay populates messages', async ({ page }) => {
     await mockAPI(page, chatViewOverrides());
 
-    // Configure replay with a user message and assistant response
     await configureSSE({
       method: 'GET',
       path: '/api/v1/threads/b0000001-0000-4000-8000-000000000001/messages/replay',
@@ -357,7 +331,6 @@ test.describe('Chat View -- SSE Streaming', () => {
 
     await page.goto('/chat/t/b0000001-0000-4000-8000-000000000001');
 
-    // Both user and assistant messages should appear
     await expect(page.getByText('What is AAPL trading at?')).toBeVisible({ timeout: 10000 });
     await expect(page.getByText('Apple (AAPL) is currently trading at $185.50.')).toBeVisible({ timeout: 10000 });
   });
@@ -366,7 +339,6 @@ test.describe('Chat View -- SSE Streaming', () => {
     await mockAPI(page, chatViewOverrides());
     await configureEmptyReplay();
 
-    // Configure the SSE response for sending a message
     await configureSSE({
       method: 'POST',
       path: '/api/v1/threads/b0000001-0000-4000-8000-000000000001/messages',
@@ -382,11 +354,9 @@ test.describe('Chat View -- SSE Streaming', () => {
     await page.goto('/chat/t/b0000001-0000-4000-8000-000000000001');
     await page.waitForSelector('textarea', { timeout: 10000 });
 
-    // Type a message and send
     await page.locator('textarea').fill('How is the market today?');
     await page.locator('button[aria-label="Send message"]').click();
 
-    // Streamed response should appear
     await expect(page.getByText('is up 1.2% today.')).toBeVisible({ timeout: 15000 });
   });
 
@@ -426,7 +396,6 @@ test.describe('Chat View -- SSE Streaming', () => {
 
     const toolCallId = 'toolu_web_search_1';
 
-    // Replay with a tool call sequence
     await configureSSE({
       method: 'GET',
       path: '/api/v1/threads/b0000001-0000-4000-8000-000000000001/messages/replay',
@@ -474,7 +443,6 @@ test.describe('Chat View -- SSE Streaming', () => {
     });
     await configureEmptyReplay();
 
-    // Configure a slow SSE stream
     await configureSSE({
       method: 'POST',
       path: '/api/v1/threads/b0000001-0000-4000-8000-000000000001/messages',
@@ -492,11 +460,9 @@ test.describe('Chat View -- SSE Streaming', () => {
     await page.goto('/chat/t/b0000001-0000-4000-8000-000000000001');
     await page.waitForSelector('textarea', { timeout: 10000 });
 
-    // Send a message
     await page.locator('textarea').fill('Run a long analysis');
     await page.locator('button[aria-label="Send message"]').click();
 
-    // Wait for streaming to start, then click Stop
     await expect(page.getByText('Starting analysis...')).toBeVisible({ timeout: 10000 });
     await page.locator('button[title="Stop"]').click();
 
@@ -517,7 +483,6 @@ test.describe('Chat View -- SSE Streaming', () => {
 
     await page.goto('/chat/t/th-forbidden');
 
-    // Access denied page should show
     await expect(page.getByText("You don't have access to this conversation")).toBeVisible({ timeout: 10000 });
     await expect(page.getByText('Go to Chats')).toBeVisible();
   });
@@ -526,7 +491,6 @@ test.describe('Chat View -- SSE Streaming', () => {
     await mockAPI(page, chatViewOverrides());
     await configureEmptyReplay();
 
-    // Configure the send endpoint to return 429
     await configureSSE({
       method: 'POST',
       path: '/api/v1/threads/b0000001-0000-4000-8000-000000000001/messages',
@@ -538,18 +502,15 @@ test.describe('Chat View -- SSE Streaming', () => {
     await page.goto('/chat/t/b0000001-0000-4000-8000-000000000001');
     await page.waitForSelector('textarea', { timeout: 10000 });
 
-    // Send a message
     await page.locator('textarea').fill('test query');
     await page.locator('button[aria-label="Send message"]').click();
 
-    // Error message should appear
     await expect(page.getByText(/[Rr]ate limit/)).toBeVisible({ timeout: 10000 });
   });
 
   test('edit user message forks conversation', async ({ page }) => {
     await mockAPI(page, chatViewOverrides());
 
-    // Replay with a conversation
     await configureSSE({
       method: 'GET',
       path: '/api/v1/threads/b0000001-0000-4000-8000-000000000001/messages/replay',
@@ -563,7 +524,6 @@ test.describe('Chat View -- SSE Streaming', () => {
       delay: 10,
     });
 
-    // Configure the response after editing
     await configureSSE({
       method: 'POST',
       path: '/api/v1/threads/b0000001-0000-4000-8000-000000000001/messages',
@@ -577,14 +537,12 @@ test.describe('Chat View -- SSE Streaming', () => {
 
     await page.goto('/chat/t/b0000001-0000-4000-8000-000000000001');
 
-    // Wait for the user message to appear
     await expect(page.getByText('Tell me about AAPL')).toBeVisible({ timeout: 10000 });
 
     // Hover over the user message bubble to reveal the edit button
     const userMsg = page.getByText('Tell me about AAPL');
     await userMsg.hover();
 
-    // Click the edit button
     await page.locator('button[title="Edit message"]').click();
 
     // An edit textarea or input should appear -- find it and modify the message
@@ -595,14 +553,12 @@ test.describe('Chat View -- SSE Streaming', () => {
     // Submit the edit (press Enter or click send)
     await editArea.press('Enter');
 
-    // The new response should stream in
     await expect(page.getByText('Google (GOOGL) is a subsidiary of Alphabet.')).toBeVisible({ timeout: 15000 });
   });
 
   test('regenerate re-sends from checkpoint', async ({ page }) => {
     await mockAPI(page, chatViewOverrides());
 
-    // Replay with a conversation
     await configureSSE({
       method: 'GET',
       path: '/api/v1/threads/b0000001-0000-4000-8000-000000000001/messages/replay',
@@ -616,7 +572,6 @@ test.describe('Chat View -- SSE Streaming', () => {
       delay: 10,
     });
 
-    // Configure regenerate response
     await configureSSE({
       method: 'POST',
       path: '/api/v1/threads/b0000001-0000-4000-8000-000000000001/messages',
@@ -630,17 +585,14 @@ test.describe('Chat View -- SSE Streaming', () => {
 
     await page.goto('/chat/t/b0000001-0000-4000-8000-000000000001');
 
-    // Wait for the assistant message
     await expect(page.getByText('Options are financial derivatives.')).toBeVisible({ timeout: 10000 });
 
     // Hover over the assistant message to reveal the regenerate button
     const assistantMsg = page.getByText('Options are financial derivatives.');
     await assistantMsg.hover();
 
-    // Click regenerate
     await page.locator('button[title="Regenerate response"]').click();
 
-    // New response should appear
     await expect(page.getByText('Options trading involves contracts')).toBeVisible({ timeout: 15000 });
   });
 
@@ -756,7 +708,6 @@ test.describe('Chat View -- SSE Streaming', () => {
     await page.goto('/chat/t/b0000001-0000-4000-8000-000000000001');
     await page.waitForSelector('textarea', { timeout: 10000 });
 
-    // Send a message to trigger workspace starting
     await page.locator('textarea').fill('Run analysis');
     await page.locator('button[aria-label="Send message"]').click();
 
@@ -776,7 +727,6 @@ test.describe('Chat View -- SSE Streaming', () => {
       'GET /threads/b0000001-0000-4000-8000-000000000001/status': { can_reconnect: true, status: 'streaming' },
     });
 
-    // Replay returns conversation history
     await configureSSE({
       method: 'GET',
       path: '/api/v1/threads/b0000001-0000-4000-8000-000000000001/messages/replay',
@@ -788,7 +738,6 @@ test.describe('Chat View -- SSE Streaming', () => {
       delay: 10,
     });
 
-    // Reconnect stream picks up where it left off
     await configureSSE({
       method: 'GET',
       path: '/api/v1/threads/b0000001-0000-4000-8000-000000000001/messages/stream',
@@ -802,7 +751,6 @@ test.describe('Chat View -- SSE Streaming', () => {
 
     await page.goto('/chat/t/b0000001-0000-4000-8000-000000000001');
 
-    // The reconnected stream content should appear
     await expect(page.getByText('Your portfolio returned 12% YTD.')).toBeVisible({ timeout: 15000 });
   });
 });
@@ -856,10 +804,8 @@ test.describe('Steering -- History Replay', () => {
 
     await page.goto('/chat/t/b0000001-0000-4000-8000-000000000001');
 
-    // User query should appear
     await expect(page.getByText('any investment opportunity?')).toBeVisible({ timeout: 15000 });
 
-    // Steering user message should appear as a delivered bubble
     await expect(page.getByText('focus on speaker list')).toBeVisible({ timeout: 15000 });
 
     // Post-steering assistant content should appear (the agent continued after steering)
