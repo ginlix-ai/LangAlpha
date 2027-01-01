@@ -18,6 +18,7 @@ from __future__ import annotations
 import base64
 import json
 from collections.abc import Callable, Iterable
+from types import SimpleNamespace
 from typing import Any, ClassVar
 
 import anthropic
@@ -675,3 +676,17 @@ def hour_cache_model() -> HourCacheAnthropic:
     """``anthropic_model`` on such a route, with the betas it sends."""
     headers = anthropic_model().default_headers
     return HourCacheAnthropic(model="claude-opus-5-6", api_key="sk-ant-test-placeholder", default_headers=headers)
+
+
+class NotesSandbox:
+    """A sandbox whose notes folder holds one note, so a summary carries the
+    pointer to it."""
+
+    livefs = None
+    transcripts = None
+
+    def normalize_path(self, path: str) -> str:
+        return path
+
+    async def aglob(self, pattern: str, path: str = "/"):
+        return SimpleNamespace(matches=[{"path": f"{path}/nvda.md"}], error=None)

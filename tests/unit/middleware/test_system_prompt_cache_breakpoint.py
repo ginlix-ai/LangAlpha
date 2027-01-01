@@ -16,7 +16,7 @@ from datetime import UTC, datetime
 from unittest.mock import MagicMock
 
 import pytest
-from langchain.agents.middleware.types import ModelRequest, ModelResponse
+from langchain.agents.middleware.types import ModelRequest
 from langchain_anthropic.chat_models import ChatAnthropic
 from langchain_anthropic.middleware import AnthropicPromptCachingMiddleware
 from langchain_core.messages import HumanMessage, SystemMessage
@@ -32,6 +32,8 @@ from harness.agent.middleware.runtime_context import (
     TurnContextMiddleware,
 )
 from harness.agent.middleware.runtime_context.changes import sha256_text
+
+from .compose import compose_middleware
 
 
 # ---------------------------------------------------------------------------
@@ -114,23 +116,6 @@ def _make_model_request(
     )
 
 
-def _compose_middleware(middlewares, final_handler):
-    """Compose middlewares: first in list = outermost = runs first."""
-
-    async def chain(request: ModelRequest) -> ModelResponse:
-        return await final_handler(request)
-
-    for mw in reversed(middlewares):
-        outer_handler = chain
-
-        async def wrapper(req, *, _mw=mw, _h=outer_handler):
-            return await _mw.awrap_model_call(req, _h)
-
-        chain = wrapper
-
-    return chain
-
-
 def _build_chain(captured: dict):
     """The agent.py stack shape: anthropic → openai → baseline → tail."""
 
@@ -138,7 +123,7 @@ def _build_chain(captured: dict):
         captured["req"] = req
         return MagicMock()
 
-    return _compose_middleware(
+    return compose_middleware(
         [
             AnthropicPromptCachingMiddleware(unsupported_model_behavior="ignore"),
             SystemPromptCacheMiddleware(),
@@ -210,11 +195,23 @@ class TestOpenAIPromptCacheBreakpoint:
         assert messages[0].content == "What moved today?"
 
     @pytest.mark.asyncio
-    async def test_noop_without_prompt_cache_options(self):
-        """A ChatOpenAI model that hasn't opted in via the manifest is untouched."""
+    @pytest.mark.parametrize(
+        ("options", "base_url", "env_base_url"),
+        [
+            (None, None, None),
+            ({"mode": "implicit"}, "https://proxy.example.com/v1", None),
+            ({"mode": "implicit"}, None, "http://localhost:9000/v1"),
+        ],
+        ids=["model-not-opted-in", "unofficial-base-url", "unofficial-env-base-url"],
+    )
+    async def test_no_marker_without_opt_in_and_the_official_endpoint(
+        self, monkeypatch, options, base_url, env_base_url
+    ):
+        if env_base_url is not None:
+            monkeypatch.setenv("OPENAI_BASE_URL", env_base_url)
         captured: dict = {}
         chain = _build_chain(captured)
-        model = _make_openai_model(prompt_cache_options=None)
+        model = _make_openai_model(prompt_cache_options=options, openai_api_base=base_url)
 
         await chain(
             _make_model_request("Static system prompt.", model, await _turn_rows())
@@ -222,27 +219,6 @@ class TestOpenAIPromptCacheBreakpoint:
 
         for block in captured["req"].system_message.content:
             assert "prompt_cache_breakpoint" not in block
-        # Untagged model: nothing in the merged user message is marked either.
-        for block in captured["req"].messages[-1].content:
-            assert "prompt_cache_breakpoint" not in block
-
-    @pytest.mark.asyncio
-    async def test_noop_for_non_official_base_url(self):
-        """Opted-in options but a non-official endpoint → marker withheld."""
-        captured: dict = {}
-        chain = _build_chain(captured)
-        model = _make_openai_model(
-            prompt_cache_options={"mode": "implicit"},
-            openai_api_base="https://proxy.example.com/v1",
-        )
-
-        await chain(
-            _make_model_request("Static system prompt.", model, await _turn_rows())
-        )
-
-        for block in captured["req"].system_message.content:
-            assert "prompt_cache_breakpoint" not in block
-        # Untagged model: nothing in the merged user message is marked either.
         for block in captured["req"].messages[-1].content:
             assert "prompt_cache_breakpoint" not in block
 
@@ -260,24 +236,6 @@ class TestOpenAIPromptCacheBreakpoint:
         content = captured["req"].system_message.content
         assert content[0]["prompt_cache_breakpoint"] == {"mode": "explicit"}
         assert content[1]["prompt_cache_breakpoint"] == {"mode": "explicit"}
-
-    @pytest.mark.asyncio
-    async def test_noop_for_env_base_url_override(self, monkeypatch):
-        """OPENAI_BASE_URL env redirect counts as a non-official endpoint."""
-        monkeypatch.setenv("OPENAI_BASE_URL", "http://localhost:9000/v1")
-        captured: dict = {}
-        chain = _build_chain(captured)
-        model = _make_openai_model(prompt_cache_options={"mode": "implicit"})
-
-        await chain(
-            _make_model_request("Static system prompt.", model, await _turn_rows())
-        )
-
-        for block in captured["req"].system_message.content:
-            assert "prompt_cache_breakpoint" not in block
-        # Untagged model: nothing in the merged user message is marked either.
-        for block in captured["req"].messages[-1].content:
-            assert "prompt_cache_breakpoint" not in block
 
     @pytest.mark.asyncio
     async def test_noop_for_anthropic_model(self):
