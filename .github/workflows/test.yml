@@ -110,6 +110,11 @@ jobs:
 
   backend-unit:
     runs-on: ubuntu-latest
+    # Each machine loads and runs a third of the suite's files (tests/shards.py).
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -123,7 +128,26 @@ jobs:
       - run: sudo apt-get install -y ripgrep
       # No -v: under xdist it interleaves four workers' lines. -rfE lists
       # failures and errors at the end, and the JUnit file has every result.
-      - run: uv run pytest tests/unit/ -n 4 --dist load -rfE --tb=short --junitxml=test-results/backend-unit.xml
+      # worksteal: under `load` one worker kept a file of slow tests to itself
+      # for minutes after the other three had finished.
+      - run: uv run pytest tests/unit/ -n 4 --dist worksteal --shard=${{ matrix.shard }}/${{ strategy.job-total }} -rfE --tb=short --junitxml=test-results/backend-unit.xml
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: backend-unit-results-${{ matrix.shard }}
+          path: test-results/
+
+  # What the backend needs checked once, beside the parts of its unit suite.
+  backend-checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "latest"
+      - run: uv sync --group dev --extra test --extra claude-code
       # The sample pack, whose root is not one the suites search.
       # Here, not in backend-unit-no-packs, so every PR runs it: its tests call
       # server code that the `packs` filter does not list.
@@ -148,18 +172,20 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: backend-unit-results
+          name: backend-checks-results
           path: test-results/
 
   # The unit suite as a deployment with no pack runs it; tests about a pack
-  # skip. A job of its own, beside backend-unit: as a second pass in that job
-  # it doubled the longest job of the workflow. It repeats nearly all of
-  # backend-unit, so a PR runs it only when it touches the packs; every push
-  # to main runs it.
+  # skip. It repeats nearly all of backend-unit, so a PR runs it only when it
+  # touches the packs; every push to main runs it.
   backend-unit-no-packs:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.packs != 'false' }}
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -169,13 +195,13 @@ jobs:
           version: "latest"
       - run: uv sync --group dev --extra test --extra claude-code
       - run: sudo apt-get install -y ripgrep
-      - run: uv run pytest tests/unit/ -n 4 --dist load -rfE --tb=short --junitxml=test-results/backend-unit-nopack.xml
+      - run: uv run pytest tests/unit/ -n 4 --dist worksteal --shard=${{ matrix.shard }}/${{ strategy.job-total }} -rfE --tb=short --junitxml=test-results/backend-unit-nopack.xml
         env:
           LANGALPHA_TEST_PACKS: ""
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: backend-unit-no-packs-results
+          name: backend-unit-no-packs-results-${{ matrix.shard }}
           path: test-results/
 
   # The scripts Claude Code runs on a user's own computer, on a real Mac:
@@ -297,6 +323,12 @@ jobs:
   backend-integration:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    # The tests run one at a time, since they share one database. Each machine
+    # has a database of its own and runs a third of the files (tests/shards.py).
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     permissions:
       contents: read
     services:
@@ -347,11 +379,11 @@ jobs:
       - run: sudo apt-get install -y ripgrep
       # sandbox/providers holds the Docker and Daytona provider tests, which
       # sandbox-integration.yml owns.
-      - run: uv run pytest tests/integration/ -v --tb=short -m "integration and not yahoo" --ignore=tests/integration/sandbox/providers --junitxml=test-results/backend-integration.xml
+      - run: uv run pytest tests/integration/ -v --tb=short -m "integration and not yahoo" --ignore=tests/integration/sandbox/providers --shard=${{ matrix.shard }}/${{ strategy.job-total }} --junitxml=test-results/backend-integration.xml
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: backend-integration-results
+          name: backend-integration-results-${{ matrix.shard }}
           path: test-results/
 
   # langalpha, the CLI: the same bundle every computer runs and npm ships, on
@@ -384,10 +416,11 @@ jobs:
       - run: node scripts/check-package.mjs
 
   # web/ is a package that installs, type-checks, lints, tests and builds on
-  # its own, so this job runs from an export of that directory alone, with the
-  # rest of the repo out of reach: a config, source or test that resolves a
-  # path outside web/ fails here rather than in a build that copies only web/.
-  frontend-unit:
+  # its own, so this job and frontend-unit run from an export of that directory
+  # alone, with the rest of the repo out of reach: a config, source or test that
+  # resolves a path outside web/ fails here rather than in a build that copies
+  # only web/.
+  frontend-checks:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.web != 'false' }}
     runs-on: ubuntu-latest
@@ -415,7 +448,6 @@ jobs:
       - run: pnpm run typecheck
       # Errors fail the job; warnings stay advisory.
       - run: pnpm lint
-      - run: pnpm vitest run --reporter=verbose
       # Bundle the app to assert what lands on the critical path; typecheck above
       # already covers the tsc half of `pnpm build`, so invoke vite directly.
       #
@@ -447,6 +479,34 @@ jobs:
           VITE_HOST_MODE: platform
           VITE_SUPABASE_URL: https://example.supabase.co
           VITE_SUPABASE_PUBLISHABLE_KEY: ci-placeholder-key
+
+  # web/'s unit suite, half on each machine.
+  frontend-unit:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.web != 'false' }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: checkout
+      - run: git -C checkout archive HEAD web | tar -xf -
+        working-directory: .
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: web/package.json
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm vitest run --reporter=verbose --shard=${{ matrix.shard }}/${{ strategy.job-total }}
 
   # The page bridge the server splices into agent HTML is plain script typed
   # against the viewer's message protocol in web/, and tested on web's Vitest.
