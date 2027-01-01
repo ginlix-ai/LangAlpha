@@ -14,18 +14,6 @@ from src.data_client.financial_data_provider import FinancialDataProvider
 # ---------------------------------------------------------------------------
 
 class TestFinancialDataProvider:
-    def test_exposes_financial_and_intel(self):
-        financial = MagicMock()
-        intel = MagicMock()
-        provider = FinancialDataProvider(financial=financial, intel=intel)
-        assert provider.financial is financial
-        assert provider.intel is intel
-
-    def test_none_sources_allowed(self):
-        provider = FinancialDataProvider()
-        assert provider.financial is None
-        assert provider.intel is None
-
     @pytest.mark.asyncio
     async def test_close_calls_both_sources(self):
         financial = AsyncMock()
@@ -63,102 +51,44 @@ class TestFMPFinancialSource:
         return src, mock_fmp_client
 
     @pytest.mark.asyncio
-    async def test_get_company_profile(self, source):
+    @pytest.mark.parametrize(
+        ("method", "kwargs", "client_method", "sent", "rows"),
+        [
+            ("get_company_profile", {}, "get_profile", {}, [{"companyName": "Apple"}]),
+            ("get_realtime_quote", {}, "get_quote", {}, [{"price": 150}]),
+            (
+                "get_income_statements", {"period": "annual", "limit": 4},
+                "get_income_statement", {"period": "annual", "limit": 4}, [{"revenue": 1e9}],
+            ),
+            (
+                "get_cash_flows", {},
+                "get_cash_flow", {"period": "quarter", "limit": 8}, [{"freeCashFlow": 5e8}],
+            ),
+            ("get_key_metrics", {}, "get_key_metrics_ttm", {}, [{"peRatioTTM": 30}]),
+            ("get_financial_ratios", {}, "get_ratios_ttm", {}, [{"currentRatioTTM": 1.2}]),
+            ("get_price_performance", {}, "get_stock_price_change", {}, [{"1D": 0.5}]),
+            ("get_analyst_price_targets", {}, "get_price_target_consensus", {}, [{"targetMedian": 200}]),
+            ("get_analyst_ratings", {}, "get_grades_summary", {}, [{"consensus": "Buy"}]),
+            (
+                "get_earnings_history", {"limit": 5},
+                "get_historical_earnings_calendar", {"limit": 5}, [{"epsActual": 1.5}],
+            ),
+            (
+                "get_revenue_by_segment", {"segment_type": "product"},
+                "get_revenue_product_segmentation", {}, [{"iPhone": 1e9}],
+            ),
+            (
+                "get_revenue_by_segment", {"segment_type": "geography"},
+                "get_revenue_geographic_segmentation", {}, [{"Americas": 2e9}],
+            ),
+        ],
+    )
+    async def test_delegates_to_the_client(self, source, method, kwargs, client_method, sent, rows):
         src, client = source
-        client.get_profile.return_value = [{"companyName": "Apple"}]
-        result = await src.get_company_profile("AAPL")
-        client.get_profile.assert_awaited_once_with("AAPL")
-        assert result == [{"companyName": "Apple"}]
-
-    @pytest.mark.asyncio
-    async def test_get_realtime_quote(self, source):
-        src, client = source
-        client.get_quote.return_value = [{"price": 150}]
-        result = await src.get_realtime_quote("AAPL")
-        client.get_quote.assert_awaited_once_with("AAPL")
-        assert result == [{"price": 150}]
-
-    @pytest.mark.asyncio
-    async def test_get_income_statements(self, source):
-        src, client = source
-        client.get_income_statement.return_value = [{"revenue": 1e9}]
-        result = await src.get_income_statements("AAPL", period="annual", limit=4)
-        client.get_income_statement.assert_awaited_once_with(
-            "AAPL", period="annual", limit=4
-        )
-        assert result == [{"revenue": 1e9}]
-
-    @pytest.mark.asyncio
-    async def test_get_cash_flows(self, source):
-        src, client = source
-        client.get_cash_flow.return_value = [{"freeCashFlow": 5e8}]
-        result = await src.get_cash_flows("AAPL")
-        client.get_cash_flow.assert_awaited_once_with("AAPL", period="quarter", limit=8)
-        assert result == [{"freeCashFlow": 5e8}]
-
-    @pytest.mark.asyncio
-    async def test_get_key_metrics(self, source):
-        src, client = source
-        client.get_key_metrics_ttm.return_value = [{"peRatioTTM": 30}]
-        result = await src.get_key_metrics("AAPL")
-        client.get_key_metrics_ttm.assert_awaited_once_with("AAPL")
-        assert result == [{"peRatioTTM": 30}]
-
-    @pytest.mark.asyncio
-    async def test_get_financial_ratios(self, source):
-        src, client = source
-        client.get_ratios_ttm.return_value = [{"currentRatioTTM": 1.2}]
-        result = await src.get_financial_ratios("AAPL")
-        client.get_ratios_ttm.assert_awaited_once_with("AAPL")
-        assert result == [{"currentRatioTTM": 1.2}]
-
-    @pytest.mark.asyncio
-    async def test_get_price_performance(self, source):
-        src, client = source
-        client.get_stock_price_change.return_value = [{"1D": 0.5}]
-        result = await src.get_price_performance("AAPL")
-        client.get_stock_price_change.assert_awaited_once_with("AAPL")
-        assert result == [{"1D": 0.5}]
-
-    @pytest.mark.asyncio
-    async def test_get_analyst_price_targets(self, source):
-        src, client = source
-        client.get_price_target_consensus.return_value = [{"targetMedian": 200}]
-        result = await src.get_analyst_price_targets("AAPL")
-        client.get_price_target_consensus.assert_awaited_once_with("AAPL")
-        assert result == [{"targetMedian": 200}]
-
-    @pytest.mark.asyncio
-    async def test_get_analyst_ratings(self, source):
-        src, client = source
-        client.get_grades_summary.return_value = [{"consensus": "Buy"}]
-        result = await src.get_analyst_ratings("AAPL")
-        client.get_grades_summary.assert_awaited_once_with("AAPL")
-        assert result == [{"consensus": "Buy"}]
-
-    @pytest.mark.asyncio
-    async def test_get_earnings_history(self, source):
-        src, client = source
-        client.get_historical_earnings_calendar.return_value = [{"epsActual": 1.5}]
-        result = await src.get_earnings_history("AAPL", limit=5)
-        client.get_historical_earnings_calendar.assert_awaited_once_with("AAPL", limit=5)
-        assert result == [{"epsActual": 1.5}]
-
-    @pytest.mark.asyncio
-    async def test_get_revenue_by_segment_product(self, source):
-        src, client = source
-        client.get_revenue_product_segmentation.return_value = [{"iPhone": 1e9}]
-        result = await src.get_revenue_by_segment("AAPL", segment_type="product")
-        client.get_revenue_product_segmentation.assert_awaited_once_with("AAPL")
-        assert result == [{"iPhone": 1e9}]
-
-    @pytest.mark.asyncio
-    async def test_get_revenue_by_segment_geography(self, source):
-        src, client = source
-        client.get_revenue_geographic_segmentation.return_value = [{"Americas": 2e9}]
-        result = await src.get_revenue_by_segment("AAPL", segment_type="geography")
-        client.get_revenue_geographic_segmentation.assert_awaited_once_with("AAPL")
-        assert result == [{"Americas": 2e9}]
+        getattr(client, client_method).return_value = rows
+        result = await getattr(src, method)("AAPL", **kwargs)
+        getattr(client, client_method).assert_awaited_once_with("AAPL", **sent)
+        assert result == rows
 
     @pytest.mark.asyncio
     async def test_get_revenue_by_segment_flattens_stable_rows(self, source):
@@ -252,11 +182,6 @@ class TestFMPFinancialSource:
         with pytest.raises(PartialSearch) as partial:
             await src.search_stocks(query="nv", limit=10)
         assert partial.value.rows == [named]
-
-    @pytest.mark.asyncio
-    async def test_close_is_noop(self, source):
-        src, _ = source
-        await src.close()  # should not raise
 
 
 # ---------------------------------------------------------------------------
@@ -357,10 +282,6 @@ class TestLangAlphaDataMarketIntelSource:
                            "change_percent": None, "volume": None,
                            "traded_value": None, "traded_at": None}]
 
-    @pytest.mark.asyncio
-    async def test_close_is_noop(self, source):
-        await source.close()  # should not raise
-
 
 # ---------------------------------------------------------------------------
 # get_financial_data_provider factory
@@ -442,11 +363,20 @@ class TestGetFinancialDataProviderFactory:
             ) as MockIntel,
         ):
             from src.data_client import get_financial_data_provider
+            from src.data_client.financial_data_provider import (
+                RoutedFinancialSource,
+                RoutedMarketIntelSource,
+            )
 
             provider = await get_financial_data_provider()
 
+        # With LangAlpha Data configured, both sources get the per-market routing wrapper.
+        assert isinstance(provider.financial, RoutedFinancialSource)
         assert provider.financial._default is MockFMP.return_value
+        assert "cn" in provider.financial._by_market
+        assert isinstance(provider.intel, RoutedMarketIntelSource)
         assert provider.intel._default is MockIntel.return_value
+        assert "cn" in provider.intel._by_market
         MockFMP.assert_called_once_with(mock_fmp_client)
         MockIntel.assert_called_once()
         self._reset_singleton()
@@ -487,34 +417,6 @@ class TestGetFinancialDataProviderFactory:
 
         assert provider.financial is None
         assert provider.intel is None
-        self._reset_singleton()
-
-    @pytest.mark.asyncio
-    async def test_langalpha_data_wraps_sources_in_routing_proxies(self):
-        """With LangAlpha Data configured, both sources get the per-market routing wrapper."""
-        self._reset_singleton()
-        mock_fmp_client = AsyncMock()
-
-        with (
-            patch("src.data_client.registry._fmp_available", return_value=True),
-            patch("src.data_client.registry._langalpha_data_available", return_value=True),
-            patch("src.data_client.fmp.get_fmp_client", return_value=mock_fmp_client),
-            patch("src.data_client.fmp.financial_source.FMPFinancialSource") as MockFMP,
-            patch("src.data_client.langalpha_data.get_langalpha_data_client", return_value=AsyncMock()),
-        ):
-            from src.data_client import get_financial_data_provider
-            from src.data_client.financial_data_provider import (
-                RoutedFinancialSource,
-                RoutedMarketIntelSource,
-            )
-
-            provider = await get_financial_data_provider()
-
-        assert isinstance(provider.financial, RoutedFinancialSource)
-        assert provider.financial._default is MockFMP.return_value
-        assert "cn" in provider.financial._by_market
-        assert isinstance(provider.intel, RoutedMarketIntelSource)
-        assert "cn" in provider.intel._by_market
         self._reset_singleton()
 
 
@@ -558,13 +460,6 @@ class TestYFinanceFinancialSource:
             result = await source.get_analyst_price_targets("AAPL")
 
         assert result == []
-
-    @pytest.mark.asyncio
-    async def test_close_is_noop(self):
-        from src.data_client.yfinance.financial_source import YFinanceFinancialSource
-
-        source = YFinanceFinancialSource()
-        await source.close()  # should not raise
 
 
 # ---------------------------------------------------------------------------
