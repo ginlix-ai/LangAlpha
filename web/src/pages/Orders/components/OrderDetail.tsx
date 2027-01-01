@@ -1,4 +1,4 @@
-import { useId, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
@@ -18,6 +18,7 @@ import { useLocale } from '@/hooks/useLocale';
 import { cn } from '@/lib/utils';
 import { isDefinitiveOrderError, useOrder } from '@/hooks/useOrders';
 import { useDirectToolVendorLabel } from '@/pages/ChatAgent/components/mcp/useDirectToolVendor';
+import type { OrderRationale } from '@/types/orders';
 import { fillFigure, isOrderLive, isOrderOpen, type OrderAttempt } from '@/pages/ChatAgent/utils/api';
 import { DetailOverlay } from '@/pages/Plugins/components/DetailOverlay';
 import { accountLabel } from '../utils/account';
@@ -26,6 +27,11 @@ import { StaleOrderNotice } from './StaleNotice';
 import { threadPath } from '@/pages/ChatAgent/utils/chatRoutes';
 import { orderThreadState } from '@/packs/finance/orderThread';
 import { tradeOf } from '../utils/trade';
+import { RationaleBlock } from '@/packs/finance/orderRationale/RationaleBlock';
+import { hasRationale, rationaleWords } from '@/packs/finance/orderRationale/rationaleWords';
+import { KeptFileRows } from '@/packs/finance/orderRationale/KeptFileList';
+import { KeptFileHeader, KeptFileView } from '@/packs/finance/orderRationale/KeptFileView';
+import { keptFileId, type KeptFile } from '@/packs/finance/orderRationale/keptFiles';
 
 /** Label and value pairs, each left out where the record has nothing for it. */
 function Facts({ rows, technical = false }: { rows: [label: string, value: ReactNode][]; technical?: boolean }) {
@@ -47,6 +53,11 @@ interface Step {
   label: string;
   at?: string | null;
   note?: string | null;
+  /** The plan a change went out under, where what it rested on names another or none. */
+  under?: string | null;
+  /** What a change to the order rested on, its reason apart: the files kept
+   *  with that call, and the plan it followed where its order followed another. */
+  rested?: { id: string; rationale: OrderRationale } | null;
   /** Not reached yet: what the order is waiting on. */
   next?: boolean;
 }
@@ -78,7 +89,19 @@ function stepsOf(t: TFunction, order: OrderAttempt, vendorLabel: string, opts: {
   }
   for (const amendment of order.amendments ?? []) {
     const label = amendmentText(t, order, amendment, opts);
-    if (label) steps.push({ label, at: amendment.dispatched_at });
+    const rationale = amendment.rationale;
+    if (!label) continue;
+    const plan = rationale?.plan?.plan_id === order.rationale?.plan?.plan_id ? null : rationale?.plan;
+    const rested = { files: rationale?.files ?? [], plan };
+    steps.push({
+      label,
+      at: amendment.dispatched_at,
+      note: rationale?.reason && rationaleWords(rationale.reason, { account: order.account_ref, hidden: opts.hidden }),
+      under: amendment.plan && !amendment.plan.miss && amendment.plan.plan_id !== rationale?.plan?.plan_id
+        ? orderPlanText(t, amendment.plan, opts)
+        : null,
+      rested: hasRationale(rested) ? { id: amendment.attempt_id, rationale: rested } : null,
+    });
   }
   const named = vendorNamedEnd(order.unlisted_at);
   if (!isOrderOpen(order.status)) {
@@ -101,7 +124,25 @@ function stepsOf(t: TFunction, order: OrderAttempt, vendorLabel: string, opts: {
   return [...steps, { label: waiting ? t('orders:detail.waitingBroker', { vendor: vendorLabel }) : t(key, params), next: true }];
 }
 
-function Steps({ order, vendorLabel, valuesHidden }: { order: OrderAttempt; vendorLabel: string; valuesHidden: boolean }) {
+/** What one call rested on. `id` is the call's own, which its files were kept under. */
+function Rested({ id, rationale, order, hidden, onOpenFile }: {
+  id: string;
+  rationale: OrderRationale;
+  order: OrderAttempt;
+  hidden: boolean;
+  onOpenFile: (kept: KeptFile) => void;
+}) {
+  return (
+    <RationaleBlock
+      rationale={rationale}
+      account={order.account_ref}
+      hidden={hidden}
+      files={(files) => <KeptFileRows by={{ kind: 'order', id }} files={files} onOpen={onOpenFile} />}
+    />
+  );
+}
+
+function Steps({ order, vendorLabel, valuesHidden, onOpenFile }: BodyProps) {
   const { t } = useTranslation();
   const locale = useLocale();
   return (
@@ -113,6 +154,8 @@ function Steps({ order, vendorLabel, valuesHidden }: { order: OrderAttempt; vend
             {step.at && <time dateTime={step.at}>{formatOrderTime(step.at, locale)}</time>}
           </div>
           {step.note && <p className="order-step-note">{step.note}</p>}
+          {step.under && <p className="order-step-note">{step.under}</p>}
+          {step.rested && <div className="pt-1.5"><Rested {...step.rested} order={order} hidden={valuesHidden} onOpenFile={onOpenFile} /></div>}
         </li>
       ))}
     </ol>
@@ -163,7 +206,14 @@ function Technical({ order }: { order: OrderAttempt }) {
   );
 }
 
-function Body({ order, vendorLabel, valuesHidden }: { order: OrderAttempt; vendorLabel: string; valuesHidden: boolean }) {
+interface BodyProps {
+  order: OrderAttempt;
+  vendorLabel: string;
+  valuesHidden: boolean;
+  onOpenFile: (kept: KeptFile) => void;
+}
+
+function Body({ order, vendorLabel, valuesHidden, onOpenFile }: BodyProps) {
   const { t } = useTranslation();
   const locale = useLocale();
   const opts = { hidden: valuesHidden, locale };
@@ -173,6 +223,7 @@ function Body({ order, vendorLabel, valuesHidden }: { order: OrderAttempt; vendo
   const price = orderAmount(fillFigure(order.avg_fill_price), currency, opts);
   const qty = filled && (valuesHidden ? HIDDEN : plainQuantity(filled));
   const reason = orderFailureText(t, order);
+  const rationale = hasRationale(order.rationale) ? order.rationale : null;
   const duration = [
     trade?.time_in_force && t(ORDER_TIME_IN_FORCE_KEY[trade.time_in_force] ?? trade.time_in_force),
     trade?.session && t(ORDER_SESSION_KEY[trade.session] ?? trade.session),
@@ -191,11 +242,17 @@ function Body({ order, vendorLabel, valuesHidden }: { order: OrderAttempt; vendo
           [t('orders:detail.fees'), orderAmount(order.fees?.amount, order.fees?.currency, opts)],
           [t('orders:detail.duration'), duration.filter(Boolean).join(' · ')],
           [t('orders:detail.account'), accountLabel(order, vendorLabel)],
-          [t('orders:detail.plan'), order.plan && orderPlanText(t, order.plan, opts)],
+          // The plan that let it out is named with its thesis below, unless the order follows another.
+          [t('orders:detail.plan'), order.plan && !(rationale?.plan?.plan_id === order.plan.plan_id && !order.plan.miss) && orderPlanText(t, order.plan, opts)],
           [t('orders:detail.note'), trade?.note],
         ]}
       />
-      <Steps order={order} vendorLabel={vendorLabel} valuesHidden={valuesHidden} />
+      {rationale && (
+        <div className="order-rationale">
+          <Rested id={order.attempt_id} rationale={rationale} order={order} hidden={valuesHidden} onOpenFile={onOpenFile} />
+        </div>
+      )}
+      <Steps order={order} vendorLabel={vendorLabel} valuesHidden={valuesHidden} onOpenFile={onOpenFile} />
       <Technical order={order} />
     </>
   );
@@ -223,7 +280,30 @@ export function OrderDetail({
   const labelId = useId();
   const { data: order, isLoading, error } = useOrder(attemptId, { poll: true });
   const vendorLabel = useDirectToolVendorLabel(order?.vendor || '');
+  // A file the order rested on, open in the order's place; back returns to it.
+  const [file, setFile] = useState<KeptFile | null>(null);
+  const back = useRef<HTMLButtonElement>(null);
+  const opened = useRef<string | null>(null);
+  // The focus goes in with the file and comes back to its row.
+  useEffect(() => {
+    if (file) back.current?.focus();
+    else if (opened.current) [...document.querySelectorAll<HTMLElement>('[data-kept]')].find((row) => row.dataset.kept === opened.current)?.focus();
+    opened.current = file && keptFileId(file);
+  }, [file]);
 
+  if (file) {
+    return (
+      <DetailOverlay
+        labelId={labelId}
+        onClose={onClose}
+        anchor="side"
+        density="page"
+        header={<KeptFileHeader kept={file} labelId={labelId} onBack={() => setFile(null)} backRef={back} />}
+      >
+        <KeptFileView kept={file} />
+      </DetailOverlay>
+    );
+  }
   return (
     <DetailOverlay
       labelId={labelId}
@@ -277,7 +357,7 @@ export function OrderDetail({
       ) : error || !order ? (
         <ListError>{t('orders:detail.notFound')}</ListError>
       ) : (
-        <Body order={order} vendorLabel={vendorLabel} valuesHidden={valuesHidden} />
+        <Body order={order} vendorLabel={vendorLabel} valuesHidden={valuesHidden} onOpenFile={setFile} />
       )}
     </DetailOverlay>
   );

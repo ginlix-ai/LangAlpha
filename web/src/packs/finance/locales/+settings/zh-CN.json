@@ -149,5 +149,16 @@
       "updated": "更新于 {{time}}",
       "more": "另 {{count}} 个"
     }
+  },
+  "orderRationale": {
+    "title": "下单理由",
+    "desc": "Agent 下单的原因，随订单一起保存：一段简短的理由和相关文件。",
+    "off": "关闭",
+    "optional": "可选",
+    "required": "必填",
+    "offDesc": "不要求 Agent 说明理由。",
+    "optionalDesc": "Agent 可以附上理由。",
+    "requiredDesc": "没有写明理由的新订单不会发出。",
+    "saveFailed": "设置修改失败"
   }
 }

@@ -113,10 +113,17 @@ export interface TradingPermission {
   /** A brokerage's simulated account. Absent on a backend that predates it,
    *  where paper answers to no level. */
   paper_level?: TradingLevel;
+  /** Whether a new order says why, with real money and in a simulated account.
+   *  Absent on a backend that keeps no reason. */
+  rationale_rule?: OrderRationaleRule;
+  paper_rationale_rule?: OrderRationaleRule;
   agreement_version: number;
   agreed_at: string | null;
   updated_at: string | null;
 }
+
+/** Whether the agent gives a reason with a new order: never asked, may, or must before it is sent. */
+export type OrderRationaleRule = 'off' | 'optional' | 'required';
 
 /** Which money a level speaks for. */
 export type TradingMoney = 'live' | 'paper';
@@ -126,6 +133,8 @@ export type TradingMoney = 'live' | 'paper';
  *  and neither does a paper one, which risks nothing. */
 export type TradingPermissionUpdate =
   | { paper_level: TradingLevel }
+  | { rationale_rule: OrderRationaleRule }
+  | { paper_rationale_rule: OrderRationaleRule }
   | { level: Exclude<TradingLevel, AgreementLevel> }
   | { level: AgreementLevel; agreement_version: number };
 

@@ -12,12 +12,14 @@ import { ShortSales } from './ShortSales';
 import { PLAN_STATUS_KEY, shownReason } from './planWords';
 import { useTradingPlan } from './useTradingPlans';
 import type { TradingPlan } from './types';
+import { KeptFileChips } from '../orderRationale/KeptFileList';
+import { useOpenKeptFile } from '../orderRationale/useOpenKeptFile';
 
 /**
  * A trading plan waiting on a person, in the shape an order is asked in.
  *
- * The agent's reason tells of the limits it proposed, so it goes once the user
- * has changed them.
+ * The agent's reason is the plan's thesis, which its orders rest on, so it
+ * stays once the user has changed the limits, marked as written before.
  *
  * What it shows is what approving allows: the yes carries the limits on the
  * card, and those are what come into force. They are read from the plan as the
@@ -43,6 +45,13 @@ export function TradingPlanCard({ data, onApprove, onReject, resultPending = fal
   const ended = canAct && stored && (stored.expired || stored.status !== 'proposed') ? stored : null;
   const waits = canAct && !ended;
   const [editing, setEditing] = useState(false);
+  const kept = useOpenKeptFile();
+  const files = !!asked.files?.length && (
+    <div className="mt-3">
+      <p className="pb-1.5 text-xs text-(--color-text-tertiary)">{t('orders:rationale.basedOn')}</p>
+      <KeptFileChips by={{ kind: 'plan', id: asked.plan_id }} files={asked.files} onOpen={kept.open} />
+    </div>
+  );
   const [reason, setReason] = useState('');
   // Ticked here, or in the limits as they were saved; never by the agent.
   const [ticked, setTicked] = useState<boolean | null>(null);
@@ -69,11 +78,13 @@ export function TradingPlanCard({ data, onApprove, onReject, resultPending = fal
       <div className="rounded-lg border border-(--color-border-muted) px-4 py-3">
         <p className="mb-2 text-xs text-(--color-text-tertiary)">{t('tradingPlans:card.asked')}</p>
         <PlanLimits terms={{ ...asked.terms, allow_short: asked.asked_short }} />
+        {files}
       </div>
     </SettledStep>
   );
 
   return (
+    <>
     <ResolveSwap resolved={rejected || (approved && !resultPending)} settled={settled}>
       <div
         className="rounded-lg border border-(--color-border-muted) bg-(--color-bg-card) px-4 py-3"
@@ -105,7 +116,10 @@ export function TradingPlanCard({ data, onApprove, onReject, resultPending = fal
           </span>
         </div>
         <h3 className="text-[0.9375rem] font-semibold leading-snug text-(--color-text-primary) [overflow-wrap:anywhere]">{plan.name}</h3>
-        <p className="mb-3 mt-0.5 whitespace-pre-line text-xs leading-relaxed text-(--color-text-secondary) [overflow-wrap:anywhere]">{stored?.edited ? t('tradingPlans:card.edited') : shownReason(plan)}</p>
+        <div className="mb-3 mt-0.5 text-xs leading-relaxed">
+          <p className="whitespace-pre-line text-(--color-text-secondary) [overflow-wrap:anywhere]">{shownReason(plan)}</p>
+          {stored?.edited && <p className="text-(--color-text-tertiary)">{t('tradingPlans:card.edited')}</p>}
+        </div>
         {editing && waits ? (
           <PlanLimitsForm
             plan={{ ...plan, terms: { ...plan.terms, allow_short: allowShort } }}
@@ -120,6 +134,7 @@ export function TradingPlanCard({ data, onApprove, onReject, resultPending = fal
                 <ShortSales mode={plan.terms.mode} terms={plan.terms} allowed={allowShort} onChange={setTicked} />
               </div>
             )}
+            {files}
             {(waits || ended?.expired || ended?.status === 'refused') && (
               <div className="mt-2.5 border-t border-(--color-border-muted) pt-2.5">
                 {waits && !unread && (
@@ -181,5 +196,7 @@ export function TradingPlanCard({ data, onApprove, onReject, resultPending = fal
         )}
       </div>
     </ResolveSwap>
+    {kept.dialog}
+    </>
   );
 }

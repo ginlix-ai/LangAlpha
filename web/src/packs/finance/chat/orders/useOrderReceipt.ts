@@ -20,6 +20,8 @@ import type {
   OrderReceipt,
   OrderStatus,
 } from '@/types/sse';
+import { rationaleWords } from '../../orderRationale/rationaleWords';
+import type { OrderFile } from '@/types/orders';
 import { orderTicket, type OrderPart, type OrderTicketView } from './orderSummary';
 import { useDirectToolVendorLabel } from '@/pages/ChatAgent/components/mcp/useDirectToolVendor';
 
@@ -231,6 +233,11 @@ export interface OrderReceiptView {
   actionUrl: string | null;
   /** The plan that let it out unasked; one it fell outside of was the approval card's to say. */
   plan: OrderPlan | null;
+  /** The plan the order follows, by name, where `plan` has not said it. */
+  follows: string | null;
+  /** The agent's reason, its figures hidden with the order's, and the files the order itself rested on. */
+  reason: string | null;
+  files: readonly OrderFile[];
 }
 
 export function useOrderReceipt(artifact: Record<string, unknown>): OrderReceiptView | null {
@@ -261,6 +268,10 @@ export function useOrderReceipt(artifact: Record<string, unknown>): OrderReceipt
   const reconciled = current?.instrument;
   const instrument = instrumentLabel(reconciled) ? reconciled : order?.instrument;
 
+  const plan = order?.plan && !order.plan.miss ? order.plan : null;
+  const rationale = order?.rationale;
+  const say = (words: string) => rationaleWords(words, { account: receipt.account_ref, hidden: shown.hidden });
+
   return {
     attemptId: receipt.attempt_id,
     vendor: receipt.vendor || '',
@@ -273,6 +284,9 @@ export function useOrderReceipt(artifact: Record<string, unknown>): OrderReceipt
     ticket: order ? orderTicket({ ...order, instrument }, { ...shown, fill: receipt.outcome }) : null,
     outcome: orderOutcomeView(receipt.outcome, order, shown),
     actionUrl: receipt.outcome.action_url ?? null,
-    plan: order?.plan && !order.plan.miss ? order.plan : null,
+    plan,
+    follows: rationale?.plan && rationale.plan.plan_id !== plan?.plan_id ? say(rationale.plan.name) : null,
+    reason: rationale?.reason ? say(rationale.reason) : null,
+    files: rationale?.files ?? [],
   };
 }

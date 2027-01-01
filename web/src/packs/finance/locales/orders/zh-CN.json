@@ -164,9 +164,24 @@
       "uncounted": "之前有一笔订单的数量未知，无法算出计划的剩余额度。",
       "buyPrice": "{{asked}} 高于 {{limit}} 的上限。",
       "sellPrice": "{{asked}} 低于 {{limit}} 的下限。",
-      "quantity": "{{limit}} 中只剩 {{left}}。",
+      "quantity": "额度 {{limit}}，还剩 {{left}}。",
       "value": "加上这笔合计 {{asked}}，超过 {{limit}} 的上限。",
       "other": "这笔订单不符合计划的限制。"
     }
+  },
+  "rationale": {
+    "reason": "理由",
+    "basedOn": "依据",
+    "version": "备忘录 · v{{version}}",
+    "savedAt": "保存于 {{date}}",
+    "now": "现为 v{{version}}",
+    "deleted": "已从 Drive 删除",
+    "beforeEdit": "写于你修改计划限制之前。",
+    "openDrive": "在 Drive 中打开",
+    "openWorkspace": "在工作区中打开",
+    "download": "下载",
+    "back": "返回订单",
+    "downloadFailed": "{{name}} 下载失败",
+    "noAccess": "你已无法访问这个文件原来所在的位置。"
   }
 }

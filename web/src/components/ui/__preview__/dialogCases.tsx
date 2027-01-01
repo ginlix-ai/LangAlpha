@@ -4,7 +4,7 @@ import '@/pages/ChatAgent/components/computerCards.css';
 import { ApiError } from '@/api/client';
 import { refusalSaying } from '@/pages/ChatAgent/utils/api/refusal';
 import type { Computer } from '@/types/api';
-import { COMPUTERS, CLOUD, SIZED, SPACES, WORKSPACES, computer, computerMove, driveFile, publishedEntry, sshComputer, windowsComputer } from './dialogFixtures';
+import { COMPUTERS, CLOUD, SIZED, SPACES, WORKSPACES, computer, computerMove, driveFile, keptFile, publishedEntry, sshComputer, windowsComputer } from './dialogFixtures';
 
 const nothing = () => {};
 const never = () => new Promise<never>(() => {});
@@ -54,6 +54,7 @@ const MemoMarkDialog = lazy(async () => ({ default: (await import('@/pages/Drive
 const SaveSharedCopy = lazy(() => import('@/pages/Drive/SaveSharedCopy'));
 const AddPortfolioHoldingDialog = lazy(() => import('@/pages/Dashboard/components/AddPortfolioHoldingDialog'));
 const AddWatchlistItemDialog = lazy(() => import('@/pages/Dashboard/components/AddWatchlistItemDialog'));
+const KeptFileDialog = lazy(async () => ({ default: (await import('@/packs/finance/orderRationale/KeptFileDialog')).KeptFileDialog }));
 const ConfirmDeleteDialog = lazy(() => import('@/pages/Automations/components/ConfirmDeleteDialog'));
 const CliApprovalDialog = lazy(() => import('@/components/CliApproval/CliApprovalDialog'));
 
@@ -181,6 +182,7 @@ const CASES: Record<string, [DialogCase['kind'], () => ReactNode]> = {
   'vendor-terms': ['confirm', () => <VendorTermsDialog terms={{ vendor: 'firecrawl', name: 'Firecrawl', terms_url: 'https://example.com/terms', requested_at: NOW }} onAccept={nothing} onDismiss={nothing} />],
   'trading-plan': ['confirm', () => <TradingAgreementDialog level="plan_first" pending={false} outdated={false} onAgree={nothing} onCancel={nothing} />],
   'trading-autonomous': ['confirm', () => <TradingAgreementDialog level="autonomous" pending={false} outdated onAgree={nothing} onCancel={nothing} />],
+  'kept-file': ['viewer', () => <KeptFileDialog kept={{ by: { kind: 'order', id: 'o-1' }, file: keptFile }} onClose={nothing} />],
   'portfolio-holding': ['form', () => <AddPortfolioHoldingDialog open onClose={nothing} onAdd={never} />],
   'watchlist-item': ['form', () => <AddWatchlistItemDialog open onClose={nothing} onAdd={never} />],
   'delete-automation': ['confirm', () => <ConfirmDeleteDialog open onOpenChange={nothing} onConfirm={nothing} automationName={WORKSPACES[0].name} loading={false} />],

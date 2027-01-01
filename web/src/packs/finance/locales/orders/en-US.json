@@ -164,9 +164,24 @@
       "uncounted": "An earlier order's size isn't known, so what is left can't be worked out.",
       "buyPrice": "{{asked}} is above its {{limit}} limit.",
       "sellPrice": "{{asked}} is below its {{limit}} limit.",
-      "quantity": "Only {{left}} of {{limit}} left.",
+      "quantity": "It has {{left}} of {{limit}} left.",
       "value": "This would bring it to {{asked}}, over its {{limit}} limit.",
       "other": "This order doesn't fit its limits."
     }
+  },
+  "rationale": {
+    "reason": "Reason",
+    "basedOn": "Based on",
+    "version": "Memo · v{{version}}",
+    "savedAt": "Saved {{date}}",
+    "now": "Now v{{version}}",
+    "deleted": "Deleted from Drive",
+    "beforeEdit": "Written before you changed the plan's limits.",
+    "openDrive": "Open in Drive",
+    "openWorkspace": "Open in workspace",
+    "download": "Download",
+    "back": "Back to the order",
+    "downloadFailed": "Couldn't download {{name}}",
+    "noAccess": "This file came from a place you no longer have access to."
   }
 }

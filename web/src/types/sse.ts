@@ -2,6 +2,7 @@
 import type {
   OrderAction,
   OrderFailure,
+  OrderRationale,
   OrderMode,
   OrderMoney,
   OrderPlan,
@@ -433,6 +434,7 @@ export interface OrderProposal extends OrderSummary {
   account_ref?: string | null;
   /** Absent where the user has no trading plan that speaks for it. */
   plan?: OrderPlan | null;
+  rationale?: OrderRationale | null;
 }
 
 /** What the brokerage answered, mapped onto the attempt lifecycle. */

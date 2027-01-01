@@ -74,7 +74,7 @@
     "loadFailed": "当前限制加载失败，暂时无法批准这个计划。",
     "asksFirst": "在限制范围内的订单会直接发出，不再询问你。其他订单仍会先询问。",
     "reasonPlaceholder": "拒绝原因（可选）",
-    "edited": "限制已由你修改。"
+    "edited": "写于你修改限制之前。"
   },
   "form": {
     "symbols": "代码",

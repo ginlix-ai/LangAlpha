@@ -3,6 +3,7 @@ import type {
   OrderAction,
   OrderAssetClass,
   OrderFailure,
+  OrderRationale,
   OrderMode,
   OrderMoney,
   OrderPlan,
@@ -96,6 +97,9 @@ export interface OrderAmendment {
   action: OrderAction;
   order: OrderSummary | null;
   dispatched_at: string | null;
+  /** The plan that let it out, or with a `miss` the one it fell outside of. */
+  plan?: OrderPlan | null;
+  rationale?: OrderRationale | null;
 }
 
 /** Why an open order's status may be old: its brokerage connection is gone, which
@@ -119,6 +123,7 @@ export interface OrderAttempt {
   status: OrderStatus;
   approval_required: boolean;
   plan?: OrderPlan | null;
+  rationale?: OrderRationale | null;
   decided_at: string | null;
   decision_message: string | null;
   /** When its approval was spent. Only `dispatched_at` says it left for the broker. */

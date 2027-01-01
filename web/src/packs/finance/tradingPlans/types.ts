@@ -1,4 +1,4 @@
-import type { OrderAssetClass } from '@/types/orders';
+import type { OrderAssetClass, OrderFile } from '@/types/orders';
 
 /** The kinds a plan can cover; a spread and an unread order never fit one. */
 export type PlanAssetClass = Exclude<OrderAssetClass, 'option_combo' | 'other'>;
@@ -40,6 +40,8 @@ export interface TradingPlan {
   terms: PlanTerms;
   /** The agent asked for short sales. */
   asked_short: boolean;
+  /** What the plan rests on. Absent on a card from before plans kept files. */
+  files?: OrderFile[];
 }
 
 /** A plan as the user's own list has it. */

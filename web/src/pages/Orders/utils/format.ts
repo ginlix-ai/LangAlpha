@@ -50,7 +50,9 @@ export function amendmentText(t: TFunction, order: OrderAttempt, amendment: Orde
   if (!key) return '';
   const asked = { ...amendment.order, currency: amendment.order?.currency ?? order.order?.currency };
   const qty = orderSize(asked, opts);
-  const price = orderLimitPrice(asked, opts) || orderStopPrice(asked, opts);
+  const limit = orderLimitPrice(asked, opts);
+  const stop = orderStopPrice(asked, opts);
+  const price = limit && stop ? `${limit} (${t('orders:stopAt', { price: stop })})` : limit || stop;
   return t(key, { terms: qty && price ? t('orders:amendment.terms', { qty, price }) : qty || price });
 }
 

@@ -15,6 +15,8 @@ const OWN: Record<string, string> = {
   trading_disabled: `${KEY}.tradingDisabled`,
   plan_ended: `${KEY}.planEnded`,
   holdings_old: `${KEY}.holdingsOld`,
+  reason_required: `${KEY}.reasonRequired`,
+  rationale_refused: `${KEY}.rationaleRefused`,
   thread_deleted: `${KEY}.threadDeleted`,
   turn_replaced: `${KEY}.turnReplaced`,
   never_executed: `${KEY}.neverSent`,

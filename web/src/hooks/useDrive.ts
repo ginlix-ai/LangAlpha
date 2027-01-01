@@ -321,6 +321,7 @@ export function invalidateDriveSpace(queryClient: QueryClient, space: string, go
   void queryClient.invalidateQueries({ queryKey: queryKeys.drive.space(space), predicate: (q) => !isGone(q.queryKey) });
   if (gone !== undefined) void queryClient.invalidateQueries({ queryKey: queryKeys.drive.space(space), predicate: (q) => isGone(q.queryKey), refetchType: 'none' });
   void queryClient.invalidateQueries({ queryKey: queryKeys.drive.spaces() });
+  void queryClient.invalidateQueries({ queryKey: queryKeys.drive.keptNowAll });
 }
 
 /**
