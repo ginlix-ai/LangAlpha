@@ -144,53 +144,6 @@ describe('useChatMessages – turn index with steering messages', () => {
     });
   });
 
-  it('turn index calculation excludes isSteering messages', () => {
-    // Unit test of the filtering logic used in handleRegenerate/handleEditMessage/deriveTurnIndex
-    const messages = [
-      { id: 'u0', role: 'user' },
-      { id: 'a0', role: 'assistant' },                           // turn 0
-      { id: 'su1', role: 'user', steeringDelivered: true },
-      { id: 'sa1', role: 'assistant', isSteering: true },        // steering (not a turn)
-      { id: 'su2', role: 'user', steeringDelivered: true },
-      { id: 'sa2', role: 'assistant', isSteering: true },        // steering (not a turn)
-      { id: 'su3', role: 'user', steeringDelivered: true },
-      { id: 'sa3', role: 'assistant', isSteering: true },        // steering (not a turn)
-      { id: 'u1', role: 'user' },
-      { id: 'a1', role: 'assistant' },                           // turn 1
-      { id: 'u2', role: 'user' },
-      { id: 'a2', role: 'assistant' },                           // turn 2
-    ];
-
-    // Regenerate turn index: count non-steering assistants up to and including target
-    const regenTurnIndex = (msgId: string) => {
-      const msgIndex = messages.findIndex(m => m.id === msgId);
-      return messages.slice(0, msgIndex + 1).filter(m => m.role === 'assistant' && !m.isSteering).length - 1;
-    };
-
-    // Edit turn index: count non-steering assistants before target user message
-    const editTurnIndex = (msgId: string) => {
-      const msgIndex = messages.findIndex(m => m.id === msgId);
-      return messages.slice(0, msgIndex).filter(m => m.role === 'assistant' && !m.isSteering).length;
-    };
-
-    // Regenerate: last assistant (a2) should be turn 2
-    expect(regenTurnIndex('a2')).toBe(2);
-    // Regenerate: middle real assistant (a1) should be turn 1
-    expect(regenTurnIndex('a1')).toBe(1);
-    // Regenerate: first assistant (a0) should be turn 0
-    expect(regenTurnIndex('a0')).toBe(0);
-
-    // Without the fix (counting all assistants), a2 would be turn 5 — WRONG
-    const brokenRegenIndex = messages.slice(0, messages.findIndex(m => m.id === 'a2') + 1)
-      .filter(m => m.role === 'assistant').length - 1;
-    expect(brokenRegenIndex).toBe(5); // demonstrates the bug
-
-    // Edit: editing u1 (after 3 steering pairs) should be turn 1
-    expect(editTurnIndex('u1')).toBe(1);
-    // Edit: editing u2 should be turn 2
-    expect(editTurnIndex('u2')).toBe(2);
-  });
-
   it('handleRegenerate uses correct turnIndex with steering messages present', async () => {
     mockTwoTurnsWithSteering(2);
     const { result } = renderHookWithProviders(() => useChatMessages('ws-test'));

@@ -16,7 +16,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { Mock } from 'vitest';
 import { act, waitFor } from '@testing-library/react';
-import { renderHookWithProviders } from '@/test/utils';
+import { deferred, renderHookWithProviders } from '@/test/utils';
 import { settleMountEffect, threadStatus } from './chatHookHarness';
 
 vi.mock('react-i18next', () => ({
@@ -41,13 +41,6 @@ const mockReconnect = reconnectToWorkflowStream as Mock;
 const mockReplay = replayThreadHistory as Mock;
 
 const IDLE = threadStatus();
-
-/** Externally-resolvable promise so a test can hold an await open then release it. */
-function deferred<T>() {
-  let resolve!: (v: T) => void;
-  const promise = new Promise<T>((r) => { resolve = r; });
-  return { promise, resolve };
-}
 
 describe('useChatMessages — reconnect guards (D1 post-await load guard, D2 instance isolation)', () => {
   beforeEach(() => {

@@ -97,14 +97,7 @@ describe('useChatMessages — interrupt card de-dup by interrupt_id', () => {
       event: 'interrupt',
       turn_index: turn,
       interrupt_id: interruptId,
-      action_requests: [{
-        type: 'ptc_agent',
-        workspace_id: 'ws-x',
-        workspace_name: 'Analysis',
-        question,
-        report_back: true,
-        tool_call_id: `tc-${interruptId}`,
-      }],
+      action_requests: [{ ...analystAction(`tc-${interruptId}`), question }],
     });
 
     mockReplay.mockImplementation((_tid: string, onEvent: (e: Record<string, unknown>) => void) => {

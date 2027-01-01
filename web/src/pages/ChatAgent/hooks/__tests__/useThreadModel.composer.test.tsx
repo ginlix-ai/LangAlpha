@@ -16,7 +16,7 @@ import { NoticeHeader } from '@/components/ui/chat-input.notices';
 import type { ComposerSend } from '@/components/ui/chat-input.types';
 import { ChatInputRegistry, ContextBus } from '@/lib/contextBus';
 import { queryKeys } from '@/lib/queryKeys';
-import { createTestQueryClient } from '@/test/utils';
+import { deferred, createTestQueryClient } from '@/test/utils';
 import type { Thread } from '@/types/api';
 import { useComposerNotices } from '../../components/chatView/useComposerNotices';
 import type { FallbackSuggestion } from '../../session/types';
@@ -91,13 +91,6 @@ const SUGGESTION: FallbackSuggestion = { fromModel: 'model-thread', toModel: 'mo
 
 function row(llm_model: string | null): Thread {
   return { thread_id: THREAD, llm_model } as unknown as Thread;
-}
-
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  let reject!: (error: unknown) => void;
-  const promise = new Promise<T>((res, rej) => { resolve = res; reject = rej; });
-  return { promise, resolve, reject };
 }
 
 const failure = () => Object.assign(new Error('400'), { response: { status: 400 } });

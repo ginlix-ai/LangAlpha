@@ -140,6 +140,20 @@ export function threadStatus(over: Record<string, unknown> = {}) {
   };
 }
 
+/**
+ * A mock reconnect reader that streams ONE chunk and resolves, a SUCCESSFUL
+ * attach. Exact-count assertions need this: a zero-content end deliberately
+ * releases the run-id dedup latch for a bounded retry, so an event-less mock
+ * reads as a FAILED attach and legitimately re-attaches once.
+ */
+export function streamedReconnect() {
+  return (...args: unknown[]) => {
+    const onEvent = args[3] as (e: Record<string, unknown>) => void;
+    onEvent({ event: 'message_chunk', role: 'assistant', agent: 'main', content_type: 'text', content: 'summary…' });
+    return Promise.resolve({ disconnected: false, aborted: false });
+  };
+}
+
 /** One captured mux socket: cursors sent on connect, and a line feeder. */
 export interface MuxConnection {
   threadId: string;

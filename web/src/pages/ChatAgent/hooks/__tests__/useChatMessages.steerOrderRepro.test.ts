@@ -1,8 +1,4 @@
-/**
- * SCRATCH REPRO (uncommitted): drive the real history-replay path with the
- * exact event stream of the steering-order incident and inspect the
- * resulting message order.
- */
+/** Replays the recorded event streams of a steering-order incident through the real history path. */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { Mock } from 'vitest';
 import { waitFor } from '@testing-library/react';
@@ -23,12 +19,7 @@ vi.mock('../utils/threadStorage', () => ({
   removeStoredThreadId: vi.fn(),
 }));
 
-vi.mock('../../utils/api', async () => {
-  const harness = await import('./chatHookHarness');
-  return harness.apiMockModule({
-    getWorkflowStatus: vi.fn().mockResolvedValue(harness.threadStatus()),
-  });
-});
+vi.mock('../../utils/api', async () => (await import('./chatHookHarness')).apiMockModule());
 
 import { replayThreadHistory, getWorkflowStatus } from '../../utils/api';
 import { useChatMessages } from '../useChatMessages';
@@ -37,22 +28,9 @@ const mockReplay = replayThreadHistory as Mock;
 const mockStatus = getWorkflowStatus as Mock;
 
 interface AnyMsg {
-  id: string;
   role: string;
-  content?: string;
   steeringDelivered?: boolean;
-  contentSegments?: Array<{ type: string; order: number; subagentId?: string; content?: string }>;
-}
-
-function describeMessages(msgs: AnyMsg[]): string[] {
-  return msgs.map((m) => {
-    const segs = (m.contentSegments || [])
-      .map((s) => `${s.type}${s.type === 'subagent_task' ? `:${s.subagentId}` : ''}@${s.order}`)
-      .join(',');
-    const flags = m.steeringDelivered ? ' [steeringDelivered]' : '';
-    const text = typeof m.content === 'string' ? m.content.slice(0, 40).replace(/\n/g, ' ') : '';
-    return `${m.role}(${m.id})${flags} :: ${text} :: segs=[${segs}]`;
-  });
+  contentSegments?: Array<{ type: string }>;
 }
 
 describe('steering-order incident repro', () => {
@@ -63,9 +41,6 @@ describe('steering-order incident repro', () => {
       status: 'completed',
       pending_report_back: false,
       active_tasks: ['prkuCg', 'zcYd1g'],
-    });
-    mockReplay.mockImplementation(async (_tid: string, cb: (e: Record<string, unknown>) => void) => {
-      for (const e of INCIDENT_EVENTS as Record<string, unknown>[]) cb(e);
     });
   });
 
@@ -89,10 +64,6 @@ describe('steering-order incident repro', () => {
     await new Promise((r) => setTimeout(r, 20));
 
     const msgs = result.current.messages as unknown as AnyMsg[];
-    // eslint-disable-next-line no-console
-    console.log('=== MESSAGE ORDER ===');
-    for (const line of describeMessages(msgs)) console.log(line);
-
     const steerIdx = msgs.findIndex((m) => m.role === 'user' && m.steeringDelivered);
     expect(steerIdx).toBeGreaterThan(-1);
 
@@ -102,8 +73,6 @@ describe('steering-order incident repro', () => {
     const segsAfter = msgs.slice(steerIdx + 1).flatMap((m) => m.contentSegments || []);
     const tasksBefore = segsBefore.filter((s) => s.type === 'subagent_task').length;
     const tasksAfter = segsAfter.filter((s) => s.type === 'subagent_task').length;
-    // eslint-disable-next-line no-console
-    console.log('tasksBefore=', tasksBefore, 'tasksAfter=', tasksAfter);
 
     expect(tasksBefore).toBe(1);
     expect(tasksAfter).toBe(1);

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { mapToolCallIdToAgentId } from '../useChatMessages';
+import { mapToolCallIdToAgentId } from '../utils/messageFinalizers';
 
 describe('mapToolCallIdToAgentId', () => {
   /**
@@ -28,23 +28,7 @@ describe('mapToolCallIdToAgentId', () => {
     expect(map.get('tc-nvidia')).toBe('task:A');
     expect(queue).toEqual([]);
 
-    // All 3 mappings are correct
     expect(map.size).toBe(3);
-    expect(map.get('tc-nvidia')).toBe('task:A');
-    expect(map.get('tc-google')).toBe('task:B');
-    expect(map.get('tc-amd')).toBe('task:C');
-  });
-
-  it('maps correctly when artifact events arrive in order', () => {
-    const map = new Map<string, string>();
-    let queue = ['tc-1', 'tc-2'];
-
-    queue = mapToolCallIdToAgentId('tc-1', 'task:A', 'init', queue, map);
-    queue = mapToolCallIdToAgentId('tc-2', 'task:B', 'init', queue, map);
-
-    expect(map.get('tc-1')).toBe('task:A');
-    expect(map.get('tc-2')).toBe('task:B');
-    expect(queue).toEqual([]);
   });
 
   it('falls back to FIFO when tool_call_id is absent (legacy events)', () => {

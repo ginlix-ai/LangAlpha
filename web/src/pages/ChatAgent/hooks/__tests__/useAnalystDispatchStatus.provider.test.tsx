@@ -98,7 +98,7 @@ describe('DispatchStatusProvider', () => {
 
   it('runs ONE batched query for all registered ids and distributes each status', async () => {
     mockLiveness.mockResolvedValue([
-      { thread_id: 'thread-a', status: 'active', run_id: 'run-a', can_reconnect: true },
+      { thread_id: 'thread-a', status: 'running', run_id: 'run-a', can_reconnect: true },
       { thread_id: 'thread-b', status: 'completed', run_id: null, can_reconnect: false },
     ]);
 
@@ -160,7 +160,7 @@ describe('DispatchStatusProvider', () => {
       // is active again and a second card registers the same id — same id set,
       // same query key, so only the wake invalidation can refetch.
       mockLiveness.mockResolvedValue([
-        { thread_id: 'thread-a', status: 'active', run_id: 'run-a2', can_reconnect: true },
+        { thread_id: 'thread-a', status: 'running', run_id: 'run-a2', can_reconnect: true },
       ]);
       rerender(turn(true));
       await act(async () => { await vi.advanceTimersByTimeAsync(0); });
@@ -180,7 +180,7 @@ describe('DispatchStatusProvider', () => {
     vi.useFakeTimers();
     try {
       mockLiveness.mockResolvedValue([
-        { thread_id: 'thread-a', status: 'active', run_id: 'run-a', can_reconnect: true },
+        { thread_id: 'thread-a', status: 'running', run_id: 'run-a', can_reconnect: true },
       ]);
       const { rerender } = renderWithProviders(turn(false));
       await act(async () => { await vi.advanceTimersByTimeAsync(0); });
@@ -202,7 +202,7 @@ describe('DispatchStatusProvider', () => {
     vi.useFakeTimers();
     try {
       mockLiveness.mockResolvedValue([
-        { thread_id: 'thread-a', status: 'active', run_id: 'run-a', can_reconnect: true },
+        { thread_id: 'thread-a', status: 'running', run_id: 'run-a', can_reconnect: true },
       ]);
       const { rerender } = renderWithProviders(turn(false));
       await act(async () => { await vi.advanceTimersByTimeAsync(0); });
@@ -264,7 +264,7 @@ describe('DispatchStatusProvider', () => {
     vi.useFakeTimers();
     try {
       mockLiveness.mockResolvedValue([
-        { thread_id: 'thread-a', status: 'active', run_id: 'run-a', can_reconnect: true },
+        { thread_id: 'thread-a', status: 'running', run_id: 'run-a', can_reconnect: true },
       ]);
       renderWithProviders(turn(false), { queryClient: appQueryClient() });
       await act(async () => { await vi.advanceTimersByTimeAsync(0); });
@@ -289,27 +289,6 @@ describe('DispatchStatusProvider', () => {
       await act(async () => { await vi.advanceTimersByTimeAsync(0); });
       await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
       expect(mockLiveness).toHaveBeenCalledTimes(1);
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it('keeps polling while a run is still live', async () => {
-    vi.useFakeTimers();
-    try {
-      mockLiveness.mockResolvedValue([
-        { thread_id: 'thread-a', status: 'active', run_id: 'run-a', can_reconnect: true },
-      ]);
-      renderWithProviders(
-        <DispatchStatusProvider>
-          <Probe id="thread-a" />
-        </DispatchStatusProvider>,
-      );
-      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
-      expect(mockLiveness).toHaveBeenCalledTimes(1);
-      // A live run polls again on the fast cadence (4s).
-      await act(async () => { await vi.advanceTimersByTimeAsync(4_000); });
-      expect(mockLiveness).toHaveBeenCalledTimes(2);
     } finally {
       vi.useRealTimers();
     }

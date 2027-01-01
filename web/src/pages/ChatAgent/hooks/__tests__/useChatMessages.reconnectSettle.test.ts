@@ -167,6 +167,26 @@ const emptyBubbles = (hook: Hook) =>
 
 const ended = () => threadStatus({ can_reconnect: false, status: 'completed', latest_turn_index: 1 });
 
+/** Sends a turn whose stream drops, then reconnects through `frames` into a second drop, by which
+ *  time its run has ended. `watch` wraps each status check, as `watchReload`'s `seeing` does. */
+function dropTwiceThenEnd(
+  hook: Hook,
+  frames: Record<string, unknown>[],
+  watch: <T>(status: () => T) => () => T = (status) => status,
+) {
+  let reconnectDropped = false;
+  const dropsOnce: Attempt = failsAfter(frames, 'drops');
+  return dropThenReconnect(
+    hook,
+    async (...args: Parameters<Attempt>) => {
+      const result = await dropsOnce(...args);
+      reconnectDropped = true;
+      return result;
+    },
+    watch(() => (reconnectDropped ? ended() : running())),
+  );
+}
+
 /**
  * What a give-up left, as the reload it asks for finds it. The reload checks
  * the status before its replay clears the bubbles the give-up handed over, so
@@ -700,17 +720,7 @@ describe('useChatMessages: a reconnect settles the bubble it continues', () => {
 
   it('a reconnect that drops after its run ended gives up the way a first drop does', async () => {
     const hook = await mount();
-    let reconnectDropped = false;
-    const dropsOnce: Attempt = failsAfter([{ ...chunk(' and then'), _eventId: 3 }], 'drops');
-    await dropThenReconnect(
-      hook,
-      async (...args: Parameters<Attempt>) => {
-        const result = await dropsOnce(...args);
-        reconnectDropped = true;
-        return result;
-      },
-      () => (reconnectDropped ? ended() : running()),
-    );
+    await dropTwiceThenEnd(hook, [{ ...chunk(' and then'), _eventId: 3 }]);
     await waitFor(() => expect(hook.result.current.isLoading).toBe(false), { timeout: 3000 });
 
     // The give-up reloads the transcript, rather than leaving the drop as an error.
@@ -723,17 +733,7 @@ describe('useChatMessages: a reconnect settles the bubble it continues', () => {
     const hook = await mount();
     // The give-up reloads; what it left is what the reload starts from.
     const { atReload, seeing } = watchReload(hook);
-    let reconnectDropped = false;
-    const dropsOnce: Attempt = failsAfter([{ ...planUpdate, _eventId: 3 }, { ...chunk(' and then'), _eventId: 4 }], 'drops');
-    await dropThenReconnect(
-      hook,
-      async (...args: Parameters<Attempt>) => {
-        const result = await dropsOnce(...args);
-        reconnectDropped = true;
-        return result;
-      },
-      seeing(() => (reconnectDropped ? ended() : running())),
-    );
+    await dropTwiceThenEnd(hook, [{ ...planUpdate, _eventId: 3 }, { ...chunk(' and then'), _eventId: 4 }], seeing);
     await waitFor(() => expect(atReload.current).not.toBeNull(), { timeout: 3000 });
 
     expect(endedOn(atReload.current!, 'and then')).toEqual(SETTLED);
@@ -808,23 +808,13 @@ describe('useChatMessages: a reconnect settles the bubble it continues', () => {
   it('giving up settles every bubble a dropped reconnect wrote to', async () => {
     const hook = await mount();
     const { atReload, seeing } = watchReload(hook);
-    let reconnectDropped = false;
     // The list is on the bubble before the steer, which moved it on before the drop.
-    const dropsOnce: Attempt = failsAfter([
+    await dropTwiceThenEnd(hook, [
       { ...chunk(' then more'), _eventId: 3 },
       { ...planUpdate, _eventId: 4 },
       { ...steered, _eventId: 5 },
       { ...chunk('after the steer'), _eventId: 6 },
-    ], 'drops');
-    await dropThenReconnect(
-      hook,
-      async (...args: Parameters<Attempt>) => {
-        const result = await dropsOnce(...args);
-        reconnectDropped = true;
-        return result;
-      },
-      seeing(() => (reconnectDropped ? ended() : running())),
-    );
+    ], seeing);
     await waitFor(() => expect(atReload.current).not.toBeNull(), { timeout: 3000 });
 
     expect(endedOn(atReload.current!, 'then more')).toEqual(SETTLED);
@@ -1186,16 +1176,7 @@ describe('useChatMessages: a reconnect settles the bubble it continues', () => {
 
   it('a steer refused inside a running turn is not marked persisted when the turn ends', async () => {
     const hook = await mount();
-    let finish: () => void = () => {};
-    mockSendStream.mockImplementationOnce((_msg: string, _ws: string, _tid: string | null, { onEvent }: { onEvent: Emit }) =>
-      new Promise((resolve) => {
-        onEvent({ event: 'metadata', thread_id: 'th-1', run_id: 'run-1', turn_index: 1, _eventId: 1 });
-        onEvent({ ...chunk('the answer'), _eventId: 2 });
-        finish = () => {
-          onEvent({ ...chunk('', { finish_reason: 'stop' }), _eventId: 3 });
-          resolve({ disconnected: false });
-        };
-      }));
+    const turn = runningTurn('run-1', 1, 'the answer');
     mockSendStream.mockImplementationOnce(async () => {
       throw Object.assign(new Error('Server error'), { status: 500 });
     });
@@ -1208,7 +1189,7 @@ describe('useChatMessages: a reconnect settles the bubble it continues', () => {
       await flush();
     });
     await act(async () => {
-      finish();
+      turn.finish();
       await flush();
     });
     await waitFor(() => expect(hook.result.current.isLoading).toBe(false));
@@ -1224,16 +1205,7 @@ describe('useChatMessages: a reconnect settles the bubble it continues', () => {
 
   /** Sends a turn, steers it, has the server refuse the steer with `refusal`, then ends the turn. */
   async function steerRefusedMidTurn(hook: Hook, refusal: Error) {
-    let finish: () => void = () => {};
-    mockSendStream.mockImplementationOnce((_msg: string, _ws: string, _tid: string | null, { onEvent }: { onEvent: Emit }) =>
-      new Promise((resolve) => {
-        onEvent({ event: 'metadata', thread_id: 'th-1', run_id: 'run-1', turn_index: 1, _eventId: 1 });
-        onEvent({ ...chunk('the answer'), _eventId: 2 });
-        finish = () => {
-          onEvent({ ...chunk('', { finish_reason: 'stop' }), _eventId: 3 });
-          resolve({ disconnected: false });
-        };
-      }));
+    const turn = runningTurn('run-1', 1, 'the answer');
     mockSendStream.mockImplementationOnce(async () => {
       throw refusal;
     });
@@ -1246,7 +1218,7 @@ describe('useChatMessages: a reconnect settles the bubble it continues', () => {
       await flush();
     });
     await act(async () => {
-      finish();
+      turn.finish();
       await flush();
     });
     await waitFor(() => expect(hook.result.current.isLoading).toBe(false));
@@ -1308,17 +1280,7 @@ describe('useChatMessages: a reconnect settles the bubble it continues', () => {
 
   it('giving up on a run that ended during the drop shows the turn once, as the reload has it', async () => {
     const hook = await mount();
-    let reconnectDropped = false;
-    const dropsOnce: Attempt = failsAfter([{ ...chunk(' and then'), _eventId: 3 }], 'drops');
-    await dropThenReconnect(
-      hook,
-      async (...args: Parameters<Attempt>) => {
-        const result = await dropsOnce(...args);
-        reconnectDropped = true;
-        return result;
-      },
-      () => (reconnectDropped ? ended() : running()),
-    );
+    await dropTwiceThenEnd(hook, [{ ...chunk(' and then'), _eventId: 3 }]);
     // The reload's replay has the turn the drop cut off, finished.
     mockReplay.mockImplementation(async (_tid: string, onEvent: Emit) => {
       onEvent({ event: 'user_message', turn_index: 0, content: 'question 0', run_id: 'run-0' });
@@ -1886,14 +1848,10 @@ describe('useChatMessages: a reconnect settles the bubble it continues', () => {
 
   it('a delivery leaves a steer the server has not yet answered for the delivery that names it', async () => {
     const hook = await mount();
-    const run: { send: Emit; end: () => void } = { send: () => {}, end: () => {} };
-    mockSendStream.mockImplementationOnce((_msg: string, _ws: string, _tid: string | null, { onEvent }: { onEvent: Emit }) =>
-      new Promise((resolve) => {
-        onEvent({ event: 'metadata', thread_id: 'th-1', run_id: 'run-1', turn_index: 1, _eventId: 1 });
-        onEvent({ ...chunk('the answer'), _eventId: 2 });
-        run.send = onEvent;
-        run.end = () => resolve({ disconnected: false });
-      }));
+    let send: Emit = () => {};
+    const turn = runningTurn('run-1', 1, 'the answer', (onEvent) => {
+      send = onEvent;
+    });
     mockSendStream.mockImplementationOnce(async (_msg: string, _ws: string, _tid: string | null, { onEvent }: { onEvent: Emit }) => {
       onEvent({ event: 'steering_accepted', thread_id: 'th-1', content: 'also this', position: 1 });
       return { disconnected: false };
@@ -1910,7 +1868,7 @@ describe('useChatMessages: a reconnect settles the bubble it continues', () => {
     await step(() => void hook.result.current.handleSendMessage('also this'));
     await step(() => void hook.result.current.handleSendMessage('and this too'));
     // The run takes the first steer while the second is still on its way to the queue.
-    await step(() => run.send({ ...steered, _eventId: 3 }));
+    await step(() => send({ ...steered, _eventId: 3 }));
     const later = (h: Hook) => (h.result.current.liveMessages.get() as MessageRecord[]).filter(
       (m) => m.role === 'user' && m.content === 'and this too',
     );
@@ -1918,26 +1876,19 @@ describe('useChatMessages: a reconnect settles the bubble it continues', () => {
     expect(later(hook)).toMatchObject([{ steering: true }]);
 
     await step(() => accept());
-    await step(() => run.send({ event: 'steering_delivered', messages: [{ content: 'and this too', timestamp: 1_700_000_100 }], _eventId: 4 }));
+    await step(() => send({ event: 'steering_delivered', messages: [{ content: 'and this too', timestamp: 1_700_000_100 }], _eventId: 4 }));
     expect(later(hook)).toMatchObject([{ steeringDelivered: true }]);
-    await step(() => {
-      run.send({ ...chunk('', { finish_reason: 'stop' }), _eventId: 5 });
-      run.end();
-    });
+    await step(() => turn.finish());
   });
 
   it.each(['waiting', 'lost its answer'] as const)(
     'a delivery naming this view\'s steer (%s) and one sent elsewhere shows both, each once',
     async (outcome) => {
       const hook = await mount();
-      const run: { send: Emit; end: () => void } = { send: () => {}, end: () => {} };
-      mockSendStream.mockImplementationOnce((_msg: string, _ws: string, _tid: string | null, { onEvent }: { onEvent: Emit }) =>
-        new Promise((resolve) => {
-          onEvent({ event: 'metadata', thread_id: 'th-1', run_id: 'run-1', turn_index: 1, _eventId: 1 });
-          onEvent({ ...chunk('the answer'), _eventId: 2 });
-          run.send = onEvent;
-          run.end = () => resolve({ disconnected: false });
-        }));
+      let send: Emit = () => {};
+      const turn = runningTurn('run-1', 1, 'the answer', (onEvent) => {
+        send = onEvent;
+      });
       mockSendStream.mockImplementationOnce(async (_msg: string, _ws: string, _tid: string | null, { onEvent }: { onEvent: Emit }) => {
         if (outcome === 'lost its answer') throw new TypeError('Failed to fetch');
         onEvent({ event: 'steering_accepted', thread_id: 'th-1', content: 'also this', position: 1 });
@@ -1946,7 +1897,7 @@ describe('useChatMessages: a reconnect settles the bubble it continues', () => {
       await step(() => void hook.result.current.handleSendMessage('go on'));
       await step(() => void hook.result.current.handleSendMessage('also this'));
       // One drain takes this view's steer and one another tab queued beside it.
-      await step(() => run.send({
+      await step(() => send({
         event: 'steering_delivered',
         messages: [{ content: 'also this', timestamp: 1_700_000_100 }, { content: 'from another tab', timestamp: 1_700_000_101 }],
         _eventId: 3,
@@ -1958,10 +1909,7 @@ describe('useChatMessages: a reconnect settles the bubble it continues', () => {
       expect(steerCopies(hook)[0].queueError).toBeUndefined();
       expect(other).toMatchObject([{ steeringDelivered: true, turnIndex: 1 }]);
       expect(hook.result.current.messageError).toBeNull();
-      await step(() => {
-        run.send({ ...chunk('', { finish_reason: 'stop' }), _eventId: 4 });
-        run.end();
-      });
+      await step(() => turn.finish());
     },
   );
 
@@ -2153,7 +2101,6 @@ describe('useChatMessages: a reconnect settles the bubble it continues', () => {
     });
     const yes = { event: 'steering_delivered', messages: [{ content: 'yes', timestamp: 1_700_000_000 }] };
     await step(() => void hook.result.current.handleSendMessage('go on'));
-    type Accepting = { onEvent: Emit; onRunIdResolved: (id: string) => void };
     mockSendStream.mockImplementationOnce(async (_msg: string, _ws: string, _tid: string | null, { onEvent, onRunIdResolved }: Accepting) => {
       onRunIdResolved('run-1');
       onEvent({ event: 'steering_accepted', thread_id: 'th-1', content: 'yes', position: 1 });

@@ -220,7 +220,7 @@ describe('A hand-off: a handed-off run', () => {
 
   it('reads the run through one batched liveness read and opens its thread', async () => {
     mockLiveness.mockResolvedValue([
-      { thread_id: 'thread-123', status: 'active', run_id: 'run-1', can_reconnect: true },
+      { thread_id: 'thread-123', status: 'running', run_id: 'run-1', can_reconnect: true },
     ]);
     renderApproved();
 

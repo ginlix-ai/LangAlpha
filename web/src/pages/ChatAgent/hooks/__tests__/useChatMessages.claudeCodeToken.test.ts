@@ -71,14 +71,7 @@ describe('useChatMessages: a Claude Code turn without a working token', () => {
     expect(reread()).toBe(true);
   });
 
-  it("at admission on a computer whose organization's policy keeps Claude Code out rereads the computers, with nothing to add", async () => {
-    refuseAtAdmission('policy_blocked');
-    const { result, reread } = await send();
-    await waitFor(() => expect(result.current.messageError).toEqual({ message: WORDS }));
-    expect(reread()).toBe(true);
-  });
-
-  it.each(['needs_perl', 'computer_unsupported'])('at admission on a computer refused with %s rereads the computers, with nothing to add', async (reason) => {
+  it.each(['policy_blocked', 'needs_perl', 'computer_unsupported'])('at admission on a computer refused with %s rereads the computers, with nothing to add', async (reason) => {
     refuseAtAdmission(reason);
     const { result, reread } = await send();
     await waitFor(() => expect(result.current.messageError).toEqual({ message: WORDS }));

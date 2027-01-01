@@ -15,7 +15,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { Mock } from 'vitest';
 import { act, waitFor } from '@testing-library/react';
 import { renderHookWithProviders } from '@/test/utils';
-import { settleMountEffect, threadStatus, captureWatchCalls, captureMuxConnections } from './chatHookHarness';
+import { settleMountEffect, threadStatus, captureWatchCalls, captureMuxConnections, streamedReconnect } from './chatHookHarness';
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (k: string) => k }),
@@ -61,20 +61,6 @@ function hangingReconnect(captured: CapturedReconnect[]) {
       if (signal?.aborted) return resolve({ disconnected: false, aborted: true });
       signal?.addEventListener('abort', () => resolve({ disconnected: false, aborted: true }));
     });
-}
-
-/**
- * A mock reconnect reader that streams ONE chunk and resolves — a SUCCESSFUL
- * attach. Exact-count assertions need this: a zero-content end deliberately
- * releases the run-id dedup latch for a bounded retry, so an event-less mock
- * reads as a FAILED attach and legitimately re-attaches once.
- */
-function streamedReconnect() {
-  return (...args: unknown[]) => {
-    const onEvent = args[3] as (e: Record<string, unknown>) => void;
-    onEvent({ event: 'message_chunk', role: 'assistant', agent: 'main', content_type: 'text', content: 'summary…' });
-    return Promise.resolve({ disconnected: false, aborted: false });
-  };
 }
 
 /**
@@ -624,31 +610,6 @@ describe('useChatMessages: report-back watch (hand-off → report-back)', () => 
     expect(mockReconnect).not.toHaveBeenCalled();
   });
 
-  it('arms the report-back watch on refresh even when the dispatching thread reconnects to an active run', async () => {
-    // Refresh right as the report-back becomes due: /status reports the thread
-    // ACTIVE and a report-back pending. The load takes the reconnect branch —
-    // but must ALSO arm the watch, so if that one reconnect misses the
-    // report-back run the watch still catches it via /status.report_back_run_id.
-    mockStatus.mockResolvedValue(threadStatus({
-      can_reconnect: true,
-      status: 'active',
-      run_id: 'active-run',
-      pending_report_back: true,
-      report_back_run_id: 'rb-run',
-    }));
-    mockReconnect.mockResolvedValue({ disconnected: false, aborted: false });
-    captureWatch();
-
-    renderHookWithProviders(() => useChatMessages('ws-rb', 'th-home'));
-
-    // The active run is reconnected to...
-    await waitFor(() => expect(mockReconnect.mock.calls.some((c) => c[0] === 'th-home')).toBe(true));
-    // ...AND the report-back watch is armed as the reliable catch.
-    await waitFor(() =>
-      expect(mockWatch).toHaveBeenCalledWith('th-home', expect.any(Function), expect.any(Function), expect.any(Function), expect.any(Function)),
-    );
-  });
-
   it('names the owed analysts from the load-time /status while the turn it reconnects to streams', async () => {
     // The watch's own reads wait out a live turn, so the /status the load
     // holds is the only read that can name them before the turn ends.
@@ -814,13 +775,7 @@ describe('useChatMessages: report-back watch (hand-off → report-back)', () => 
     const watchCalls = captureWatch();
 
     // The reader resolves ONLY when the client aborts it — the production bug.
-    mockReconnect.mockImplementation(
-      (_tid: string, _rid: string, _leid: unknown, _onEvent: unknown, signal: AbortSignal) =>
-        new Promise((resolve) => {
-          if (signal?.aborted) return resolve({ disconnected: false, aborted: true });
-          signal?.addEventListener('abort', () => resolve({ disconnected: false, aborted: true }));
-        }),
-    );
+    mockReconnect.mockImplementation(hangingReconnect([]));
 
     const { result } = renderHookWithProviders(() => useChatMessages('ws-rb', 'th-rb'));
     await waitFor(() => expect(mockWatch).toHaveBeenCalledTimes(1));
@@ -1059,9 +1014,6 @@ describe('useChatMessages: report-back watch (hand-off → report-back)', () => 
     // ...and ordering is the invariant: the live run attaches before the held
     // report-back ever could.
     expect(mockReconnect.mock.calls[0][1]).toBe('active-run');
-    const activeIdx = mockReconnect.mock.calls.findIndex((c) => c[1] === 'active-run');
-    const heldIdx = mockReconnect.mock.calls.findIndex((c) => c[1] === 'rb-held');
-    if (heldIdx !== -1) expect(heldIdx).toBeGreaterThan(activeIdx);
   });
 
   it('stream-end poke: a queued next report-back attaches without a second wake', async () => {

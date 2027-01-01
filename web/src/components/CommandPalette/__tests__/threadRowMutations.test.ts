@@ -4,7 +4,7 @@ import { queryKeys } from '@/lib/queryKeys';
 import { getWorkspaceThreads, updateThread } from '@/pages/ChatAgent/utils/api';
 import { runAuthResets } from '@/lib/authResets';
 import { isThreadRemoved } from '@/lib/deletedThreads';
-import { archiveThreadRow, pinThreadRow, setThreadArchived } from '@/pages/ChatAgent/hooks/threadRowMutations';
+import { pinThreadRow, setThreadArchived } from '@/pages/ChatAgent/hooks/threadRowMutations';
 import { getNavPrefs } from '@/pages/ChatAgent/utils/navPrefs';
 
 // The palette and the sidebar pin and archive through these: every cached
@@ -93,11 +93,11 @@ describe('pinThreadRow', () => {
   });
 });
 
-describe('archiveThreadRow', () => {
+describe('setThreadArchived', () => {
   it('drops the row from every list but the archived view, the recent threads and the search answers included', async () => {
     vi.mocked(updateThread).mockResolvedValue({} as never);
     const client = seeded();
-    expect(await archiveThreadRow(client, 'ws1', 't1')).toBe(true);
+    expect(await setThreadArchived(client, 'ws1', 't1', true)).toBe(true);
 
     expect(updateThread).toHaveBeenCalledWith('t1', { archived: true });
     expect(ids(client.getQueryData(keys.page))).toEqual(['t2']);
@@ -119,7 +119,7 @@ describe('archiveThreadRow', () => {
     const client = seeded();
     const before = snapshot(client);
 
-    expect(await archiveThreadRow(client, 'ws1', 't1')).toBe(false);
+    expect(await setThreadArchived(client, 'ws1', 't1', true)).toBe(false);
     expect(snapshot(client)).toEqual(before);
     expect(isThreadRemoved('t1')).toBe(false);
   });
@@ -130,7 +130,7 @@ describe('archiveThreadRow', () => {
     vi.mocked(getWorkspaceThreads).mockResolvedValue({ threads: [row('t1'), row('t2')], total: 2 } as never);
     const client = seeded();
     client.setQueryData(queryKeys.bots.list(), []);
-    const archiving = archiveThreadRow(client, 'ws1', 't1');
+    const archiving = setThreadArchived(client, 'ws1', 't1', true);
     // A title event for the other row lands meanwhile.
     client.setQueryData(keys.gallery, { pages: [{ threads: [row('t2', { title: 'Renamed' })], total: 1 }], pageParams: [0] });
 
