@@ -167,7 +167,7 @@ function StartsForm({ look, options, onChange, apart }: {
           <BotWorkspaceSelect
             id={ids.handsTo}
             value={look.handsTo}
-            onChange={(handsTo) => onChange({ handsTo })}
+            onChange={(handsTo) => onChange({ handsTo, handsToPicked: true })}
             noneLabel={t('bots:settings.handsToAny')}
             missingLabel={t('bots:settings.handsToCurrent')}
           />

@@ -185,7 +185,7 @@ function CreateBotSession({ open, onOpenChange, onCreated, workspaceId }: Create
     }
     const answer = await names.askFirst(about);
     if (!answer) return;
-    changeSetup({ handsTo: answer.workspaceId });
+    setSetup((prev) => (prev.handsToPicked ? prev : { ...prev, handsTo: answer.workspaceId }));
     field.fill(answer.picks[0]);
     setFormError(null);
     setAt({ step: 'name' });

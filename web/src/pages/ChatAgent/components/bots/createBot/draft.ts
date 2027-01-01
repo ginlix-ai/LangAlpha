@@ -51,6 +51,8 @@ export interface BotSetup {
   /** Where it hands deep work by default (all workspaces only); null lets it
    *  pick. */
   handsTo: string | null;
+  /** The person picked `handsTo`, so a new description's suggestion leaves it. */
+  handsToPicked?: boolean;
   workStyle: BotWorkStyle;
   replyStyle: BotReplyStyle;
   /** Null follows the person's default. */

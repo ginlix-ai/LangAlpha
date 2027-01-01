@@ -404,6 +404,33 @@ describe('CreateBotDialog', () => {
     }));
   });
 
+  it("keeps the person's pick of where it hands work through a new description", async () => {
+    mockCreate.mockResolvedValueOnce(makeBot());
+    renderDialog();
+    await describeIt();
+    await userEvent.click(screen.getByRole('button', { name: 'Customize' }));
+    await userEvent.selectOptions(screen.getByLabelText('Hands work to'), 'ws-banks');
+    await userEvent.click(screen.getByRole('button', { name: 'Done' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    await describeIt(' every day');
+    expect(mockSuggest).toHaveBeenCalledTimes(2);
+    expect(screen.getByText('Hands deep work to a thread in Banks')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Create bot' }));
+    await waitFor(() => expect(mockCreate).toHaveBeenCalledWith(expect.objectContaining({ workspace_id: 'ws-banks' })));
+  });
+
+  it('follows the new suggestion after a pick that Customize canceled', async () => {
+    renderDialog();
+    await describeIt();
+    await userEvent.click(screen.getByRole('button', { name: 'Customize' }));
+    await userEvent.selectOptions(screen.getByLabelText('Hands work to'), '');
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    mockSuggest.mockResolvedValueOnce({ suggestions: [{ name: 'Vault', handle: 'vault' }], workspace_id: 'ws-banks' });
+    await userEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    await describeIt(' and banks');
+    expect(screen.getByText('Hands deep work to a thread in Banks')).toBeInTheDocument();
+  });
+
   it('closes only the picker on Escape, and gives focus back to its trigger', async () => {
     renderDialog();
     await describeIt();
