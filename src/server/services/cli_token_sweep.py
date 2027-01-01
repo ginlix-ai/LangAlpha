@@ -13,13 +13,11 @@ mint's compare on it, have one of them write each.
 
 from __future__ import annotations
 
-import asyncio
 import logging
-import random
 from datetime import timedelta
-from typing import Any, Optional
+from typing import Any
 
-from src.utils.concurrency import cancel_and_join
+from src.server.services.sweep_loop import JitteredSweeper
 
 logger = logging.getLogger(__name__)
 
@@ -31,63 +29,14 @@ SWEEP_MAX_PAGES = 10
 RETRY_AFTER = timedelta(seconds=SWEEP_INTERVAL_S)
 # Outlasts a turn's mint and write into a slow sandbox.
 MINT_SETTLES = timedelta(minutes=2)
-STOP_GRACE = 30.0
 CALLS_KEPT = timedelta(days=90)
 PRUNE_BATCH_LIMIT = 5000
 
 
-class CliTokenSweeper:
-    _instance: Optional["CliTokenSweeper"] = None
-
-    def __init__(self, *, interval: float = SWEEP_INTERVAL_S) -> None:
-        self._interval = interval
-        self._loop_task: Optional[asyncio.Task] = None
-        self._stop_event = asyncio.Event()
-
-    @classmethod
-    def get_instance(cls) -> "CliTokenSweeper":
-        if cls._instance is None:
-            cls._instance = CliTokenSweeper()
-        return cls._instance
-
-    @classmethod
-    def reset_instance(cls) -> None:
-        cls._instance = None
-
-    def start(self) -> None:
-        if self._loop_task is not None and not self._loop_task.done():
-            return
-        self._stop_event = asyncio.Event()
-        self._loop_task = asyncio.create_task(self._loop(), name="cli-token-sweeper")
-        logger.info(f"[CliTokenSweeper] started (interval={self._interval:.0f}s)")
-
-    async def stop(self) -> None:
-        if self._loop_task is None:
-            return
-        self._stop_event.set()
-        try:
-            await asyncio.wait_for(self._loop_task, timeout=STOP_GRACE)
-        except TimeoutError:
-            await cancel_and_join(self._loop_task)
-        except Exception:
-            logger.warning("[CliTokenSweeper] loop ended with an error at shutdown", exc_info=True)
-        self._loop_task = None
-        self._stop_event = asyncio.Event()
-
-    async def _loop(self) -> None:
-        while not self._stop_event.is_set():
-            try:
-                await self.sweep_once()
-            except asyncio.CancelledError:
-                raise
-            except Exception:
-                logger.error("[CliTokenSweeper] sweep failed", exc_info=True)
-            jitter = self._interval * (0.8 + 0.4 * random.random())
-            try:
-                await asyncio.wait_for(self._stop_event.wait(), timeout=jitter)
-                return
-            except TimeoutError:
-                pass
+class CliTokenSweeper(JitteredSweeper):
+    name = "CliTokenSweeper"
+    interval = SWEEP_INTERVAL_S
+    run_first = True
 
     async def sweep_once(self) -> int:
         """One bounded pass; returns how many sandboxes took a fresh token."""

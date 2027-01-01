@@ -20,13 +20,12 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import random
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
-from typing import Any, Optional
+from typing import Any
 
-from src.utils.concurrency import cancel_and_join
+from src.server.services.sweep_loop import JitteredSweeper
 
 logger = logging.getLogger(__name__)
 
@@ -51,7 +50,6 @@ REVOKE_RETRY_AFTER = timedelta(seconds=60)
 # How long a rewrite after a revocation waits out a sibling's write in progress.
 REWRITE_WAIT_S = 10.0
 _LOCK_POLL_S = 0.25
-STOP_GRACE = 30.0
 
 
 def _lock_key(computer_id: str) -> int:
@@ -178,76 +176,17 @@ async def keeps_running(row: dict[str, Any]) -> bool:
     )
 
 
-class DataTokenSweeper:
-    _instance: Optional["DataTokenSweeper"] = None
+class DataTokenSweeper(JitteredSweeper):
+    name = "DataTokenSweeper"
+    interval = SWEEP_INTERVAL_S
+    # After a deploy, running sandboxes may hold a token no row records, and
+    # only a write gives them one this server keeps.
+    run_first = True
 
-    def __init__(self, *, interval: float = SWEEP_INTERVAL_S) -> None:
-        self._interval = interval
-        self._loop_task: Optional[asyncio.Task] = None
-        self._stop_event = asyncio.Event()
-
-    @classmethod
-    def get_instance(cls) -> "DataTokenSweeper":
-        if cls._instance is None:
-            cls._instance = DataTokenSweeper()
-        return cls._instance
-
-    @classmethod
-    def reset_instance(cls) -> None:
-        cls._instance = None
-
-    # ------------------------------------------------------------ lifecycle
-
-    def start(self) -> None:
-        """Start the sweep loop; inert where no data tokens are minted."""
+    def enabled(self) -> bool:
         from src.server.services import data_tokens
 
-        if not data_tokens.configured():
-            return
-        if self._loop_task is not None and not self._loop_task.done():
-            return
-        self._stop_event = asyncio.Event()
-        self._loop_task = asyncio.create_task(
-            self._loop(), name="data-token-sweeper"
-        )
-        logger.info(f"[DataTokenSweeper] started (interval={self._interval:.0f}s)")
-
-    async def stop(self) -> None:
-        if self._loop_task is None:
-            return
-        self._stop_event.set()
-        try:
-            await asyncio.wait_for(self._loop_task, timeout=STOP_GRACE)
-        except TimeoutError:
-            await cancel_and_join(self._loop_task)
-        except Exception:
-            logger.warning(
-                "[DataTokenSweeper] loop ended with an error at shutdown",
-                exc_info=True,
-            )
-        self._loop_task = None
-        self._stop_event = asyncio.Event()
-
-    async def _loop(self) -> None:
-        # A pass at once: after a deploy, running sandboxes may hold a token
-        # no row records, and only a write gives them one this server keeps.
-        while not self._stop_event.is_set():
-            try:
-                await self.sweep_once()
-            except asyncio.CancelledError:
-                raise
-            except Exception:
-                logger.error("[DataTokenSweeper] sweep failed", exc_info=True)
-            # Jitter desynchronizes sibling workers so their advisory-lock
-            # probes don't land in lockstep every cycle.
-            jitter = self._interval * (0.8 + 0.4 * random.random())
-            try:
-                await asyncio.wait_for(self._stop_event.wait(), timeout=jitter)
-                return
-            except TimeoutError:
-                pass
-
-    # ---------------------------------------------------------------- sweep
+        return data_tokens.configured()
 
     async def sweep_once(self) -> int:
         """One bounded pass; returns how many sandboxes took a fresh token."""

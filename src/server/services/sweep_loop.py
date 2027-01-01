@@ -51,10 +51,14 @@ class JitteredSweeper(ABC):
     def enabled(self) -> bool:
         return True
 
+    @property
+    def running(self) -> bool:
+        return self._loop_task is not None and not self._loop_task.done()
+
     def start(self) -> None:
         if not self.enabled():
             return
-        if self._loop_task is not None and not self._loop_task.done():
+        if self.running:
             return
         self._stop_event = asyncio.Event()
         self._loop_task = asyncio.create_task(self._loop(), name=self.name)
@@ -84,7 +88,10 @@ class JitteredSweeper(ABC):
                     await asyncio.wait_for(self._stop_event.wait(), timeout=jitter)
                     return
                 except TimeoutError:
-                    pass
+                    # A stop can land in the tick the wait runs out. A pass
+                    # begun then claims rows it never handles.
+                    if self._stop_event.is_set():
+                        return
             wait_first = True
             try:
                 await self.sweep_once()

@@ -24,14 +24,12 @@ worker at a time under that kind's advisory lock.
 
 from __future__ import annotations
 
-import asyncio
 import functools
 import logging
-import random
 import time
-from typing import Any, Optional
+from typing import Any, Self
 
-from src.server.services.sweep_loop import KeysetCursor
+from src.server.services.sweep_loop import JitteredSweeper, KeysetCursor
 
 logger = logging.getLogger(__name__)
 
@@ -41,9 +39,6 @@ SWEEP_BATCH_LIMIT = 25
 # A busy machine defers its scrub to the next cycle; warn periodically so a
 # never-idle always-on machine surfaces in logs instead of silently lagging.
 BUSY_WARN_EVERY = 30
-
-# Grace for a scrub in flight at shutdown before it is cancelled.
-STOP_GRACE = 30.0
 
 # A rebuild that failed (most often a backup that could not complete) is not
 # retried every cycle: each attempt starts with a full strict backup.
@@ -59,14 +54,16 @@ def registration_lock_key(kind: str) -> str:
     return f"platform-secret-registration:{kind}"
 
 
-class PlatformSecretSweeper:
-    _instance: Optional["PlatformSecretSweeper"] = None
+class PlatformSecretSweeper(JitteredSweeper):
+    name = "PlatformSecretSweeper"
+    interval = SWEEP_INTERVAL_S
+    # The first pass is the fleet migration after a deploy or an identity bump;
+    # the later ones are its retries.
+    run_first = True
 
-    def __init__(self, *, interval: float = SWEEP_INTERVAL_S) -> None:
-        self._interval = interval
+    def __init__(self) -> None:
+        super().__init__()
         self._config: Any = None
-        self._loop_task: Optional[asyncio.Task] = None
-        self._stop_event = asyncio.Event()
         self._busy_skips: dict[str, int] = {}
         # Where the next pass resumes in the behind set. Per worker, like
         # ``_busy_skips``: the advisory lock keeps workers off one machine.
@@ -74,80 +71,17 @@ class PlatformSecretSweeper:
         self._rebuild_retry_at: dict[str, float] = {}
         self._register_retry_at: dict[str, float] = {}
 
-    @classmethod
-    def get_instance(cls) -> "PlatformSecretSweeper":
-        if cls._instance is None:
-            cls._instance = PlatformSecretSweeper()
-        return cls._instance
+    def configure(self, config: Any) -> Self:
+        """Set what the loop sweeps by. A loop already running keeps its own."""
+        if not self.running:
+            self._config = config
+        return self
 
-    @classmethod
-    def reset_instance(cls) -> None:
-        cls._instance = None
-
-    # ------------------------------------------------------------ lifecycle
-
-    def start(self, config: Any) -> None:
-        """Start the periodic sweep loop; inert without a platform-secret catalog.
-
-        Gated on the catalog alone, not on the deployment's own provider: a
+    def enabled(self) -> bool:
+        """Gated on the catalog alone, not on the deployment's own provider: a
         deployment on a provider without platform Secrets can still hold
-        computers on one that has them, and those must converge.
-        """
-        if not config.sandbox.platform_secrets:
-            return
-        if self._loop_task is not None and not self._loop_task.done():
-            return
-        self._config = config
-        self._stop_event = asyncio.Event()
-        self._loop_task = asyncio.create_task(
-            self._loop(), name="platform-secret-sweeper"
-        )
-        logger.info(
-            f"[PlatformSecretSweeper] started (interval={self._interval:.0f}s)"
-        )
-
-    async def stop(self) -> None:
-        if self._loop_task is None:
-            return
-        self._stop_event.set()
-        try:
-            await asyncio.wait_for(self._loop_task, timeout=STOP_GRACE)
-        except TimeoutError:
-            logger.warning(
-                "[PlatformSecretSweeper] sweep exceeded stop grace; cancelling"
-            )
-            self._loop_task.cancel()
-            try:
-                await self._loop_task
-            except (asyncio.CancelledError, Exception):
-                pass
-        except Exception:
-            logger.warning(
-                "[PlatformSecretSweeper] sweep loop ended with an error at "
-                "shutdown",
-                exc_info=True,
-            )
-        self._loop_task = None
-        self._stop_event = asyncio.Event()
-
-    async def _loop(self) -> None:
-        # Immediate startup pass — this IS the fleet migration after a deploy
-        # or an identity bump; the periodic loop is the retry engine.
-        while not self._stop_event.is_set():
-            try:
-                await self.sweep_once()
-            except asyncio.CancelledError:
-                raise
-            except Exception:
-                logger.error("[PlatformSecretSweeper] sweep failed", exc_info=True)
-            # Jitter desynchronizes sibling workers so the advisory-lock
-            # probes don't land in lockstep every cycle.
-            jitter = self._interval * (0.8 + 0.4 * random.random())
-            try:
-                await asyncio.wait_for(self._stop_event.wait(), timeout=jitter)
-                return
-            except TimeoutError:
-                pass
+        computers on one that has them, and those must converge."""
+        return bool(self._config.sandbox.platform_secrets)
 
     # ---------------------------------------------------------------- sweep
 
