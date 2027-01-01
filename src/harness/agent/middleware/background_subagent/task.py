@@ -219,9 +219,6 @@ class BackgroundTask:
     """The registry's coalescer holding this task's unsent delta, created on
     the first append."""
 
-    spawned_turn_index: int = 0
-    """The turn_index of the parent turn that spawned this subagent."""
-
     spawned_run_id: str | None = None
     """The run_id of the parent turn that spawned this subagent. Set from
     ``registry.current_run_id`` at register time. Collectors filter by this
@@ -254,7 +251,7 @@ class BackgroundTask:
 
     collector_response_id: str | None = None
     """Response ID of the collector that claimed this task for persistence.
-    Set atomically during the _mark_completed filter to prevent two collectors
+    Set by the registry's claim, under its lock, to prevent two collectors
     from persisting the same subagent events to different response_ids."""
 
     sse_drain_complete: asyncio.Event = field(default_factory=asyncio.Event)

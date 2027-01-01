@@ -357,7 +357,7 @@ async def test_dispatch_unknown_type_raises_and_registers_nothing():
     msg = str(exc_info.value)
     assert "Unknown subagent type 'wizard'" in msg
     assert "general-purpose, research" in msg  # sorted available
-    assert mw.registry.task_count == 0
+    assert mw.registry._tasks == {}
 
 
 @pytest.mark.asyncio
@@ -383,7 +383,7 @@ async def test_dispatch_success_registers_task_and_runs_to_completion():
     )
 
     # --- registration invariants ---
-    assert mw.registry.task_count == 1
+    assert len(mw.registry._tasks) == 1
     assert task.owner_task_id == "owner-1"
     assert task.spawned_run_id == "run-xyz"
     assert task.tool_call_id.startswith("dispatch-")

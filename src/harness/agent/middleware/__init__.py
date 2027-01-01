@@ -41,12 +41,6 @@ from .tool import (
     simplify_tool_error,
 )
 
-# Caching middleware
-from .caching import (
-    ToolResultCacheMiddleware,
-    ToolResultCacheState,
-)
-
 # File operations middleware (includes the multimodal write/read halves)
 from .file_operations import (
     FileOperationMiddleware,
@@ -142,9 +136,6 @@ __all__ = [
     "ToolResultNormalizationMiddleware",
     "UnfinishedCallMiddleware",
     "simplify_tool_error",
-    # Caching
-    "ToolResultCacheMiddleware",
-    "ToolResultCacheState",
     # File operations
     "FileOperationMiddleware",
     "FileOperationState",

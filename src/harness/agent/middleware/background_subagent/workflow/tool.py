@@ -195,32 +195,6 @@ def _stopped_reply(run_task: Any, tool_call_id: str) -> str | ToolMessage:
     )
 
 
-def _run_started_reply(
-    run_task: Any,
-    *,
-    workflow_name: str,
-    description: str,
-    base_rel: str,
-    tool_call_id: str,
-) -> str | ToolMessage:
-    """The launch reply, plus the artifact binding the card to the run."""
-    result_text = (
-        f"Workflow run started: **{run_task.display_id}**\n"
-        f"- Workflow: {workflow_name}\n"
-        "- Status: Running in background\n"
-        f"- Run files: {base_rel}/\n\n"
-        "You will be notified when it finishes. "
-        f"Per-child records are in {base_rel}/children/."
-    )
-    return _reply_with_artifact(
-        run_task,
-        result_text,
-        workflow_name=workflow_name,
-        description=description,
-        tool_call_id=tool_call_id,
-    )
-
-
 def create_run_workflow_tool(
     *,
     dispatcher: SubagentDispatcher,
@@ -577,11 +551,16 @@ def create_run_workflow_tool(
             workflow=meta.name,
             thread_id=thread_id,
         )
-        return _run_started_reply(
+        return _reply_with_artifact(
             run_task,
+            f"Workflow run started: **{run_task.display_id}**\n"
+            f"- Workflow: {meta.name}\n"
+            "- Status: Running in background\n"
+            f"- Run files: {base_rel}/\n\n"
+            "You will be notified when it finishes. "
+            f"Per-child records are in {base_rel}/children/.",
             workflow_name=meta.name,
             description=launch_description,
-            base_rel=base_rel,
             tool_call_id=tool_call_id,
         )
 

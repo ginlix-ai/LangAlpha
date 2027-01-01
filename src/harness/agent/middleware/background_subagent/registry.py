@@ -205,7 +205,6 @@ class BackgroundTaskRegistry:
         # Entries kept until their cancelled writers settle; one reaper per
         # round however many kills find it unwinding.
         self._late_removals: dict[str, _LateRemoval] = {}
-        self.current_turn_index: int = 0
         self.current_run_id: str | None = None
         self.thread_id: str = thread_id
         # (thread_id, task_id, task_run_id) -> durable result text, injected by
@@ -351,7 +350,6 @@ class BackgroundTaskRegistry:
                 owner_task_id=owner_task_id,
                 asyncio_task=asyncio_task,
                 agent_id=agent_id,
-                spawned_turn_index=self.current_turn_index,
                 spawned_run_id=run_id if run_id is not None else self.current_run_id,
             )
             self._tasks[tool_call_id] = task
@@ -368,11 +366,6 @@ class BackgroundTaskRegistry:
             )
 
             return task
-
-    async def get_pending_tasks(self) -> list[BackgroundTask]:
-        """Return all tasks that haven't completed yet."""
-        async with self._lock:
-            return [task for task in self._tasks.values() if task.is_pending]
 
     async def get_all_tasks(self) -> list[BackgroundTask]:
         """Return all registered tasks — infrastructure view (teardown,
@@ -566,10 +559,6 @@ class BackgroundTaskRegistry:
                 response_id=take.response_id,
                 exc_info=True,
             )
-
-    async def get_task_by_task_id(self, task_id: str) -> BackgroundTask | None:
-        """Alias for get_by_task_id, used by the HTTP layer."""
-        return await self.get_by_task_id(task_id)
 
     async def live_progress(self, task_id: str) -> tuple[int, str | None] | None:
         """A task's tool calls so far and the one it is in, while its writer
@@ -1363,10 +1352,8 @@ class BackgroundTaskRegistry:
         Note: This does NOT cancel running tasks. Call cancel_all() first
         if you want to stop running tasks.
 
-        Intentionally lock-free: called by the orchestrator after
-        wait_for_all() completes, when no concurrent modifications are
-        possible. For the stop teardown path — which CAN race concurrent
-        registry reads — use ``clear_locked`` instead.
+        Lock-free, for process shutdown. The stop teardown path can race
+        concurrent registry reads, so it uses ``clear_locked`` instead.
         """
         self._clear_unlocked()
 
@@ -1375,7 +1362,7 @@ class BackgroundTaskRegistry:
 
         The single-owner teardown wipes the registry while a concurrent drain
         / collector may still be reading it, so this acquires the registry lock
-        the orchestrator path can safely skip.
+        that ``clear`` skips.
         """
         async with self._lock:
             self._clear_unlocked()
@@ -1383,11 +1370,6 @@ class BackgroundTaskRegistry:
     def has_pending_tasks(self) -> bool:
         """Return True if any tasks are still pending (synchronous)."""
         return any(task.is_pending for task in self._tasks.values())
-
-    @property
-    def task_count(self) -> int:
-        """Get the number of registered tasks."""
-        return len(self._tasks)
 
     @property
     def pending_count(self) -> int:

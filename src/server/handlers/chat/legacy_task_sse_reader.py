@@ -41,7 +41,7 @@ async def _wait_for_subagent_task(thread_id: str, task_id: str) -> Any:
     while loop.time() < deadline:
         registry = await registry_store.get_registry(thread_id)
         if registry is not None:
-            task = await registry.get_task_by_task_id(task_id)
+            task = await registry.get_by_task_id(task_id)
             if task is not None:
                 return task
         if await read_task_meta(thread_id, task_id) is not None:
