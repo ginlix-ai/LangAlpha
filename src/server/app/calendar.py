@@ -77,7 +77,7 @@ async def get_economic_calendar(
     )
 
     try:
-        fmp_client = FMPClient()
+        fmp_client = FMPClient(shared_connections=True)
     except (ValueError, ImportError):
         # FMP unavailable — no fallback for economic calendar
         return EconomicCalendarResponse(data=[], count=0)
@@ -121,7 +121,7 @@ async def get_earnings_calendar(
         return EarningsCalendarResponse(data=events, count=len(events))
 
     try:
-        fmp_client = FMPClient()
+        fmp_client = FMPClient(shared_connections=True)
     except (ValueError, ImportError):
         # FMP unavailable — no fallback for earnings calendar
         return EarningsCalendarResponse(data=[], count=0)

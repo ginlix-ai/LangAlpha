@@ -1,6 +1,7 @@
 """FMP (Financial Modeling Prep) async client — targets the stable API."""
 
 import asyncio
+import functools
 import json
 import os
 from collections import OrderedDict
@@ -24,6 +25,24 @@ _CACHE_MAX_SIZE = 512
 _RETRIES = 2
 _BACKOFF_S = 0.25
 _TRANSIENT = frozenset({500, 502, 503, 504})
+
+
+@functools.cache
+def _shared_transport() -> httpx.AsyncBaseTransport:
+    """The connections every ``shared_connections`` client sends over. A dead
+    one is given up well inside the 30 s timeout, which is not retried."""
+    from src.utils.shared_pool import SharedTransport
+
+    return SharedTransport(max_idle=20, dead_after=10)
+
+
+def _direct_transport() -> Optional[httpx.AsyncBaseTransport]:
+    """The shared connections, or None behind a proxy, which httpx finds only
+    for a client given no transport. Imported here: a sandbox gets this module
+    without ``src.utils``."""
+    from src.utils.shared_pool import proxied
+
+    return None if proxied() else _shared_transport()
 
 
 def _vendor_symbol_params(params: Dict[str, Any]) -> Dict[str, Any]:
@@ -106,7 +125,11 @@ class FMPClient:
         api_key: Optional[str] = None,
         cache_ttl: int = 300,
         event_hooks: Optional[Dict[str, List[Any]]] = None,
+        *,
+        shared_connections: bool = False,
     ):
+        """``shared_connections`` is for a client opened for one request: it
+        sends over the connections the ones before it left."""
         self.api_key = api_key or os.getenv("FMP_API_KEY")
         if not self.api_key:
             raise ValueError(
@@ -115,6 +138,7 @@ class FMPClient:
 
         self.cache_ttl = cache_ttl
         self._event_hooks = event_hooks
+        self._shared_connections = shared_connections
         self._client: Optional[httpx.AsyncClient] = None
         self._cache: OrderedDict[str, Any] = OrderedDict()
         self._cache_timestamps: Dict[str, datetime] = {}
@@ -123,6 +147,12 @@ class FMPClient:
 
     async def _get_client(self) -> httpx.AsyncClient:
         if self._client is None or self._client.is_closed:
+            if self._shared_connections and (transport := _direct_transport()):
+                self._client = httpx.AsyncClient(
+                    transport=transport, timeout=30.0, event_hooks=self._event_hooks
+                )
+                return self._client
+            self._shared_connections = False
             self._client = httpx.AsyncClient(
                 http2=True,
                 timeout=30.0,
@@ -203,6 +233,12 @@ class FMPClient:
                 except httpx.TransportError:
                     if attempt == _RETRIES:
                         raise
+                    if self._shared_connections:
+                        # The kept ones beside it may be as dead, enough of
+                        # them for every try, so the next opens its own.
+                        self._shared_connections, self._client = False, None
+                        await self._get_client()
+                    client = self._client or client
                 else:
                     if response.status_code not in _TRANSIENT or attempt == _RETRIES:
                         break

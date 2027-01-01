@@ -236,7 +236,7 @@ class FMPDataSource:
         api_symbol = self._api_symbol(symbol, is_index)
         tz = symbol_timezone(symbol)
         places = minor_unit_places(symbol)
-        async with FMPClient() as client:
+        async with FMPClient(shared_connections=True) as client:
             data = await client.get_intraday_chart(
                 symbol=api_symbol,
                 interval=interval,
@@ -258,7 +258,7 @@ class FMPDataSource:
         api_symbol = self._api_symbol(symbol, is_index)
         tz = symbol_timezone(symbol)
         places = minor_unit_places(symbol)
-        async with FMPClient() as client:
+        async with FMPClient(shared_connections=True) as client:
             data = await client.get_stock_price(
                 symbol=api_symbol,
                 from_date=from_date,
@@ -296,7 +296,7 @@ class FMPDataSource:
             if refused is not None:
                 raise refused
             return []
-        async with FMPClient() as client:
+        async with FMPClient(shared_connections=True) as client:
             quotes = await client.get_batch_quotes(api_symbols) or []
             if asset_type == "indices":
                 # FMP's previousClose for an index can be the close of two
