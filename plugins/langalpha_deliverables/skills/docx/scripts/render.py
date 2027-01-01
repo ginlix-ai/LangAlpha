@@ -57,6 +57,8 @@ def _soffice(src: Path, out_dir: Path, fmt: str, timeout: int) -> None:
             timeout=timeout,
             check=False,
         )
+    except subprocess.TimeoutExpired:
+        raise RenderFailed(f"LibreOffice took longer than {timeout}s to convert {src.name} to {fmt}") from None
     finally:
         shutil.rmtree(profile, ignore_errors=True)
 

@@ -331,9 +331,9 @@ def title_of(slide, slide_height):
         if size > best_pt:
             best, best_pt = shape, size
     if best is not None:
-        return best.text_frame.paragraphs[0].text.strip(), "largest_in_top_band"
+        return best.text_frame.text.strip().split("\n")[0].strip(), "largest_in_top_band"
     if topmost is not None:
-        return topmost.text_frame.paragraphs[0].text.strip(), "topmost_text"
+        return topmost.text_frame.text.strip().split("\n")[0].strip(), "topmost_text"
     return None, None
 
 

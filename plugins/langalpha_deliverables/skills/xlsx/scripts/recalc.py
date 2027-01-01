@@ -71,7 +71,7 @@ import zipfile
 from pathlib import Path
 
 from lxml import etree
-from openpyxl import load_workbook
+from openpyxl import Workbook, load_workbook
 from openpyxl.formula.tokenizer import Tokenizer
 from openpyxl.utils.cell import column_index_from_string, get_column_letter
 
@@ -140,20 +140,41 @@ def soffice_calculate(src: Path, out_dir: Path, timeout: int) -> Path:
     return produced
 
 
-def collect_formulas(path: Path) -> tuple[dict[tuple[str, str], str], list[tuple[str, str, str]], bool]:
+def load_formulas(path: Path) -> Workbook:
+    """The workbook with every formula cell holding its formula as text.
+
+    openpyxl hands an array formula back as an object whose own string is a memory
+    address, which reads as a formula to nothing that looks at it.
+    """
     wb = load_workbook(path, data_only=False)
+    for ws in wb.worksheets:
+        for coord in ws.array_formulae:
+            ws[coord].value = ws[coord].value.text
+    return wb
+
+
+def defined_names(wb: Workbook) -> list[tuple[str | None, str, str]]:
+    """(scope, name, expression) for every defined name, scope None for a workbook name.
+
+    openpyxl files workbook-scoped names on the workbook and sheet-scoped ones on the
+    sheet, so both tables have to be read. The scope stays part of the answer because the
+    two can hold the same name pointing at different cells, which is a shape Excel allows
+    and resolves by scope rather than by a single global table.
+    """
+    tables: list[tuple[str | None, object]] = [(None, wb.defined_names)]
+    tables += [(ws.title, getattr(ws, "defined_names", {})) for ws in wb.worksheets]
+    return [(scope, name, str(dn.value or "")) for scope, table in tables for name, dn in table.items()]
+
+
+def collect_formulas(path: Path) -> tuple[dict[tuple[str, str], str], list[tuple[str | None, str, str]], bool]:
+    wb = load_formulas(path)
     formulas: dict[tuple[str, str], str] = {}
     for ws in wb.worksheets:
         for row in ws.iter_rows():
             for cell in row:
                 if cell.data_type == "f":
                     formulas[(ws.title, cell.coordinate)] = str(cell.value)
-    # openpyxl files workbook-scoped names on the workbook and sheet-scoped ones on the
-    # sheet, so a scan that reads only wb.defined_names sees half of them.
-    names = [(name, "workbook", str(dn.value or "")) for name, dn in wb.defined_names.items()]
-    for ws in wb.worksheets:
-        names += [(name, ws.title, str(dn.value or "")) for name, dn in getattr(ws, "defined_names", {}).items()]
-    return formulas, names, bool(getattr(wb, "_external_links", None))
+    return formulas, defined_names(wb), bool(getattr(wb, "_external_links", None))
 
 
 def external_operand(text: str) -> str | None:
@@ -189,18 +210,15 @@ def external_references(formulas: dict[tuple[str, str], str]) -> list[dict[str, 
     return found
 
 
-def external_names(names: list[tuple[str, str, str]]) -> list[dict[str, str]]:
-    """Defined names whose expression points into another workbook.
+def external_names(names: list[tuple[str | None, str, str]]) -> list[tuple[str, str, str, str]]:
+    """(scope, name, expression, linked reference) for every defined name pointing into another workbook.
 
     A cell reading `=ExternalRate` carries no `[` of its own, so the link sits one
     level down in the name and the scan over formula operands walks past it; the
     recalculation then resolves the name to nothing and caches the error.
     """
-    found: list[dict[str, str]] = []
-    for name, scope, expression in names:
-        if external_operand(expression):
-            found.append({"name": name, "scope": scope, "expression": expression})
-    return found
+    found = [(scope or "workbook", name, expression, external_operand(expression)) for scope, name, expression in names]
+    return [link for link in found if link[3]]
 
 
 def sheet_parts(payload: dict[str, bytes]) -> dict[str, str]:
@@ -523,7 +541,7 @@ def scan_errors(path: Path, formulas: dict[tuple[str, str], str]) -> list[dict]:
 def recalculate(src: Path, timeout: int, flags: set[str]) -> dict:
     formulas, names, linked_part = collect_formulas(src)
     linked_cells = external_references(formulas)
-    linked_names = external_names(names)
+    linked_names = [{"name": name, "scope": scope, "expression": text} for scope, name, text, _ in external_names(names)]
     has_external = linked_part or bool(linked_cells) or bool(linked_names)
     if has_external and "--force" not in flags:
         if linked_cells:

@@ -62,10 +62,12 @@ from __future__ import annotations
 
 import json
 import math
+import posixpath
 import re
 import sys
 import zipfile
 from pathlib import Path
+from urllib.parse import unquote
 
 from lxml import etree
 from pptx import Presentation
@@ -126,6 +128,9 @@ METRIC_SAFE = {
     "times new roman", "liberation serif",
     "courier new", "liberation mono",
 }
+
+# A deck arrives from outside, so no entity its parts declare is resolved.
+XML = etree.XMLParser(resolve_entities=False, no_network=True)
 
 
 class Finding:
@@ -665,8 +670,18 @@ def package_report(path: Path, slide_count: int, findings) -> dict:
         referenced = set()
         for name in names:
             if name.endswith(".rels"):
-                for target in re.findall(rb'Target="([^"]+)"', zf.read(name)):
-                    referenced.add("ppt/" + target.decode().replace("../", ""))
+                # Relative to the folder of the part the .rels file belongs to; a leading
+                # slash starts from the package root.
+                base = posixpath.dirname(posixpath.dirname(name))
+                try:
+                    rels = etree.fromstring(zf.read(name), XML)
+                except etree.XMLSyntaxError:
+                    findings("package_rels", "warn", "a relationships file in the package is not readable XML").add(name)
+                    continue
+                for rel in rels:
+                    target = posixpath.normpath(posixpath.join("/", base, rel.get("Target") or "")).lstrip("/")
+                    # Some writers keep the escapes in the part's own name.
+                    referenced.add(target if target in media else unquote(target))
         orphans = sorted(media - referenced)
         if orphans:
             findings("package_media", "warn",

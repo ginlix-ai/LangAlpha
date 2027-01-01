@@ -126,7 +126,7 @@ from openpyxl.formula import Tokenizer
 from openpyxl.formula.tokenizer import Token
 from openpyxl.utils import column_index_from_string, get_column_letter
 from openpyxl.utils.cell import coordinate_from_string
-from recalc import external_operand
+from recalc import defined_names, external_names, external_operand, load_formulas
 from xlsx_cli import fail, parse_args
 
 DYNAMIC_ARRAY = {"XLOOKUP", "XMATCH", "FILTER", "SORT", "SORTBY", "UNIQUE", "SEQUENCE", "LET", "LAMBDA", "RANDARRAY"}
@@ -311,33 +311,6 @@ def sheet_refs(text: str) -> list[str]:
     """Sheet names a formula qualifies references with, string literals masked out first."""
     masked = STRING_LITERAL.sub(lambda m: MASK * len(m.group()), text)
     return [(quoted or bare).replace("''", "'") for quoted, bare in SHEET_REF_RE.findall(masked)]
-
-
-def defined_names(wb) -> list[tuple[str | None, str, str]]:
-    """(scope, name, expression) for every defined name, scope None for a workbook name.
-
-    openpyxl files workbook-scoped names on the workbook and sheet-scoped ones on the
-    sheet, so both tables have to be read. The scope stays part of the answer because the
-    two can hold the same name pointing at different cells, which is a shape Excel allows
-    and resolves by scope rather than by a single global table.
-    """
-    tables: list[tuple[str | None, object]] = [(None, wb.defined_names)]
-    tables += [(ws.title, getattr(ws, "defined_names", {})) for ws in wb.worksheets]
-    return [(scope, name, str(dn.value or "")) for scope, table in tables for name, dn in table.items()]
-
-
-def external_names(wb) -> list[tuple[str, str, str]]:
-    """(scope, name, linked reference) for every defined name pointing into another workbook.
-
-    A cell reading `=ExternalRate` carries no `[` of its own, so the link sits one level
-    down in the name and the per-cell scan walks past it.
-    """
-    found: list[tuple[str, str, str]] = []
-    for scope, name, expression in defined_names(wb):
-        linked = external_operand(expression)
-        if linked:
-            found.append((scope or "workbook", name, linked))
-    return found
 
 
 def area_cells(sheet: str, coord: str, expand_ranges: bool) -> frozenset[tuple[str, int, int]]:
@@ -681,13 +654,14 @@ class SheetNotFound(Exception):
 
 
 def audit(path: Path, only_sheet: str | None, strict: bool = False) -> dict:
-    wb = load_workbook(path, data_only=False)
+    wb = load_formulas(path)
     if only_sheet is not None and only_sheet not in wb.sheetnames:
         raise SheetNotFound(f"--sheet {only_sheet!r} is not in this workbook; it has {wb.sheetnames}")
     values = load_workbook(path, data_only=True)
     _REFS.clear()
     _NAMES.clear()
-    for scope, name, expression in defined_names(wb):
+    names = defined_names(wb)
+    for scope, name, expression in names:
         _NAMES[(scope.lower() if scope else None, name.lower())] = expression
     sheet_names_lower = {n.lower() for n in wb.sheetnames}
     referenced: set[str] = set()
@@ -723,7 +697,7 @@ def audit(path: Path, only_sheet: str | None, strict: bool = False) -> dict:
     if getattr(getattr(wb, "calculation", None), "iterate", False):
         f("iterative_calc", "warn", "iterative calculation is on, which usually means a circular reference; state which loop is intended in a note, or clear wb.calculation.iterate").add("workbook", "calcPr")
 
-    for scope, name, linked in external_names(wb):
+    for scope, name, _, linked in external_names(names):
         f("references_external", "fail", "reference to another workbook; recalc cannot resolve it").add(scope, name, f"defined name, {linked}")
 
     for ws in wb.worksheets:

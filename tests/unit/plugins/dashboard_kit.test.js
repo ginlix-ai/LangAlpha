@@ -68,6 +68,7 @@ function page(body, quotes, map = (row) => row) {
     };
   };
   return {
+    format: w.la.format,
     shows: (tag, want) => vi.waitFor(() => expect(drawn(tag)).toMatchObject(want), { timeout: 4000, interval: 10 }),
     tick: (...rows) => rows.forEach((row) => send({ type: 'evt', id: stream, data: map(row) })),
   };
@@ -113,4 +114,9 @@ describe('a price that stopped refreshing', () => {
     tick(quote('AAPL', 201, minutesAgo(5)));
     await shows('la-quote', { text: priced(201), dim: false, warning: '' });
   });
+});
+
+it('writes a compact number in the unit it rounds to', () => {
+  const { compact } = page('', []).format;
+  expect([999, 999_940, 999_999, -999_960_000, 1.5e12].map(compact)).toEqual(['999', '999.9K', '1M', '−1B', '1.5T']);
 });
