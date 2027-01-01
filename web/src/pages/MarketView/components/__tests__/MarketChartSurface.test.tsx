@@ -46,11 +46,7 @@ vi.mock('../../contexts/MarketDataWSContext', () => ({
 }));
 
 vi.mock('../../hooks/useStockData', () => ({
-  useStockData: (...args: unknown[]) => {
-    // Record the call so we can assert the surface forwards selectedStock etc.
-    (sd as Record<string, unknown>).__lastArgs = args;
-    return sd;
-  },
+  useStockData: () => sd,
 }));
 
 // The real slots, with their inputs recorded.
@@ -257,13 +253,12 @@ describe('MarketChartSurface', () => {
     expect((legend.args!.quote as Record<string, unknown>).previousClose).toBe(149);
   });
 
-  it('forwards WS connection state to the legend and chart', () => {
+  it('forwards WS connection state to the legend', () => {
     ws.connectionStatus = 'connecting';
     ws.dataLevel = 'delayed';
 
     render(<MarketChartSurface symbol="AAPL" />);
     expect(legend.args!.source).toMatchObject({ wsStatus: 'connecting', wsDataLevel: 'delayed' });
-    expect(chart.props!.wsStatus).toBe('connecting');
   });
 
   it('puts the legend strips in the toolbar, reading the phase the chart reports', () => {

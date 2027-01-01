@@ -10,10 +10,6 @@
     "common": {
       "save": "Save",
       "cancel": "Cancel",
-      "done": "Done",
-      "close": "Close",
-      "search": "Search",
-      "searching": "Searching…",
       "loading": "Loading…"
     },
     "shell": {

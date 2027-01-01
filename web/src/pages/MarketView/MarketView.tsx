@@ -127,7 +127,6 @@ function MarketViewInner() {
     marketStatus,
   } = useStockData(selectedStock);
 
-  const [chartMeta, setChartMeta] = useState<Record<string, unknown> | null>(null);
   // Venue market phase reported by the chart's bars responses (calendar-derived
   // server-side); drives the header's Closed badge. Null until the first load.
   const [marketPhase, setMarketPhase] = useState<string | null>(null);
@@ -300,7 +299,6 @@ function MarketViewInner() {
     if (sym !== selectedStock) {
       setSelectedStock(sym);
       setSelectedStockDisplay(null);
-      setChartMeta(null);
       setShowOverview(false);
     }
     if (timeframe) {
@@ -381,7 +379,6 @@ function MarketViewInner() {
     if (follow && symbol) {
       setSelectedStock(symbol);
       setSelectedStockDisplay(null);
-      setChartMeta(null);
     } else if (symbol !== selectedStock) {
       editSearchParams((params) => params.set('symbol', selectedStock), { replace: true });
     }
@@ -422,7 +419,6 @@ function MarketViewInner() {
     setSelectedStockDisplay(
       searchResult ? displayOverrideFromHit(searchResult) : null
     );
-    setChartMeta(null);
     setShowOverview(false);
   }, []);
 
@@ -471,25 +467,6 @@ function MarketViewInner() {
   );
   const toggleOverview = useCallback(() => setShowOverview((v) => !v), []);
 
-
-  const handleCaptureChart = useCallback(async () => {
-    if (!chartRef.current) return;
-    try {
-      const blob = await chartRef.current.captureChart();
-      if (blob) {
-        const url = URL.createObjectURL(blob);
-        const link = document.createElement('a');
-        link.href = url;
-        link.download = `${selectedStock}_chart_${new Date().getTime()}.png`;
-        document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
-        URL.revokeObjectURL(url);
-      }
-    } catch (error) {
-      console.error('Chart capture failed:', error);
-    }
-  }, [selectedStock]);
 
   const captureRequest = useRef(0);
   const [capturing, setCapturing] = useState(false);
@@ -631,7 +608,6 @@ function MarketViewInner() {
   const handleListPick = useCallback((symbol: string) => {
     setSelectedStock(displaySpelling(symbol));
     setSelectedStockDisplay(null);
-    setChartMeta(null);
     setShowOverview(false);
   }, []);
 
@@ -671,14 +647,6 @@ function MarketViewInner() {
     setPrefillMessage(queryText);
     void handleCaptureChartForContext();
   }, [clearChartImage, handleCaptureChartForContext]);
-
-  const handleIntervalChange = useCallback((interval: string) => {
-    setSelectedInterval(interval);
-  }, []);
-
-  const handleStockMeta = useCallback((meta: Record<string, unknown> | null) => {
-    setChartMeta(meta);
-  }, []);
 
   const handleDragStart = useCallback((e: React.MouseEvent) => {
     e.preventDefault();
@@ -723,18 +691,14 @@ function MarketViewInner() {
       symbol={selectedStock}
       interval={selectedInterval}
       workspaceId={activeWorkspaceId}
-      onIntervalChange={handleIntervalChange}
-      onCapture={handleCaptureChart}
-      onStockMeta={handleStockMeta as any}
+      onIntervalChange={setSelectedInterval}
       onMarketPhase={setMarketPhase}
       onChartFreshness={setChartFreshness}
       quoteData={overviewData?.quote || null}
       earningsData={overviewData?.earningsSurprises || null}
       overlayData={overlayData as Record<string, unknown> | null}
-      stockMeta={chartMeta}
       snapshot={snapshotData}
       liveTick={wsPrices.get(selectedStock)?.barData || null}
-      wsStatus={wsStatus}
       marketStatus={marketStatus}
       modeSwitcher
       comments={chartComments}

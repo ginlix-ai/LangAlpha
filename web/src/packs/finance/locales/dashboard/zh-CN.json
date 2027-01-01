@@ -10,10 +10,6 @@
     "common": {
       "save": "保存",
       "cancel": "取消",
-      "done": "完成",
-      "close": "关闭",
-      "search": "搜索",
-      "searching": "搜索中...",
       "loading": "加载中..."
     },
     "shell": {

@@ -52,35 +52,6 @@ const MAX_SIDE = 2000;
 const KEEP_ORIGINAL_BYTES = 1.5 * 1024 * 1024;
 const JPEG_QUALITY = 0.88;
 
-interface Decoded {
-  source: CanvasImageSource;
-  width: number;
-  height: number;
-  release: () => void;
-}
-
-async function decode(file: File): Promise<Decoded> {
-  if (typeof createImageBitmap === 'function') {
-    const bitmap = await createImageBitmap(file);
-    return { source: bitmap, width: bitmap.width, height: bitmap.height, release: () => bitmap.close() };
-  }
-  const url = URL.createObjectURL(file);
-  try {
-    const img = new Image();
-    img.src = url;
-    await img.decode();
-    return {
-      source: img,
-      width: img.naturalWidth,
-      height: img.naturalHeight,
-      release: () => URL.revokeObjectURL(url),
-    };
-  } catch (error) {
-    URL.revokeObjectURL(url);
-    throw error;
-  }
-}
-
 function jpeg(canvas: HTMLCanvasElement): Promise<Blob> {
   return new Promise((resolve, reject) => {
     canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new ScreenshotError('unreadable'))), 'image/jpeg', JPEG_QUALITY);
@@ -104,14 +75,14 @@ async function encodeScreenshot(file: File): Promise<Blob> {
   if (!(ACCEPTED_TYPES as readonly string[]).includes(file.type)) {
     throw new ScreenshotError('not-image');
   }
-  let decoded: Decoded;
+  let bitmap: ImageBitmap;
   try {
-    decoded = await decode(file);
+    bitmap = await createImageBitmap(file);
   } catch {
     throw new ScreenshotError('unreadable');
   }
   try {
-    const { width, height } = decoded;
+    const { width, height } = bitmap;
     if (!width || !height) throw new ScreenshotError('unreadable');
     const scale = Math.min(1, MAX_SIDE / Math.max(width, height));
     const w = Math.max(1, Math.round(width * scale));
@@ -124,14 +95,14 @@ async function encodeScreenshot(file: File): Promise<Blob> {
     // JPEG has no alpha: left alone, transparent pixels would turn black.
     ctx.fillStyle = '#fff';
     ctx.fillRect(0, 0, w, h);
-    ctx.drawImage(decoded.source, 0, 0, w, h);
+    ctx.drawImage(bitmap, 0, 0, w, h);
     const encoded = await jpeg(canvas);
     return encoded.size > file.size && scale === 1 && file.size <= KEEP_ORIGINAL_BYTES ? file : encoded;
   } catch (error) {
     if (error instanceof ScreenshotError) throw error;
     throw new ScreenshotError('unreadable');
   } finally {
-    decoded.release();
+    bitmap.close();
   }
 }
 

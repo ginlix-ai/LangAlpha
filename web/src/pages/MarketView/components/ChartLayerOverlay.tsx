@@ -386,5 +386,3 @@ export const ChartLayerOverlay = React.memo(function ChartLayerOverlay({
     </div>
   );
 });
-
-export default ChartLayerOverlay;

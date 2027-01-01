@@ -1,5 +1,5 @@
 /**
- * Lightweight-charts v4 series primitive that draws semi-transparent
+ * Lightweight-charts v5 series primitive that draws semi-transparent
  * background rectangles behind extended-hours time regions.
  *
  * Regions are tagged with type ('pre', 'post' or 'overnight') and each type
@@ -22,13 +22,7 @@ import type {
 } from 'lightweight-charts';
 import type { CanvasRenderingTarget2D } from 'fancy-canvas';
 import type { ExtendedHoursType } from '@/lib/bars/marketSession';
-import { CHART_THEME, extBgColors } from './chartConstants';
-
-export interface ExtendedHoursRegion {
-  start: number;
-  end: number;
-  type: ExtendedHoursType;
-}
+import { CHART_THEME, extBgColors, type ExtendedHoursRegion } from './chartConstants';
 
 export type ExtendedHoursColors = Record<ExtendedHoursType, string>;
 

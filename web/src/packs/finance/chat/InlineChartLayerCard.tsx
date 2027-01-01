@@ -231,5 +231,3 @@ export function InlineChartLayerCard({ card }: { card: ChartLayersCard }): React
     </section>
   );
 }
-
-export default InlineChartLayerCard;

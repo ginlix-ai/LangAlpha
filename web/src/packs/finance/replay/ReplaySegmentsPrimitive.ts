@@ -48,8 +48,6 @@ export class ReplaySegmentsPrimitive {
     this.host?.requestUpdate();
   }
 
-  updateAllViews(): void {}
-
   paneViews(): IPrimitivePaneView[] {
     const source = this;
     return [{

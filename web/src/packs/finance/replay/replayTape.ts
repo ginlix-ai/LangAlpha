@@ -32,8 +32,6 @@ export function lookbackDays(interval: string, bars = REPLAY_LOOKBACK_BARS): num
   return Math.max(5, Math.ceil((bars * 3) / (BARS_PER_DAY[interval] ?? 16)) + 4);
 }
 
-export { tradesWeekdaysOnly } from './replayModel';
-
 /**
  * The request windows that cover `[from, to]` (YYYY-MM-DD), oldest first.
  * With `weekdaysOnly` (`tradesWeekdaysOnly`), less those that hold only a

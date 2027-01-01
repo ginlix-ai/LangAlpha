@@ -5,8 +5,8 @@ const { fetchStockData } = vi.hoisted(() => ({ fetchStockData: vi.fn() }));
 vi.mock('@/lib/bars', async (importOriginal) => ({ ...(await importOriginal<object>()), fetchStockData }));
 
 import { MA_CONFIGS } from '@/pages/MarketView/utils/chartConstants';
-import { REPLAY_LOOKBACK_BARS } from '../replayModel';
-import { chunkWindows, fetchReplayTape, lookbackDays, ReplayTapeError, tradesWeekdaysOnly } from '../replayTape';
+import { REPLAY_LOOKBACK_BARS, tradesWeekdaysOnly } from '../replayModel';
+import { chunkWindows, fetchReplayTape, lookbackDays, ReplayTapeError } from '../replayTape';
 
 const days = (w: { from: string; to: string }) =>
   (Date.parse(`${w.to}T00:00:00Z`) - Date.parse(`${w.from}T00:00:00Z`)) / 86_400_000 + 1;

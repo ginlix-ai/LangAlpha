@@ -120,7 +120,6 @@ function MarketChartSurfaceInner({
   useEffect(() => {
     setSelectedInterval((cur) => (cur === timeframe ? cur : timeframe));
   }, [timeframe]);
-  const [chartMeta, setChartMeta] = useState<Record<string, unknown> | null>(null);
   // Venue phase from the chart's bars responses, the way the MarketView page
   // reads it; the chart resets it to null on a symbol switch.
   const [marketPhase, setMarketPhase] = useState<string | null>(null);
@@ -146,10 +145,6 @@ function MarketChartSurfaceInner({
     setSelectedInterval(interval);
     onIntervalChange?.(interval);
   }, [onIntervalChange]);
-
-  const handleStockMeta = useCallback((meta: unknown) => {
-    setChartMeta(meta as Record<string, unknown> | null);
-  }, []);
 
   // The legend's pick names the company before its quote lands, the way the
   // MarketView page does; it is kept only while the symbol it named is up.
@@ -210,16 +205,13 @@ function MarketChartSurfaceInner({
           interval={selectedInterval}
           workspaceId={workspaceId ?? null}
           onIntervalChange={handleIntervalChange}
-          onStockMeta={handleStockMeta}
           onMarketPhase={setMarketPhase}
           onChartFreshness={setChartFreshness}
           quoteData={quote}
           earningsData={overviewData?.earningsSurprises || null}
           overlayData={overlayData as Record<string, unknown> | null}
-          stockMeta={chartMeta}
           snapshot={snapshotData}
           liveTick={wsPrices.get(symbol)?.barData || null}
-          wsStatus={wsStatus}
           marketStatus={marketStatus}
           defaultView="fill"
           comments={comments}
@@ -249,5 +241,3 @@ export function MarketChartSurface(props: MarketChartSurfaceProps): React.ReactE
     </MarketDataWSProvider>
   );
 }
-
-export default MarketChartSurface;

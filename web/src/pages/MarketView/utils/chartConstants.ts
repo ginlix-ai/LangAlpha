@@ -2,28 +2,20 @@
  * MarketView page chart constants.
  *
  * The shared interval vocabulary, load/poll/live tables, and symbol
- * classification now live in lib/bars (so lib/ never imports a page); they are
- * re-exported here for page-internal callers. Cross-page consumers should import
+ * classification now live in lib/bars (so lib/ never imports a page); what
+ * page-internal callers take from here is re-exported. Cross-page consumers should import
  * those from '@/lib/bars' directly. Everything defined below is MarketView-page
  * presentation: theme colors, scroll/UI layout, extended-hours session shading,
  * and MA/RSI/overlay config.
  */
 export {
   BARS_PER_DAY,
-  DELTA_POLL_CADENCE_MS,
-  INITIAL_LOAD_DAYS,
-  INTERVAL_LABEL,
-  INTERVAL_SECONDS,
   INTERVALS,
   RANGE_CHANGE_DEBOUNCE_MS,
   SCROLL_CHUNK_DAYS,
   SCROLL_LOAD_THRESHOLD,
-  STAGE1_LOAD_DAYS,
   WS_FOLD_INTERVALS,
-  WS_RECONCILE_POLL_MS,
-  WS_STALE_WINDOW_MS,
 } from '@/lib/bars/chartConstants';
-export type { IntervalConfig } from '@/lib/bars/chartConstants';
 export { isUSEquity } from '@/lib/bars/exchanges';
 import { createThemeResolver, useThemeTokens } from '@/lib/themeTokens';
 import { getExtendedHoursType, usTradeDateOfChartSec } from '@/lib/bars/marketSession';
@@ -257,17 +249,11 @@ export const EXT_COLOR_OVERNIGHT = '#8b5cf6'; // violet — overnight
 // live price (the ext colors above are the UI's "live extended price" hues).
 export const CLOSE_LINE_COLOR = 'rgba(139,143,163,0.7)';
 export { EXTENDED_HOURS_INTERVALS, getExtendedHoursType } from '@/lib/bars/marketSession';
-export type { ExtendedHoursType } from '@/lib/bars/marketSession';
 
 export interface ExtendedHoursRegion {
   start: number;
   end: number;
   type: ExtendedHoursType;
-}
-
-export interface ChartDataPoint {
-  time: number;
-  [key: string]: unknown;
 }
 
 /**

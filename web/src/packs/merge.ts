@@ -24,10 +24,6 @@ export class KeyOwners {
     }
     this.#owners.set(key, owner);
   }
-
-  has(key: string): boolean {
-    return this.#owners.has(key);
-  }
 }
 
 /**

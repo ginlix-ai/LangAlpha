@@ -13,8 +13,6 @@ const SRC = path.resolve(__dirname, '..');
  */
 const DIRECT: Record<string, string> = {
   'lib/inertUrl.ts': 'the one place an untrusted blob becomes a URL',
-  'pages/MarketView/MarketView.tsx': 'a PNG the chart drew',
-  'packs/finance/welcome/screenshots.ts': 'decoded into an Image no page shows, never put in the DOM',
   'pages/ChatAgent/components/viewers/html/useHtmlActions.ts': 'the widget shell the app writes, the widget inside it sandboxed',
   'pages/ChatAgent/components/viewers/html/frameScripts/early.js': 'runs inside the widget frame, whose origin is opaque, not the app\'s',
   'pages/ChatAgent/components/viewers/html/frameScripts/opaque.js': 'runs inside a widget\'s or a connector page\'s frame, whose origin is opaque, not the app\'s',
