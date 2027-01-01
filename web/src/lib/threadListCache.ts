@@ -345,7 +345,7 @@ export function cachedThreadRow(
   return undefined;
 }
 
-function isThreadRecord(data: unknown): data is CachedThreadRow {
+export function isThreadRecord(data: unknown): data is CachedThreadRow {
   return !!data && typeof data === 'object' && typeof (data as { thread_id?: unknown }).thread_id === 'string';
 }
 

@@ -120,28 +120,11 @@ export function useCardState(initialCards: CardsMap = {}): UseCardStateResult {
           return prev;
         }
         // Compute resolved values before building the card
-        let finalMessages: SubagentMessage[] = (() => {
-          if (subagentDataUpdate.messages === undefined) {
-            return existingSubagentData.messages || [];
-          }
-          const existing = existingSubagentData.messages || [];
-          if (existing.length > 0 && subagentDataUpdate.messages!.length < existing.length) {
-            return existing;
-          }
-          return subagentDataUpdate.messages!;
-        })();
+        const existingMessages = existingSubagentData.messages || [];
+        const updateMessages = subagentDataUpdate.messages;
+        let finalMessages = updateMessages && updateMessages.length >= existingMessages.length ? updateMessages : existingMessages;
 
-        const finalStatus: string = (() => {
-          const newStatus = subagentDataUpdate.status;
-          const existingStatus = existingSubagentData.status;
-
-          if (newStatus !== undefined) {
-            return newStatus;
-          }
-
-          const preservedStatus = existingStatus || 'active';
-          return preservedStatus;
-        })();
+        const finalStatus = subagentDataUpdate.status ?? (existingSubagentData.status || 'active');
 
         // The write that settles a task is the tray's record of when it went
         // quiet, at the time it carries or now; a history refresh only reports
@@ -238,15 +221,7 @@ export function useCardState(initialCards: CardsMap = {}): UseCardStateResult {
   };
 
   const clearSubagentCards = () => {
-    setCards((prev) => {
-      const cleaned: CardsMap = {};
-      Object.entries(prev).forEach(([key, value]) => {
-        if (!key.startsWith('subagent-')) {
-          cleaned[key] = value;
-        }
-      });
-      return cleaned;
-    });
+    setCards((prev) => Object.fromEntries(Object.entries(prev).filter(([key]) => !key.startsWith('subagent-'))));
   };
 
   return {

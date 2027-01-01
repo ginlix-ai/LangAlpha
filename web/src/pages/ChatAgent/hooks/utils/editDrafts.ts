@@ -7,6 +7,7 @@
  * replayed ids repeat from thread to thread.
  */
 import { useState, useSyncExternalStore } from 'react';
+import { createEmitter } from '@/lib/emitter';
 
 /** The message a box is open over. */
 export interface EditDraftKey {
@@ -53,10 +54,7 @@ export function createEditDraftStore(shownThread: () => string | null): EditDraf
   // Thread, then turn, then the boxes over that turn's messages.
   const byThread = new Map<string, Map<number | null, EditDraft[]>>();
   let focus: (EditDraftKey & { threadId: string }) | null = null;
-  const listeners = new Set<() => void>();
-  const notify = () => {
-    for (const listener of listeners) listener();
-  };
+  const { subscribe, emit: notify } = createEmitter();
   const find = (threadId: string | null, key: EditDraftKey) => {
     const drafts = threadId === null ? undefined : byThread.get(threadId)?.get(key.turnIndex);
     if (!drafts) return { drafts, at: -1 };
@@ -102,12 +100,7 @@ export function createEditDraftStore(shownThread: () => string | null): EditDraf
       if (asked) focus = null;
       return asked;
     },
-    subscribe(listener) {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
-    },
+    subscribe,
   };
 }
 

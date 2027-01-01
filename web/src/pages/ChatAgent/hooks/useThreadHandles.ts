@@ -12,7 +12,7 @@
 import { useSyncExternalStore } from 'react';
 import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { queryKeys } from '@/lib/queryKeys';
-import { cachedThreadRow, threadRowsOf, type CachedThreadRow } from '@/lib/threadListCache';
+import { cachedThreadRow, isThreadRecord, threadRowsOf, type CachedThreadRow } from '@/lib/threadListCache';
 import { isThreadRowsKey } from '@/lib/threadRowActions';
 import { retryUnlessClientError } from '@/api/errors';
 import type { ThreadHandleHit, User } from '@/types/api';
@@ -88,10 +88,6 @@ function handleIndex(qc: QueryClient): HandleIndex {
   };
   indexes.set(qc, made);
   return made;
-}
-
-function isThreadRecord(data: unknown): data is CachedThreadRow {
-  return !!data && typeof data === 'object' && typeof (data as { thread_id?: unknown }).thread_id === 'string';
 }
 
 const watchNothing = () => () => {};
