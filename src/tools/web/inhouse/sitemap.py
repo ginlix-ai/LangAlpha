@@ -33,6 +33,8 @@ from src.utils.guarded_fetch import (
 )
 from src.utils.refusals import refused
 
+from .safe_wrapper import get_safe_crawler_sync
+
 logger = logging.getLogger(__name__)
 
 # Some sites refuse a library's default User-Agent (403, 429).
@@ -261,10 +263,10 @@ def summarize_sitemap(urls: list[dict], max_examples: int = 3) -> str:
     Create high-level summary of sitemap URLs grouped by path prefix.
 
     Groups URLs by their first path segment and shows representative
-    examples with titles if available.
+    examples.
 
     Args:
-        urls: List of dicts with "url" key and optional "title"/"head_data"
+        urls: List of dicts with "url" key
         max_examples: Maximum example URLs per path prefix
 
     Returns:
@@ -291,23 +293,8 @@ def summarize_sitemap(urls: list[dict], max_examples: int = 3) -> str:
     # Format summary, sorted by count descending
     lines = []
     for prefix, items in sorted(groups.items(), key=lambda x: -len(x[1])):
-        examples = items[:max_examples]
-        example_strs = []
-        for e in examples:
-            url_str = e.get("url", "")
-            # Try to get title from head_data or direct title field
-            title = ""
-            if e.get("head_data") and e["head_data"].get("title"):
-                title = e["head_data"]["title"][:40]
-            elif e.get("title"):
-                title = e["title"][:40]
-
-            if title:
-                example_strs.append(f"{url_str} ({title})")
-            else:
-                example_strs.append(url_str)
-
-        lines.append(f"- {prefix} ({len(items)} pages): {', '.join(example_strs)}")
+        examples = [item["url"] for item in items[:max_examples]]
+        lines.append(f"- {prefix} ({len(items)} pages): {', '.join(examples)}")
 
     return "\n".join(lines)
 
@@ -344,14 +331,9 @@ async def get_sitemap_summary(
 
     # Skip sitemap fetch if crawler circuit breaker is open
     # This reduces load when the crawler is having issues
-    try:
-        from .safe_wrapper import get_safe_crawler_sync
-        safe_crawler = get_safe_crawler_sync()
-        if not safe_crawler.is_healthy():
-            logger.debug("Skipping sitemap fetch - crawler circuit is open")
-            return ""
-    except Exception:
-        pass  # Continue if safe_wrapper not available
+    if not get_safe_crawler_sync().is_healthy():
+        logger.debug("Skipping sitemap fetch - crawler circuit is open")
+        return ""
 
     if max_urls is None:
         max_urls = get_sitemap_max_urls()

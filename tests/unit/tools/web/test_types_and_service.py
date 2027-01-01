@@ -115,7 +115,6 @@ class TestFetchService:
         assert resp.provider == "fake"
         # The service must forward routing telemetry, not just the winner.
         assert [str(a) for a in resp.attempts] == ["fake:ok"]
-        assert resp.providers_tried == ["fake"]
 
     async def test_cache_only_miss_is_empty_error(self, monkeypatch):
         import src.tools.web.fetch as fetch_module

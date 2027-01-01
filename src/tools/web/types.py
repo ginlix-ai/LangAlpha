@@ -322,10 +322,6 @@ class FetchResponse:
     provider: Optional[str] = None
     attempts: List[FetchAttempt] = field(default_factory=list)
 
-    @property
-    def providers_tried(self) -> List[str]:
-        return [a.provider for a in self.attempts]
-
 
 @dataclass(frozen=True)
 class CrawlRequest:

@@ -130,7 +130,7 @@ class TestChainSemantics:
 
         assert resp.results[0].ok
         assert resp.provider == "first"
-        assert resp.providers_tried == ["first"]
+        assert [a.provider for a in resp.attempts] == ["first"]
         assert not second.calls
 
     async def test_retryable_error_falls_through_to_inhouse(self, make_router):
@@ -142,7 +142,7 @@ class TestChainSemantics:
 
         assert resp.results[0].ok
         assert resp.provider == "inhouse"
-        assert resp.providers_tried == ["first", "inhouse"]
+        assert [a.provider for a in resp.attempts] == ["first", "inhouse"]
 
     async def test_only_degrades_to_inhouse_not_a_second_provider(self, make_router):
         """A primary failure skips other third parties and drops to in-house."""
@@ -156,7 +156,7 @@ class TestChainSemantics:
         assert resp.results[0].ok
         assert resp.provider == "inhouse"
         assert not other.calls
-        assert resp.providers_tried == ["first", "inhouse"]
+        assert [a.provider for a in resp.attempts] == ["first", "inhouse"]
 
     async def test_terminal_error_fails_fast(self, make_router):
         first = FakeAdapter("first", {URL_A: WebErrorType.NOT_FOUND})
@@ -455,10 +455,10 @@ class TestChainSemantics:
         second = await router.fetch(FetchRequest(urls=[URL_A]))
         assert not flaky.calls  # breaker open → provider never called
         assert second.provider == "inhouse"
-        assert "flaky" not in second.providers_tried
+        assert "flaky" not in [a.provider for a in second.attempts]
 
     async def test_attempts_record_why_the_chain_fell_through(self, make_router):
-        """providers_tried says a provider was tried; attempts says what it did.
+        """Attempts say what each provider did, not only that it was tried.
         Without the outcome a silent fallback is unattributable after the fact."""
         primary = FakeAdapter("primary", {URL_A: WebErrorType.TIMEOUT})
         router = make_router([primary, FakeAdapter("inhouse", {})])
@@ -466,7 +466,6 @@ class TestChainSemantics:
         resp = await router.fetch(FetchRequest(urls=[URL_A]))
 
         assert [str(a) for a in resp.attempts] == ["primary:timeout", "inhouse:ok"]
-        assert resp.providers_tried == ["primary", "inhouse"]
         assert resp.provider == "inhouse"
 
     async def test_attempt_outcome_marks_partial_batches(self, make_router):
