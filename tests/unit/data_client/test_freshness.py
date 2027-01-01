@@ -5,7 +5,7 @@ Pure: real venue calendars (XSHG for 600519.SS, XNYS for AAPL) against fixed
 session on both calendars.
 """
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from unittest.mock import MagicMock, patch
 from zoneinfo import ZoneInfo
 
@@ -396,9 +396,6 @@ def test_a_feed_exactly_as_delayed_as_declared_reads_delayed_not_stale():
     """FMP outside the US: 15 min plus the bar's own period. Judged at
     10:30 Shanghai with the last 1-minute bar stamped 10:14, this is the
     feed doing what it sells and must not read stale."""
-    from datetime import datetime, timezone, timedelta
-    from src.data_client.freshness import measure_bars
-
     cst = timezone(timedelta(hours=8))
     now = datetime(2026, 9, 10, 10, 30, tzinfo=cst)
     last = int(datetime(2026, 9, 10, 10, 14, tzinfo=cst).timestamp() * 1000)
@@ -415,9 +412,6 @@ def test_a_feed_exactly_as_delayed_as_declared_reads_delayed_not_stale():
 def test_a_minute_stamped_print_stays_live_through_the_whole_minute():
     """Tushare stamps the current minute bar: a quote seconds old can carry an
     as_of up to a minute behind the clock and must not flap to delayed."""
-    from datetime import datetime, timezone, timedelta
-    from src.data_client.freshness import measure_quote
-
     cst = timezone(timedelta(hours=8))
     as_of = int(datetime(2026, 9, 10, 10, 33, tzinfo=cst).timestamp() * 1000)
     for seconds in (5, 29, 59, 72, 110):

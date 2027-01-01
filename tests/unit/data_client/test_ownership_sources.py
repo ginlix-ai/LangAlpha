@@ -646,8 +646,6 @@ def test_an_unreadable_report_of_the_quarter_asked_leaves_the_readable_ones_serv
 
 
 def test_a_report_leaving_holdings_out_as_confidential_leaves_change_unknown(monkeypatch):
-    from dataclasses import replace
-
     prior = _Report("a-prior", "MGR", "2026-08-14", "2026-06-30", "X0202", _Unit("dollars"), (
         _Holding("APPLE", "COM", "037833100", "SH", None, 4.0, 8.0),
         _Holding("MICROSOFT", "COM", "594918104", "SH", None, 100.0, 200.0)))
