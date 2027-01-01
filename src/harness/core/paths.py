@@ -281,10 +281,6 @@ class SandboxLayout:
         return self.join(self.USER_DIR)
 
     @property
-    def memory_user(self) -> str:
-        return self.join(self.MEMORY_USER_DIR)
-
-    @property
     def user_profile(self) -> str:
         return self.join(self.USER_PROFILE_DIR)
 
@@ -557,9 +553,6 @@ class WorkspaceLayout:
                 continue
             denied.append(WorkspaceLayout(self.root, name).tools)
         return denied
-
-    def as_constants(self) -> dict[str, str]:
-        return _class_constants(WorkspaceLayout, WorkspaceLayout.RUNTIME_CONSTANTS)
 
 
 DEFAULT_LAYOUT: SandboxLayout = SandboxLayout.default()
