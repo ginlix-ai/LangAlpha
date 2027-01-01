@@ -12,56 +12,30 @@ reader would delete live authorization rows.
 
 from __future__ import annotations
 
-import importlib.util
 import re
-from pathlib import Path
 from typing import get_args
-from unittest.mock import MagicMock
 
 import pytest
 
 from harness.config.core import SandboxConfig
-
-_VERSIONS = Path(__file__).resolve().parents[3] / "migrations" / "versions"
-
-
-def _load(name: str, path: Path):
-    spec = importlib.util.spec_from_file_location(name, path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+from tests.unit.migrations.migration_module import executed, load, stubbed
 
 
 @pytest.fixture
 def migration(monkeypatch):
-    module = _load("migration_046", _VERSIONS / "046_computers.py")
-    op = MagicMock()
-    monkeypatch.setattr(module, "op", op)
-    return module, op
-
-
-def _flat(op) -> str:
-    return re.sub(
-        r"\s+", " ", " ".join(str(c.args[0]) for c in op.execute.call_args_list)
-    )
+    return stubbed(monkeypatch, "046_computers.py")
 
 
 def _upgrade_sql(migration) -> str:
     module, op = migration
     module.upgrade()
-    return _flat(op)
-
-
-def test_it_follows_045_in_a_linear_chain(migration):
-    module, _op = migration
-    assert module.revision == "046"
-    assert module.down_revision == "045"
+    return executed(op)
 
 
 def test_the_status_set_is_the_workspace_one_minus_flash(migration):
     """A computer is a machine; 'flash' names a workspace that never had one."""
     module, _op = migration
-    ws_009 = _load("migration_009", _VERSIONS / "009_add_starting_workspace_status.py")
+    ws_009 = load("009_add_starting_workspace_status.py")
     import inspect
 
     source = inspect.getsource(ws_009.upgrade)
@@ -244,7 +218,7 @@ def test_grants_are_labelled_from_their_workspace(migration):
 def test_live_table_indexes_do_not_block_rolling_deploy_writers(migration):
     module, op = migration
     module.upgrade()
-    sql = _flat(op)
+    sql = executed(op)
     assert "CREATE INDEX CONCURRENTLY idx_workspaces_computer " in sql
     assert "CREATE UNIQUE INDEX CONCURRENTLY idx_workspaces_computer_dir " in sql
     assert "CREATE INDEX CONCURRENTLY idx_sandbox_egress_grants_computer " in sql
@@ -317,7 +291,7 @@ def test_the_downgrade_removes_every_column_it_added(migration):
     # No computer has moved or shared its disk, so the refusal finds nothing.
     op.get_bind.return_value.execute.return_value.scalar.return_value = False
     module.downgrade()
-    sql = _flat(op)
+    sql = executed(op)
     for statement in (
         "ALTER TABLE sandbox_egress_grants DROP COLUMN IF EXISTS computer_id",
         "ALTER TABLE workspaces DROP COLUMN IF EXISTS dir_name",

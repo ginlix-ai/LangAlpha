@@ -2,28 +2,16 @@
 
 from __future__ import annotations
 
-import importlib.util
-from pathlib import Path
-from unittest.mock import MagicMock
-
 import pytest
 
-_VERSIONS = Path(__file__).resolve().parents[3] / "migrations" / "versions"
+from tests.unit.migrations.migration_module import recorded
+
 _NEW_COLUMNS = ("seen_up_at", "first_ended_at")
 
 
 @pytest.fixture
 def migration(monkeypatch):
-    spec = importlib.util.spec_from_file_location(
-        "migration_188", _VERSIONS / "188_computer_run_uptime.py"
-    )
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    events: list[str] = []
-    op = MagicMock()
-    op.execute.side_effect = lambda sql: events.append(" ".join(str(sql).split()))
-    monkeypatch.setattr(module, "op", op)
-    return module, events
+    return recorded(monkeypatch, "188_computer_run_uptime.py")
 
 
 def test_the_upgrade_adds_nullable_columns_and_fills_nothing(migration):

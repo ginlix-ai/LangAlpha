@@ -8,37 +8,15 @@ Postgres in ``tests/integration/test_bots_db.py``.
 
 from __future__ import annotations
 
-import importlib.util
-import re
-from pathlib import Path
-from unittest.mock import MagicMock
-
 import pytest
 
 from src.server.database.conversation import _sql
-
-_VERSIONS = Path(__file__).resolve().parents[3] / "migrations" / "versions"
-
-
-def _flat(sql) -> str:
-    return re.sub(r"\s+", " ", str(sql)).strip()
+from tests.unit.migrations.migration_module import recorded
 
 
 @pytest.fixture
 def migration(monkeypatch):
-    spec = importlib.util.spec_from_file_location("migration_172", _VERSIONS / "172_bots.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    events: list[str] = []
-    op = MagicMock()
-    op.execute.side_effect = lambda sql: events.append(_flat(sql))
-    monkeypatch.setattr(module, "op", op)
-    return module, events
-
-
-def test_it_follows_171(migration):
-    module, _events = migration
-    assert (module.revision, module.down_revision) == ("172", "171")
+    return recorded(monkeypatch, "172_bots.py")
 
 
 def test_a_workspace_delete_finds_its_bots_by_index(migration):

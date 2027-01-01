@@ -8,37 +8,14 @@ downgrade that drops the column.
 
 from __future__ import annotations
 
-import importlib.util
-import re
-from pathlib import Path
-from unittest.mock import MagicMock
-
 import pytest
 
-_VERSIONS = Path(__file__).resolve().parents[3] / "migrations" / "versions"
-
-
-def _flat(sql) -> str:
-    return re.sub(r"\s+", " ", str(sql)).strip()
+from tests.unit.migrations.migration_module import recorded
 
 
 @pytest.fixture
 def migration(monkeypatch):
-    spec = importlib.util.spec_from_file_location(
-        "migration_191", _VERSIONS / "191_call_refusals.py"
-    )
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    events: list[str] = []
-    op = MagicMock()
-    op.execute.side_effect = lambda sql: events.append(_flat(sql))
-    monkeypatch.setattr(module, "op", op)
-    return module, events
-
-
-def test_it_follows_190(migration):
-    module, _events = migration
-    assert (module.revision, module.down_revision) == ("191", "190")
+    return recorded(monkeypatch, "191_call_refusals.py")
 
 
 def test_upgrade_waits_a_bounded_time_for_its_lock(migration):

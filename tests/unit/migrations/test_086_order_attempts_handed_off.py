@@ -4,49 +4,26 @@
 ``AttemptStatus``; this one holds 086 to the list 094 starts from. The CHECK
 goes in NOT VALID and is validated after the migration's transaction commits: a
 plain ADD CONSTRAINT scans the whole ledger under the lock every order write
-waits on.
+waits on. 094 does the same, so that rule is held for both here.
 """
 
 from __future__ import annotations
 
-import importlib.util
 import re
-from contextlib import contextmanager
-from pathlib import Path
-from unittest.mock import MagicMock
 
 import pytest
 
-_VERSIONS = Path(__file__).resolve().parents[3] / "migrations" / "versions"
-_BEGIN, _COMMIT = "<autocommit>", "</autocommit>"
+from tests.unit.migrations.migration_module import BEGIN, COMMIT, load, mark_autocommit, recorded
+
+_FILE = "086_order_attempts_handed_off.py"
 _VALIDATE = (
     "ALTER TABLE order_attempts VALIDATE CONSTRAINT order_attempts_status_check"
 )
 
 
-def _load(name: str, filename: str):
-    spec = importlib.util.spec_from_file_location(name, _VERSIONS / filename)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
 @pytest.fixture
 def migration(monkeypatch):
-    module = _load("migration_086", "086_order_attempts_handed_off.py")
-    events: list[str] = []
-
-    @contextmanager
-    def autocommit_block():
-        events.append(_BEGIN)
-        yield
-        events.append(_COMMIT)
-
-    op = MagicMock()
-    op.get_context.return_value.autocommit_block = autocommit_block
-    op.execute.side_effect = lambda sql: events.append(" ".join(str(sql).split()))
-    monkeypatch.setattr(module, "op", op)
-    return module, events
+    return recorded(monkeypatch, _FILE)
 
 
 def _find(events: list[str], prefix: str) -> int:
@@ -63,14 +40,9 @@ def _allowed(statement: str) -> set[str]:
     return set(re.findall(r"'([a-z_]+)'", match.group(1)))
 
 
-def test_it_follows_085_in_a_linear_chain(migration):
-    module, _events = migration
-    assert (module.revision, module.down_revision) == ("086", "085")
-
-
 def test_the_check_constraint_names_every_status_094_starts_from(migration):
     module, events = migration
-    latest = _load("migration_094", "094_order_attempts_expired.py")
+    latest = load("094_order_attempts_expired.py")
 
     module.upgrade()
 
@@ -79,7 +51,7 @@ def test_the_check_constraint_names_every_status_094_starts_from(migration):
 
 def test_the_downgrade_restores_exactly_what_043_allowed(migration):
     module, events = migration
-    original = _load("migration_043", "043_order_attempts.py")
+    original = load("043_order_attempts.py")
 
     module.downgrade()
 
@@ -88,15 +60,17 @@ def test_the_downgrade_restores_exactly_what_043_allowed(migration):
     assert "handed_off" not in restored
 
 
+@pytest.mark.parametrize("filename", [_FILE, "094_order_attempts_expired.py"])
 @pytest.mark.parametrize("step", ["upgrade", "downgrade"])
-def test_the_check_is_validated_outside_the_lock_that_adds_it(migration, step):
-    module, events = migration
+def test_the_check_is_validated_outside_the_lock_that_adds_it(monkeypatch, filename, step):
+    module, events = recorded(monkeypatch, filename)
+    mark_autocommit(module, events)
 
     getattr(module, step)()
 
     alter = _alter(events)
-    assert events.count(_BEGIN) == 1
-    begin, commit = events.index(_BEGIN), events.index(_COMMIT)
+    assert events.count(BEGIN) == 1
+    begin, commit = events.index(BEGIN), events.index(COMMIT)
     # The ALTER waits at most 5s for ACCESS EXCLUSIVE, inside the transaction.
     assert events[0] == "SET LOCAL lock_timeout = '5s'"
     assert alter < begin

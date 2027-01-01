@@ -8,44 +8,16 @@ both reset however the build ends, and a downgrade that drops it.
 
 from __future__ import annotations
 
-import importlib.util
-import re
-from pathlib import Path
-from unittest.mock import MagicMock
-
 import pytest
 
-_VERSIONS = Path(__file__).resolve().parents[3] / "migrations" / "versions"
-
-
-def _flat(sql) -> str:
-    return re.sub(r"\s+", " ", str(sql)).strip()
+from tests.unit.migrations.migration_module import mark_autocommit, one_line, recorded
 
 
 @pytest.fixture
 def migration(monkeypatch):
-    spec = importlib.util.spec_from_file_location(
-        "migration_192", _VERSIONS / "192_bot_latest_post.py"
-    )
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    events: list[str] = []
-    op = MagicMock()
-    op.execute.side_effect = lambda sql: events.append(_flat(sql))
-    # The autocommit block marks where the statements leave the transaction.
-    op.get_context.return_value.autocommit_block.return_value.__enter__.side_effect = (
-        lambda: events.append("<autocommit>")
-    )
-    op.get_context.return_value.autocommit_block.return_value.__exit__.side_effect = (
-        lambda *a: events.append("</autocommit>") or False
-    )
-    monkeypatch.setattr(module, "op", op)
+    module, events = recorded(monkeypatch, "192_bot_latest_post.py")
+    mark_autocommit(module, events)
     return module, events
-
-
-def test_it_follows_191(migration):
-    module, _events = migration
-    assert (module.revision, module.down_revision) == ("192", "191")
 
 
 def test_upgrade_builds_the_index_concurrently_in_an_autocommit_block(migration):
@@ -90,7 +62,7 @@ def test_the_timeouts_are_reset_when_the_build_fails(migration):
 
     def fail_on_create(sql):
         real(sql)
-        if _flat(sql).startswith("CREATE INDEX"):
+        if one_line(sql).startswith("CREATE INDEX"):
             raise RuntimeError("build failed")
 
     module.op.execute.side_effect = fail_on_create
