@@ -142,4 +142,28 @@ describe('usePortfolioData', () => {
     await act(() => result.current.handleUpdate());
     expect(updatePortfolioHolding).toHaveBeenCalledWith('1', { quantity: 2, average_cost: 10, notes: '' });
   });
+
+  it('saves a holding that has no cost without asking for one', async () => {
+    const result = await editing({ average_cost: null });
+    await act(() => result.current.handleUpdate());
+    expect(updatePortfolioHolding).toHaveBeenCalledTimes(1);
+    expect((updatePortfolioHolding as Mock).mock.calls[0][1].average_cost).toBeUndefined();
+    expect(result.current.editRow).toBeNull();
+  });
+
+  it.each([
+    ['a saved cost cleared', 10, { averageCost: '' }, {}, { averageCost: 'Please enter average cost.' }],
+    ['a cost of zero', null, { averageCost: '0' }, {}, { averageCost: 'Please enter a valid average cost greater than 0.' }],
+    ['cost text the browser cannot read', null, { averageCost: '' }, { costUnreadable: true }, { averageCost: 'Please enter a valid average cost greater than 0.' }],
+    ['no quantity', 10, { quantity: '' }, {}, { quantity: 'Please enter quantity.' }],
+    ['quantity text the browser cannot read', 10, { quantity: '' }, { quantityUnreadable: true }, { quantity: 'Please enter a valid quantity greater than 0.' }],
+  ])('names the field to fix for %s, until the form changes', async (_, average_cost, patch, unreadable, errors) => {
+    const result = await editing({ average_cost });
+    act(() => result.current.setEditForm({ ...result.current.editForm, ...patch }));
+    await act(() => result.current.handleUpdate(unreadable));
+    expect(updatePortfolioHolding).not.toHaveBeenCalled();
+    expect(result.current.editErrors).toEqual(errors);
+    act(() => result.current.setEditForm({ ...result.current.editForm, quantity: '3', averageCost: '5' }));
+    expect(result.current.editErrors).toEqual({});
+  });
 });

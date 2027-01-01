@@ -82,6 +82,13 @@ function DashboardPage({ switcher, notice }: DashboardPageProps) {
     modals,
   } = ctx;
 
+  const quantityField = useRef<HTMLInputElement>(null);
+  const costField = useRef<HTMLInputElement>(null);
+  const saveHolding = () => void portfolio.handleUpdate({
+    quantityUnreadable: quantityField.current?.validity.badInput,
+    costUnreadable: costField.current?.validity.badInput,
+  });
+
   const handleScrollToTop = useCallback(() => {
     pageRef.current?.scrollTo({ top: 0, behavior: scrollMotion() });
   }, []);
@@ -358,42 +365,61 @@ function DashboardPage({ switcher, notice }: DashboardPageProps) {
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && !isImeComposing(e)) {
                   e.preventDefault();
-                  portfolio.handleUpdate?.();
+                  saveHolding();
                 }
               }}
             >
-              <label className="block">
-                <span className="term-label dash-form-label">{t('dashboard:widgets.shell.quantityLabel')}</span>
-                <Input
-                  type="number"
-                  min="0"
-                  step="any"
-                  placeholder={t('dashboard:widgets.shell.quantityPlaceholder')}
-                  value={portfolio.editForm.quantity ?? ''}
-                  onChange={(e) => portfolio.setEditForm?.({ ...portfolio.editForm, quantity: e.target.value })}
-                  className="dash-form-input dash-form-figure border"
-                />
-              </label>
-              <label className="block">
-                <span className="term-label dash-form-label">
-                  {portfolio.editRow?.costCurrency
-                    ? t('dashboard:widgets.shell.averageCostIn', { currency: portfolio.editRow.costCurrency })
-                    : t('dashboard:widgets.shell.averageCostLabel')}
-                </span>
-                <Input
-                  type="number"
-                  min="0"
-                  step="any"
-                  placeholder={
-                    isMinorUnitListingInMajor(portfolio.editRow?.symbol, portfolio.editRow?.costCurrency)
-                      ? t('dashboard:widgets.shell.averageCostPlaceholderMinorUnit')
-                      : t('dashboard:widgets.shell.averageCostPlaceholder')
-                  }
-                  value={portfolio.editForm.averageCost ?? ''}
-                  onChange={(e) => portfolio.setEditForm?.({ ...portfolio.editForm, averageCost: e.target.value })}
-                  className="dash-form-input dash-form-figure border"
-                />
-              </label>
+              <div>
+                <label className="block">
+                  <span className="term-label dash-form-label">
+                    {t('dashboard:widgets.shell.quantityLabel')} <span className="dash-form-required">*</span>
+                  </span>
+                  <Input
+                    ref={quantityField}
+                    type="number"
+                    min="0"
+                    step="any"
+                    placeholder={t('dashboard:widgets.shell.quantityPlaceholder')}
+                    value={portfolio.editForm.quantity ?? ''}
+                    onChange={(e) => portfolio.setEditForm?.({ ...portfolio.editForm, quantity: e.target.value })}
+                    className="dash-form-input dash-form-figure border"
+                    aria-invalid={!!portfolio.editErrors.quantity || undefined}
+                    aria-describedby={portfolio.editErrors.quantity ? 'holding-quantity-error' : undefined}
+                  />
+                </label>
+                {portfolio.editErrors.quantity && (
+                  <span id="holding-quantity-error" role="alert" className="dash-form-error">{portfolio.editErrors.quantity}</span>
+                )}
+              </div>
+              <div>
+                <label className="block">
+                  <span className="term-label dash-form-label">
+                    {portfolio.editRow?.costCurrency
+                      ? t('dashboard:widgets.shell.averageCostIn', { currency: portfolio.editRow.costCurrency })
+                      : t('dashboard:widgets.shell.averageCostLabel')}
+                    {portfolio.editRow?.average_cost != null && <> <span className="dash-form-required">*</span></>}
+                  </span>
+                  <Input
+                    ref={costField}
+                    type="number"
+                    min="0"
+                    step="any"
+                    placeholder={
+                      isMinorUnitListingInMajor(portfolio.editRow?.symbol, portfolio.editRow?.costCurrency)
+                        ? t('dashboard:widgets.shell.averageCostPlaceholderMinorUnit')
+                        : t('dashboard:widgets.shell.averageCostPlaceholder')
+                    }
+                    value={portfolio.editForm.averageCost ?? ''}
+                    onChange={(e) => portfolio.setEditForm?.({ ...portfolio.editForm, averageCost: e.target.value })}
+                    className="dash-form-input dash-form-figure border"
+                    aria-invalid={!!portfolio.editErrors.averageCost || undefined}
+                    aria-describedby={portfolio.editErrors.averageCost ? 'holding-cost-error' : undefined}
+                  />
+                </label>
+                {portfolio.editErrors.averageCost && (
+                  <span id="holding-cost-error" role="alert" className="dash-form-error">{portfolio.editErrors.averageCost}</span>
+                )}
+              </div>
               <label className="block">
                 <span className="term-label dash-form-label">{t('dashboard:widgets.shell.notesLabel')}</span>
                 <Input
@@ -416,7 +442,7 @@ function DashboardPage({ switcher, notice }: DashboardPageProps) {
             </button>
             <button
               type="button"
-              onClick={portfolio.handleUpdate}
+              onClick={saveHolding}
               className="px-3 py-1.5 rounded text-sm font-medium hover:opacity-90"
               style={{ backgroundColor: 'var(--color-btn-primary-bg)', color: 'var(--color-btn-primary-text)' }}
             >

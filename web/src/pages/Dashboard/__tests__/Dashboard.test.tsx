@@ -1,6 +1,6 @@
 import { Suspense, useSyncExternalStore, type ReactNode } from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { act, fireEvent, render } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { QueryClientProvider, QueryClient } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router';
 import { queryKeys } from '@/lib/queryKeys';
@@ -15,6 +15,8 @@ let mockIsMobile = false;
 // A subscription, as the real hook is, so a change reaches a page the
 // compiler has memoized.
 const mobileListeners = new Set<() => void>();
+/** The holding edit dialog's state, where a test opens it. */
+const editing: { current: object } = { current: {} };
 const drawn: {
   grid: DashboardPrefs | null;
   stack: DashboardPrefs | null;
@@ -57,7 +59,7 @@ vi.mock('@/api/user', async (importOriginal) => ({
 vi.mock('../widgets/framework/DashboardDataContext', () => ({
   DashboardDataProvider: ({ children }: { children: ReactNode }) => children,
   useDashboardContext: () => ({
-    portfolio: { editRow: null, editForm: {}, openEdit: vi.fn(), handleAdd: vi.fn() },
+    portfolio: { editRow: null, editForm: {}, editErrors: {}, openEdit: vi.fn(), handleAdd: vi.fn(), ...editing.current },
     watchlist: { handleAdd: vi.fn() },
     modals: {
       addDialog: null,
@@ -135,6 +137,26 @@ function makeClient({ primed = true } = {}): QueryClient {
 }
 
 describe('Dashboard', () => {
+  it('shows what is wrong with a holding beside its field, and asks for a cost only where one is saved', () => {
+    const open = (average_cost: number | null) => ({
+      editRow: { symbol: 'AAPL', costCurrency: 'USD', average_cost },
+      editForm: { quantity: '2', averageCost: '', notes: '' },
+      editErrors: average_cost == null ? {} : { averageCost: 'Please enter average cost.' },
+    });
+    editing.current = open(10);
+    const first = renderDashboard(makeClient());
+    const cost = screen.getByLabelText('Average Cost Per Share (USD) *');
+    expect(cost).toBeInvalid();
+    expect(cost).toHaveAccessibleDescription('Please enter average cost.');
+    expect(screen.getByLabelText('Quantity *')).toBeValid();
+    first.unmount();
+
+    editing.current = open(null);
+    renderDashboard(makeClient());
+    expect(screen.getByLabelText('Average Cost Per Share (USD)')).toBeValid();
+    editing.current = {};
+  });
+
   beforeEach(() => {
     mockMutate.mockReset();
     mockIsMobile = false;

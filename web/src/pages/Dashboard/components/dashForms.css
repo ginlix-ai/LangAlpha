@@ -41,11 +41,20 @@
   font-size: 0.6875rem;
   color: var(--color-term-text-tertiary);
 }
+.dash-form-error {
+  display: block;
+  margin-top: 0.25rem;
+  font-size: 0.75rem;
+  color: var(--color-loss);
+}
 
 input.dash-form-input {
   background-color: var(--color-bg-card);
   border-color: var(--color-border-default);
   color: var(--color-text-primary);
+}
+input.dash-form-input[aria-invalid='true'] {
+  border-color: var(--color-loss);
 }
 .dash-form-figure {
   font-family: var(--font-mono);

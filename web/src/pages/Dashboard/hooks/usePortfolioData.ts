@@ -44,6 +44,9 @@ interface PortfolioEditForm {
   notes: string;
 }
 
+/** What is wrong with a field of the edit form, in words, set when a save is refused. */
+type PortfolioEditErrors = Partial<Record<'quantity' | 'averageCost', string>>;
+
 export interface DeleteConfirmConfig {
   open: boolean;
   title: string;
@@ -74,7 +77,12 @@ export function usePortfolioData({ followTicks }: Pick<UseQuotesOptions, 'follow
   const queryClient = useQueryClient();
 
   const [editRow, setEditRow] = useState<PortfolioRow | null>(null);
-  const [editForm, setEditForm] = useState<PortfolioEditForm>({ quantity: '', averageCost: '', notes: '' });
+  const [editForm, setForm] = useState<PortfolioEditForm>({ quantity: '', averageCost: '', notes: '' });
+  const [editErrors, setEditErrors] = useState<PortfolioEditErrors>({});
+  const setEditForm = useCallback((form: PortfolioEditForm) => {
+    setForm(form);
+    setEditErrors({});
+  }, []);
 
   // Holdings membership is its own query (keyed ['portfolioData'] so CRUD
   // invalidation + polling are unchanged); per-symbol quotes come from the
@@ -211,19 +219,36 @@ export function usePortfolioData({ followTicks }: Pick<UseQuotesOptions, 'follow
         notes: row.notes ?? '',
       });
     }
-  }, []);
+  }, [setEditForm]);
 
-  const handleUpdate = useCallback(async (): Promise<void> => {
+  /** `quantityUnreadable`, `costUnreadable`: the field holds text its browser reports as an empty value. */
+  const handleUpdate = useCallback(async (
+    { quantityUnreadable = false, costUnreadable = false }: { quantityUnreadable?: boolean; costUnreadable?: boolean } = {},
+  ): Promise<void> => {
     if (!editRow?.user_portfolio_id) return;
     const q = Number(editForm.quantity);
     const ac = Number(editForm.averageCost);
-    if (!Number.isFinite(q) || q <= 0 || !Number.isFinite(ac) || ac <= 0) return;
+    const errors: PortfolioEditErrors = {};
+    if (!quantityUnreadable && !editForm.quantity.trim()) {
+      errors.quantity = t('dashboard:addPortfolioDialog.alertQuantityMissing');
+    } else if (!Number.isFinite(q) || q <= 0) {
+      errors.quantity = t('dashboard:addPortfolioDialog.alertQuantityInvalid');
+    }
+    const costBlank = !costUnreadable && !editForm.averageCost.trim();
+    // The server reads a missing cost as "unchanged", so a saved one cannot be cleared.
+    if (costBlank && editRow.average_cost != null) {
+      errors.averageCost = t('dashboard:addPortfolioDialog.alertAverageCostMissing');
+    } else if (!costBlank && (!Number.isFinite(ac) || ac <= 0)) {
+      errors.averageCost = t('dashboard:addPortfolioDialog.alertAverageCostInvalid');
+    }
+    setEditErrors(errors);
+    if (errors.quantity || errors.averageCost) return;
     try {
       await updatePortfolioHolding(
         String(editRow.user_portfolio_id),
         {
           quantity: q,
-          average_cost: ac,
+          average_cost: costBlank ? undefined : ac,
           // Sent even when empty: the server keeps the old notes where the field is missing.
           notes: editForm.notes.trim(),
         } as PortfolioHoldingUpdatePayload
@@ -260,6 +285,7 @@ export function usePortfolioData({ followTicks }: Pick<UseQuotesOptions, 'follow
     hasRealHoldings,
     editRow,
     editForm,
+    editErrors,
     setEditForm,
     openEdit,
     handleUpdate,
