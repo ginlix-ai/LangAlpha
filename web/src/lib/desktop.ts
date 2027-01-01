@@ -114,6 +114,18 @@ export type RemoteControlError =
   /** This side's, not the shell's: no method, a channel that threw, or no answer. */
   | 'unavailable';
 
+/** GB of a PC's memory: all of it, what Linux can be given, and what it is; `share` null is Windows' own half. */
+export interface LinuxMemory {
+  total: number;
+  least: number;
+  most: number;
+  share: number | null;
+}
+
+/** `kept` is a change that did not work out, with the setting back as it was; `failed` one that may not be. */
+export type LinuxMemoryError = 'cancelled' | 'busy' | 'kept' | 'failed';
+export type LinuxMemoryResult = { ok: true } | { ok: false; error: LinuxMemoryError };
+
 export type RemoteControlResult =
   | { ok: true; status: RemoteControlStatus }
   | {
@@ -407,6 +419,13 @@ export interface DesktopBridge {
   onRemoteControlProgress?(callback: (progress: RemoteControlProgress) => void): () => void;
   /** Restart the PC once the user confirms it in the shell's own dialog. Windows only. */
   restartComputer?(): Promise<boolean>;
+  /** What Windows gives Linux of this PC's memory. Null off Windows, and where it could not be read. */
+  getLinuxMemory?(): Promise<LinuxMemory | null>;
+  /**
+   * Change it, null for Windows' own half. Every Linux on the PC restarts for
+   * it, which the user confirms in the shell's own dialog.
+   */
+  setLinuxMemory?(gb: number | null): Promise<LinuxMemoryResult | null>;
   /**
    * Turn the helper off and delete its folder, keys and tunnel with it.
    * Idempotent. On a PC the Linux environment and the files in it stay.
@@ -749,6 +768,19 @@ export function canRestartComputer(): boolean {
 /** Restart the PC, which the shell confirms first. False when the user said no, or it could not be asked. */
 export async function restartComputer(): Promise<boolean> {
   return (await ask('restartComputer')) ?? false;
+}
+
+/** Whether this shell can change how much of the PC's memory Linux gets. */
+export function canSetLinuxMemory(): boolean {
+  return appOnPc() && has('getLinuxMemory') && has('setLinuxMemory');
+}
+
+export function getLinuxMemory(): Promise<LinuxMemory | null> {
+  return ask('getLinuxMemory');
+}
+
+export async function setLinuxMemory(gb: number | null): Promise<LinuxMemoryResult> {
+  return (await ask('setLinuxMemory', gb)) ?? { ok: false, error: 'failed' };
 }
 
 /** The status it leaves, or null when the shell could not be asked. */

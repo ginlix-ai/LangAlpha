@@ -8,6 +8,7 @@
 const { test, describe, before, after, beforeEach } = require('node:test')
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
+const os = require('node:os')
 const path = require('node:path')
 
 const { loadShell, cleanup, tempDir, messageBoxes, setMessageBox, ipcHandlers, electronStub } = require('./helpers')
@@ -65,7 +66,8 @@ beforeEach(() => {
 function aPc({ says = [], running = ['LangAlpha'], state = null } = {}) {
   const root = path.join(tempDir('la-pc-'), 'langalpha-computers')
   const dir = path.join(root, 'tunnel-1')
-  const it = { root, dir, running, state, ran: [], scripts: [], now: 1_000_000, boot: 4 }
+  const home = tempDir('la-home-')
+  const it = { root, home, dir, running, state, ran: [], scripts: [], now: 1_000_000, boot: 4 }
   it.setUp = ({ server = SERVER, files = {} } = {}) => {
     fs.mkdirSync(dir, { recursive: true })
     const all = { server, environment: OWN, tasks: OWN, 'fix.ps1': '\uFEFFthe fix', 'uninstall.ps1': '\uFEFFthe uninstaller', ...files }
@@ -73,6 +75,7 @@ function aPc({ says = [], running = ['LangAlpha'], state = null } = {}) {
   }
   it.remote = createWindowsRemoteControl({
     root,
+    home,
     now: () => it.now,
     savePages: () => { it.saved = (it.saved ?? 0) + 1 },
     download: async (url) => { it.downloaded = url; return 'the setup' },
@@ -83,6 +86,8 @@ function aPc({ says = [], running = ['LangAlpha'], state = null } = {}) {
       if (args[1] === pc.PREFETCH) return { code: 0, stdout: `\r\n${pc.PREFETCH}\r\n    BootId    REG_DWORD    0x${it.boot}\r\n` }
       if (program === 'reg.exe') return { code: 0, stdout: args[0] === 'query' ? LXSS : '' }
       if (program === 'wsl.exe') {
+        if (args[0] === '--shutdown') { it.fresh = fs.readFileSync(path.join(home, '.wslconfig'), 'utf8'); return { code: it.stuck ? null : 0, stdout: '' } }
+        if (args[0] === '-l' && 'lists' in it) return { code: it.lists, stdout: '' }
         if (args[0] === '-l') return { code: 0, stdout: `${it.running.join('\r\n')}\r\n` }
         assert.ok(it.running.includes(args[1]), `${args[1]} was started by a look`)
         return { code: 0, stdout: it.state ? `${it.state}alive=1\n` : '' }
@@ -412,4 +417,68 @@ test('a self-hosted app shows and turns off the server it connected, not a hoste
   assert.equal(it.remote.status().paired, true)
   await it.remote.pause()
   assert.match(it.scripts.at(-1).did, /^the fix -Pause$/)
+})
+
+describe('the memory Windows gives Linux', () => {
+  const THEIRS = '[wsl2]\r\nnetworkingMode=mirrored\r\n'
+  const { totalmem } = os
+  before(() => { os.totalmem = () => 32 * 2 ** 30 })
+  after(() => { os.totalmem = totalmem })
+  const connected = async (says, running = ['LangAlpha', 'Ubuntu-24.04']) => {
+    const it = aPc({ says, running, state: CONNECTED })
+    it.setUp()
+    it.config = () => fs.readFileSync(path.join(it.home, '.wslconfig'), 'utf8')
+    fs.writeFileSync(path.join(it.home, '.wslconfig'), THEIRS)
+    await it.remote.look()
+    return it
+  }
+
+  test('the person hears what else stops, then Linux restarts with it and the connection is started', async () => {
+    const it = await connected(['@result ok'])
+    assert.deepEqual(await it.remote.setLinuxMemory(8), { ok: true })
+    assert.match(asked(-1).detail, /Ubuntu-24\.04/)
+    assert.doesNotMatch(asked(-1).detail, /LangAlpha,|, LangAlpha/)
+    assert.equal(it.fresh, '[wsl2]\r\nmemory=8GB\r\nnetworkingMode=mirrored\r\n')
+    assert.deepEqual(it.scripts.map((s) => s.did), ['the fix'])
+    assert.equal(it.remote.linuxMemory().share, 8)
+  })
+
+  test("the agent's own environment is named too where it is one of the person's", async () => {
+    const it = aPc({ running: ['Ubuntu-24.04'], state: CONNECTED, says: ['@result ok'] })
+    it.setUp({ files: { environment: '', connected: `${UBUNTU} kim`, tasks: UBUNTU } })
+    await it.remote.look()
+    await it.remote.setLinuxMemory(8)
+    assert.match(asked(-1).detail, /Ubuntu-24\.04/)
+  })
+
+  test('a PC that does not say what is running is not stopped', async () => {
+    const it = await connected([])
+    for (it.lists of [null, 4294967295]) assert.deepEqual(await it.remote.setLinuxMemory(8), { ok: false, error: 'kept' })
+    assert.equal(it.config(), THEIRS)
+    assert.ok(!it.ran.includes('wsl.exe --shutdown'))
+  })
+
+  test('a no, and a size this PC cannot give, change nothing', async () => {
+    const it = await connected([])
+    setMessageBox(1)
+    assert.deepEqual(await it.remote.setLinuxMemory(8), { ok: false, error: 'cancelled' })
+    for (const gb of [1, 1.5, '8', 100_000, undefined]) assert.equal((await it.remote.setLinuxMemory(gb)).ok, false)
+    assert.equal(it.config(), THEIRS)
+    assert.ok(!it.ran.includes('wsl.exe --shutdown'))
+  })
+
+  test('one that is paused keeps the new setting and stays paused', async () => {
+    const it = await connected(['@result paused'])
+    assert.deepEqual(await it.remote.setLinuxMemory(8), { ok: true })
+    assert.equal(it.remote.linuxMemory().share, 8)
+    assert.deepEqual(it.scripts.map((s) => s.did), ['the fix'])
+  })
+
+  test('where ours does not start with it, the setting goes back and Linux starts as before', async () => {
+    const it = await connected(['@result failed No.', '@result ok'])
+    assert.deepEqual(await it.remote.setLinuxMemory(8), { ok: false, error: 'kept' })
+    assert.equal(it.config(), THEIRS)
+    assert.equal(it.fresh, THEIRS)
+    assert.equal(it.scripts.length, 2)
+  })
 })

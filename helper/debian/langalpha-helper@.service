@@ -14,6 +14,7 @@ SuccessExitStatus=78
 RestartPreventExitStatus=78
 RestartSec=5
 KillMode=process
+OOMPolicy=continue
 UMask=0077
 
 [Install]

@@ -109,3 +109,61 @@ test('a refusal leaves the form where it was', async ({ page }) => {
   expect(await buttons()).toEqual(before);
   await expectFits(dialog, { whole: true });
 });
+
+test.describe("a PC's limits, in the app on it", () => {
+  const LIMITS = { memory_gb: null, cores: null };
+  const pc = {
+    computer_id: 'c-1', user_id: 'local-dev-user', kind: 'ssh', name: 'Trading floor PC 交易室电脑', status: 'running',
+    is_primary: true, workspace_count: 1, provider_ref: 'm-1', root_dir: '/home/agent/langalpha', files_backup: true, disk: null,
+    ssh: {
+      host: 'trading-floor', username: 'agent', port: 22, helper: true, tunnel: true, tunnel_connected: true, fingerprint: 'SHA256:pc',
+      os: 'Linux', arch: 'x86_64', distro: 'Windows 11 Pro', cpu: 'AMD Ryzen 9 9950X3D2 16-Core Processor', cores: 32,
+      memory_bytes: 46 * 2 ** 30, limits: LIMITS,
+    },
+  };
+
+  /** The System details of a PC, in the desktop app running on it. */
+  async function openSystem(page, locale) {
+    await page.addInitScript(() => {
+      const later = (value, ms) => new Promise((done) => { setTimeout(() => done(value), ms); });
+      window.langalphaDesktop = {
+        platform: 'win32',
+        onRemoteControlProgress: () => () => {},
+        enableRemoteControl: () => later(null, 0),
+        disableRemoteControl: () => later(null, 0),
+        getRemoteControl: () => later({ supported: true, enabled: true, running: true, fingerprint: 'SHA256:pc' }, 0),
+        getLinuxMemory: () => later({ total: 94, least: 4, most: 90, share: null }, 0),
+        setLinuxMemory: () => later({ ok: true }, 400),
+      };
+    });
+    let limits = LIMITS;
+    await open(page, { url: '/settings?tab=computers&computer=c-1', ready: () => page.locator('[data-open=system]') }, { locale }, {
+      'GET /computers': (route) => route.fulfill({ json: { computers: [{ ...pc, ssh: { ...pc.ssh, limits } }] } }),
+      'GET /computers/providers': { providers: [] },
+      'PATCH /computers/c-1/ssh/limits': (route) => { limits = { ...limits, ...route.request().postDataJSON() }; return route.fulfill({ json: limits }); },
+    });
+    await page.locator('[data-open=system]').click();
+    const menus = page.locator('.computer-details-limits select');
+    await expect(menus).toHaveCount(3);
+    return menus;
+  }
+
+  for (const locale of ['en-US', 'zh-CN']) {
+    test(`fit their box, ${locale}`, async ({ page }) => {
+      await openSystem(page, locale);
+      for (const size of [{ width: 1440, height: 900 }, { width: 1024, height: 640 }, { width: 390, height: 844 }]) {
+        await page.setViewportSize(size);
+        await test.step(`${size.width} wide`, () => expect(() => expectFits(page.locator('.main'))).toPass({ timeout: 4000 }));
+      }
+    });
+
+    test(`stay where they are as one is changed, ${locale}`, async ({ page }) => {
+      const menus = await openSystem(page, locale);
+      const [memory, cores, share] = [0, 1, 2].map((n) => menus.nth(n));
+      const end = page.locator('.computer-details-limits').last();
+      await expectStill(page, { memory, cores, share, end }, () => memory.selectOption('24'));
+      await expect(memory).toHaveValue('24');
+      await expectStill(page, { memory, cores, share, end }, () => share.selectOption('64'), { settle: 900 });
+    });
+  }
+});

@@ -20,7 +20,8 @@ from src.server.database.ssh_key_line import KEY_LINE_NOTE
 from src.server.database.ssh_runtime_note import RUNTIME_NOTE
 from src.server.database.ssh_tunnels import gateway_settled, get_tunnels
 from src.server.models.computer import ComputerSSHInfo
-from src.server.models.computer_ssh import ComputerSSHHealth, ComputerSSHRuntimeNote
+from src.server.models.computer_ssh import ComputerLimits, ComputerSSHHealth, ComputerSSHRuntimeNote
+from src.server.services import computer_limits
 from src.server.services.ssh_computers import SSH_KIND
 from src.server.services.ssh_tunnel_reach import tunnel_of
 from src.server.services.ssh_tunnels import gateway_public_address
@@ -94,6 +95,7 @@ class TunnelView:
     paired_elsewhere: bool = False
     health: Optional[ComputerSSHHealth] = None
     keep_awake: Optional[bool] = None
+    limits: Optional[ComputerLimits] = None
     helper_outdated: bool = False
     helper_install: Optional[str] = None
     helper_auto_update: Optional[bool] = None
@@ -127,6 +129,7 @@ def _tunnel_view(tunnel_id: str, row: Mapping[str, Any], *, helper: bool) -> Tun
         paired_elsewhere=state == "paired_elsewhere",
         health=health,
         keep_awake=row.get("keep_awake"),
+        limits=computer_limits.kept(row),
         helper_outdated=helper and tunnel_health.outdated(row, now),
         helper_install=row.get("helper_install"),
         # Only the standalone installer's is ours to update.
@@ -234,5 +237,6 @@ def ssh_info(
         model=shown.get("model") or None,
         key_line_note=shown.get(KEY_LINE_NOTE) or None,
         runtime_note=_runtime_note(shown.get(RUNTIME_NOTE), computer),
+        limits=tunnel.limits if computer_limits.available(computer) else None,
         **{k: machine.get(k) for k in ("distro", "arch", "cpu", "cores", "memory_bytes")},
     )

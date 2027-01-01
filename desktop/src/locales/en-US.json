@@ -89,7 +89,15 @@
     "notPaused": "Remote control could not be paused",
     "notConnected": "This PC is not connected",
     "gone": "That Linux environment is no longer on this PC.",
-    "noReason": "Restart this PC and try again."
+    "noReason": "Restart this PC and try again.",
+    "memory": {
+      "title": "Memory for Linux",
+      "message": "Give Linux up to {{gb}} GB of this PC's memory?",
+      "messageWindows": "Let Windows decide how much memory Linux gets?",
+      "detail": "Every Linux on this PC restarts. Any task the agent is running on this PC is interrupted.",
+      "detailRunning": "Every Linux on this PC restarts. These are running and will stop, with everything open in them: {{names}}. Any task the agent is running on this PC is interrupted too.",
+      "yes": "Restart Linux"
+    }
   },
   "tray": {
     "portfolio": "Portfolio",

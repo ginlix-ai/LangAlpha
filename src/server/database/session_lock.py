@@ -94,8 +94,11 @@ async def try_session_lock(key: str | int) -> AsyncIterator[bool]:
 
 
 @asynccontextmanager
-async def try_own_session_lock(key: str | int) -> AsyncIterator[bool]:
-    """``try_session_lock`` on a session outside the pool, closed on exit.
+async def try_own_session_lock(key: str | int, *, wait_s: float = 0) -> AsyncIterator[Any | None]:
+    """``try_session_lock`` on a session outside the pool, closed on exit:
+    the session, or None when someone else has the lock, still after *wait_s*
+    where that is given. A write made on it
+    fails where the session, and the lock with it, was lost meanwhile.
 
     For a holder that reads and writes through the pool while it holds the
     lock across slow calls: a pooled session would keep a slot for the whole
@@ -104,9 +107,18 @@ async def try_own_session_lock(key: str | int) -> AsyncIterator[bool]:
     """
     conn = await pool.open_session_connection()
     try:
-        cur = await conn.execute(f"SELECT pg_try_advisory_lock({_lock_arg(key)})", (key,))
-        row = await cur.fetchone()
-        yield bool(row and row[0])
+        if wait_s:
+            await conn.execute("SELECT set_config('lock_timeout', %s, false)", (f"{wait_s:g}s",))
+            try:
+                await conn.execute(f"SELECT pg_advisory_lock({_lock_arg(key)})", (key,))
+                held = True
+            except psycopg.errors.LockNotAvailable:
+                held = False
+        else:
+            cur = await conn.execute(f"SELECT pg_try_advisory_lock({_lock_arg(key)})", (key,))
+            row = await cur.fetchone()
+            held = bool(row and row[0])
+        yield conn if held else None
     finally:
         await await_settled(asyncio.ensure_future(conn.close()))
 

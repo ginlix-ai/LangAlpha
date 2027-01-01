@@ -25,6 +25,7 @@ import { ComputerStatusIndicator } from './computerStatusUi';
 import { useBrowserQuality } from './browserQuality';
 import { useUpgradingRuntime } from '../hooks/useComputerRuntime';
 import { SystemDependencies } from './SystemDependencies';
+import { ResourceLimits } from './ResourceLimits';
 import { RuntimeOptions } from './RuntimeOptions';
 import { RuntimeHealth } from './RuntimeHealth';
 import { remedyShown } from './startFailure';
@@ -281,6 +282,7 @@ function ComputerDetails({ computer, index, total, onBack, backLabel, workspaceI
               </div>
             )}
           </ComputerSpecRows>
+          <ResourceLimits computer={computer} onThisMachine={!!thisMac} />
           {managesSpec && computer.is_always_on && (
             <dl className="computer-card-spec">
               <ToggleRow label={t('computers:computer.alwaysOn')} checked onChange={actions.turnOffAlwaysOn}

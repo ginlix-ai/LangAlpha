@@ -389,6 +389,11 @@
   color: var(--color-text-secondary);
   overflow-wrap: anywhere;
 }
+/* The row above already draws the line between them. */
+.computer-details .computer-card-spec + .computer-details-group { border-top: 0; }
+.computer-details .computer-details-limits > .computer-card-spec > div:last-child { border-bottom: 0; }
+.computer-details-limits .computer-detail-copy { margin-top: 0; }
+.computer-limit-select { width: 204px; flex-shrink: 0; }
 .computer-detail-copy {
   color: var(--color-text-secondary);
   font-size: 13px;

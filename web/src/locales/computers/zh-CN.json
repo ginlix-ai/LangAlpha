@@ -232,6 +232,21 @@
       "folder": "文件夹",
       "gb": "{{count}} GB"
     },
+    "limits": {
+      "title": "Agent 可用的资源",
+      "all": "全部 {{all}}",
+      "none": "不限制",
+      "upTo": "最多 {{most}}",
+      "hint": "立即生效。超出内存上限的任务会被停止，电脑仍保持连接。",
+      "failed": "无法更改 Agent 可用的资源",
+      "share": "Linux 内存",
+      "shareWindows": "一半（默认）",
+      "shareHint": "Windows 从这台电脑的 {{total}} 内存中分给 Linux 的部分，对其中所有 Linux 生效。更改后会重启 Linux。",
+      "shareChanging": "请在弹出的窗口中确认，之后 Linux 重启最多需要一分钟。",
+      "shareFailed": "无法更改 Linux 内存",
+      "shareBusy": "这台电脑仍在设置中，请稍后再试。",
+      "shareKept": "设置已恢复原样。"
+    },
     "prepare": {
       "blocksWorkspace": "{{name}} 正在准备中，准备就绪后即可在上面创建工作区。",
       "readyTitle": "{{name}} 已准备就绪",

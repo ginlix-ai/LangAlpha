@@ -37,6 +37,7 @@ from harness.core.sandbox.providers.local_runtime import (
     install_groups,
     machine_env,
 )
+from harness.core.sandbox.providers.ssh import MACHINE_FACTS_SCRIPT, read_machine
 from src.tools.secretary.utils import computer_machine, computer_state
 
 
@@ -220,6 +221,17 @@ class TestARealCommand:
         path = next(line for line in lines if line.startswith("PATH="))
         assert "/server/venv" not in path
         assert {"HOME", "USER", "LOGNAME", "SHELL", "PATH"} <= names
+
+    @pytest.mark.asyncio
+    async def test_the_machine_answers_whether_or_not_the_computer_started(
+        self, allowed, monkeypatch, tmp_path
+    ):
+        monkeypatch.setenv("HOME", str(tmp_path))
+        runtime = LocalRuntime(
+            sandbox_id="c" * 32, working_dir=str(tmp_path / "Root"), bootstrap_timeout=60
+        )
+        _, machine = read_machine(await runtime.run_on_machine(MACHINE_FACTS_SCRIPT, timeout=30))
+        assert machine["cores"] > 0
 
     @pytest.mark.asyncio
     async def test_a_kill_ends_what_the_command_started(

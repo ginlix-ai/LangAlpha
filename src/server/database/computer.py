@@ -958,8 +958,10 @@ async def end_removal_intent(
 
 async def record_machine_facts(
     computer_id: str, shown: Dict[str, Any], *, conn=None
-) -> bool:
-    """Keep what a machine said of itself as it started, for its details.
+) -> Optional[str]:
+    """Keep what a machine said of itself, for the details of every computer
+    on it. Their owner's id where that was news, None where it said the same
+    as last time.
 
     Display data only, written over the last reading: a system updates, and
     nothing else reads it, so it neither bumps ``updated_at`` nor fences on
@@ -969,13 +971,20 @@ async def record_machine_facts(
         await cur.execute(
             f"""
             UPDATE computers
-            SET config = COALESCE(config, '{{}}'::jsonb) || %s::jsonb
-            WHERE computer_id = %s
+            SET config = COALESCE(config, '{{}}'::jsonb) || %(shown)s::jsonb
+            WHERE (computer_id = %(computer_id)s
+                   OR provider_config->>'tunnel' = (
+                       SELECT NULLIF(provider_config->>'tunnel', '') FROM computers
+                       WHERE computer_id = %(computer_id)s))
+              AND COALESCE(config, '{{}}'::jsonb) || %(shown)s::jsonb
+                  IS DISTINCT FROM config
               AND {FENCE_NOT_DELETED}
+            RETURNING user_id
             """,
-            (Json(shown), computer_id),
+            {"shown": Json(shown), "computer_id": computer_id},
         )
-        return cur.rowcount > 0
+        row = await cur.fetchone()
+        return str(row["user_id"]) if row else None
 
 
 async def clear_computer_start_failure(computer_id: str, *, conn=None) -> bool:

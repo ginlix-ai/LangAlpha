@@ -6,7 +6,7 @@
  * machine the user already has.
  */
 import { api, type RequestConfig } from '@/api/client';
-import type { SshRuntimeChoice } from '@/types/api';
+import type { ComputerLimits, SshRuntimeChoice } from '@/types/api';
 import type {
   Computer,
   ComputerActionResponse,
@@ -708,6 +708,17 @@ export async function connectSshPairing(
     `/api/v1/computers/ssh/pairings/${encodeURIComponent(token)}/connect`,
     address,
     { timeout: SSH_PROBE_TIMEOUT_MS },
+  );
+  return data;
+}
+
+/** Changes the limits named, which the machine takes before this answers with all of them. */
+export async function setComputerLimits(computerId: string, limits: Partial<ComputerLimits>): Promise<ComputerLimits> {
+  if (!computerId) throw new Error('Computer ID is required');
+  const { data } = await api.patch<ComputerLimits>(
+    `/api/v1/computers/${computerId}/ssh/limits`,
+    limits,
+    { timeout: COMPUTER_MUTATION_TIMEOUT_MS },
   );
   return data;
 }
