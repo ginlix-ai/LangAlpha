@@ -219,13 +219,16 @@ function StartHome({ home }: { home: Computer }) {
   const { power, powerBusy, error } = useMachinePower(home.computer_id);
   useComputerStatusFanout();
   const starting = powerBusy || home.status === 'starting';
+  // An accepted start can still fail on the status stream. The row keeps
+  // that failure through a retry, so show it only while settled.
+  const message = error != null ? denialMessage(error, t) : home.start_failure?.message;
   return (
-    <div className="flex flex-col items-start gap-1">
+    <>
       <Button type="button" size="sm" className="tap-target" disabled={starting || isComputerMoveRunning(home.move)} onClick={() => power('start')}>
         {t(starting ? 'computer.statusStarting' : 'computer.start')}
       </Button>
-      {error != null && <p role="alert" className="text-sm text-(--color-icon-danger)">{denialMessage(error, t)}</p>}
-    </div>
+      {!starting && message && <p role="alert" className="basis-full text-sm text-(--color-icon-danger)">{message}</p>}
+    </>
   );
 }
 

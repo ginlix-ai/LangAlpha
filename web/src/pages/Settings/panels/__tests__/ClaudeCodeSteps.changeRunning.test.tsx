@@ -73,6 +73,16 @@ describe('ClaudeCodeSteps during a size change', () => {
     expect(code).not.toBeVisible();
     view.rerender(show({ ...stopped, home: { ...stopped.home, status: 'starting' } as Steps['home'] }));
     expect(screen.getByRole('button', { name: 'Starting' })).toBeDisabled();
+
+    // The start request succeeded, then the status stream reported failure.
+    const failure = { code: 'start_failed', message: 'The computer took too long to start.', remedy: 'retry', at: '2026-11-19T00:01:00Z' };
+    const failed = { ...stopped.home, status: 'error', start_failure: failure };
+    view.rerender(show({ ...stopped, home: failed as Steps['home'] }));
+    expect(screen.getByRole('alert')).toHaveTextContent(failure.message);
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }));
+    expect(power).toHaveBeenCalledTimes(2);
+    view.rerender(show({ ...stopped, home: { ...failed, status: 'starting' } as Steps['home'] }));
+    expect(screen.queryByRole('alert')).toBeNull();
     view.rerender(show(ready));
     expect(screen.getByLabelText('Code from Claude')).toHaveValue('pending-code');
   });
