@@ -22,6 +22,7 @@ import structlog
 from daytona.v2.errors import (
     ConflictError,
     NotFoundError,
+    QueueTimeoutError,
     SandboxTerminalStateError,
 )
 
@@ -197,7 +198,11 @@ class DaytonaV2Runtime(ExecSessionRuntime):
 
     async def start(self, timeout: int = 120) -> None:
         """Bring the sandbox up from wherever it rests, joining a start or a
-        stop another caller already has under way."""
+        stop another caller already has under way.
+
+        With no room for it, Daytona holds a start for a day unless told
+        otherwise, and would bring the computer up long after this gave up.
+        """
         deadline = time.monotonic() + timeout
         while True:
             await self._refresh()
@@ -207,14 +212,17 @@ class DaytonaV2Runtime(ExecSessionRuntime):
                 if state == "started":
                     break
                 if state == "paused":
-                    await self.sandbox.resume(timeout=left)
+                    await self.sandbox.resume(timeout=left, queue_timeout_seconds=int(left))
                 elif state in ("pausing", "stopping"):
                     await self.sandbox.wait(until=("paused", "stopped"), timeout=left)
                 elif state in ("queued", "creating", "starting"):
                     await self.sandbox.wait(until="started", timeout=left)
                 else:
-                    await self.sandbox.start(timeout=left)
+                    await self.sandbox.start(timeout=left, queue_timeout_seconds=int(left))
                 self.note_reached()
+            except QueueTimeoutError:
+                # No room in time; the sandbox is back where it rested.
+                raise
             except SandboxTerminalStateError as e:
                 # A resume that cannot finish leaves the sandbox stopped, its
                 # memory lost and its disk kept, which a start then boots.
@@ -294,7 +302,7 @@ class DaytonaV2Runtime(ExecSessionRuntime):
         """Daytona stops only a running sandbox, so its memory goes by way of
         a resume."""
         try:
-            await self.sandbox.resume(timeout=timeout)
+            await self.sandbox.resume(timeout=timeout, queue_timeout_seconds=timeout)
         except SandboxTerminalStateError as e:
             # The memory could not be brought back, and is gone.
             if e.state != "stopped":

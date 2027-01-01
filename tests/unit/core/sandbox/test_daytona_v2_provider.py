@@ -21,6 +21,7 @@ from daytona.v2.errors import (
     ConflictError,
     DaytonaError,
     NotFoundError,
+    QueueTimeoutError,
     SandboxTerminalStateError,
 )
 
@@ -214,6 +215,18 @@ class TestStopAndStart:
         sandbox.resume.side_effect, sandbox.start.side_effect = resume, start
         await _runtime(sandbox).start()
         sandbox.start.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(("state", "call"), [("stopped", "start"), ("paused", "resume")])
+    async def test_a_start_with_no_room_is_not_left_waiting(self, state, call):
+        """Daytona would hold it for a day, then run a computer nobody uses."""
+        sandbox = _sandbox(state)
+        getattr(sandbox, call).side_effect = QueueTimeoutError(REF, state, operation=call)
+        with pytest.raises(QueueTimeoutError):
+            await _runtime(sandbox).start(timeout=60)
+        sent = getattr(sandbox, call).await_args_list
+        assert len(sent) == 1
+        assert sent[0].kwargs["queue_timeout_seconds"] <= sent[0].kwargs["timeout"] <= 60
 
     @pytest.mark.asyncio
     async def test_a_read_behind_a_finished_transition_says_where_it_ended(self):
