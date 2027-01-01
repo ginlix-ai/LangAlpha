@@ -728,7 +728,13 @@ def audit(path: Path, only_sheet: str | None, strict: bool = False) -> dict:
         # density score, no colour verdict on its numbers. A blue cell on it is still an
         # input and still owes its comment.
         calculation_sheet = bool(formula_cells)
-        formula_rows = {c.row for c in formula_cells}
+        by_row: dict[int, list] = {}
+        formulas_by_row: dict[int, list] = {}
+        for c in cells:
+            by_row.setdefault(c.row, []).append(c)
+            if c.data_type == "f":
+                formulas_by_row.setdefault(c.row, []).append(c)
+        formula_rows = set(formulas_by_row)
         formula_cols = {c.column for c in formula_cells}
         stats["formula_cells"] += len(formula_cells)
 
@@ -805,7 +811,7 @@ def audit(path: Path, only_sheet: str | None, strict: bool = False) -> dict:
                 header_like = c.row == 1 or (isinstance(ws.cell(row=c.row, column=1).value, str) and TOTAL_LABEL.search(str(ws.cell(row=c.row, column=1).value) or ""))
                 if in_formula_line and not header_like and not is_solved:
                     # a constant sitting on a line that is otherwise calculated
-                    row_formulas = [p for p in formula_cells if p.row == c.row and p.column > 1]
+                    row_formulas = [p for p in formulas_by_row.get(c.row, ()) if p.column > 1]
                     if row_formulas and any(p.column > c.column for p in row_formulas) and any(p.column < c.column for p in row_formulas):
                         stats["derived_constants"] += 1
                         f("formulas", "fail", "hardcoded number between formulas on a calculated line; write the formula instead").add(ws.title, c.coordinate, str(value))
@@ -825,7 +831,7 @@ def audit(path: Path, only_sheet: str | None, strict: bool = False) -> dict:
         # totals: a blue cell is an input whatever its label says ("Total debt" off a balance sheet)
         for c in cells:
             if c.column == 1 and isinstance(c.value, str) and TOTAL_LABEL.search(c.value):
-                for p in [p for p in cells if p.row == c.row and p.column > 1]:
+                for p in [p for p in by_row[c.row] if p.column > 1]:
                     if is_number(p.value) and rgb(p.font) not in BLUE:
                         f("totals", "fail", "total row holds a typed number; use =SUM(...) over the block above, or style it blue if it is an input").add(ws.title, p.coordinate)
                     elif p.data_type == "f" and not total_formula(str(p.value)):
@@ -834,10 +840,7 @@ def audit(path: Path, only_sheet: str | None, strict: bool = False) -> dict:
         # frozen rows: a formula copied across periods shifts its relative references, so
         # identical text in three or more adjacent period cells means every period reads
         # the same cell. recalc cannot see this; it is the model that is wrong, not a formula.
-        by_row: dict[int, list] = {}
-        for c in formula_cells:
-            by_row.setdefault(c.row, []).append(c)
-        for row_cells in by_row.values():
+        for row_cells in formulas_by_row.values():
             row_cells.sort(key=lambda c: c.column)
             run: list = []
             for c in row_cells + [None]:
@@ -853,7 +856,7 @@ def audit(path: Path, only_sheet: str | None, strict: bool = False) -> dict:
         # place. A run of one shape at either end is exempt, because it differs by design:
         # the historical periods link to a data sheet, and the last column carries an exit
         # or a terminal value. Only the interior is copied, so only the interior is diagnosable.
-        for row_cells in by_row.values():
+        for row_cells in formulas_by_row.values():
             family = [c for c in row_cells if c.column > 1]
             if len(family) < FAMILY_MIN_CELLS:
                 continue
