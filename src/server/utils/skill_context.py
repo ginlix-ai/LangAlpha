@@ -56,12 +56,6 @@ def parse_skill_contexts(
                 ))
         elif isinstance(ctx, SkillContext):
             skill_contexts.append(ctx)
-        elif hasattr(ctx, "type") and ctx.type == "skills":
-            skill_contexts.append(SkillContext(
-                type="skills",
-                name=getattr(ctx, "name", ""),
-                instruction=getattr(ctx, "instruction", None),
-            ))
 
     if skill_contexts:
         logger.debug(

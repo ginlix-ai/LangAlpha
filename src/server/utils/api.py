@@ -532,13 +532,12 @@ def require_workspace_owner(workspace: dict | None, *, user_id: str) -> None:
         raise HTTPException(status_code=403, detail="Forbidden")
 
 
-def raise_not_found(resource: str, resource_id: Optional[str] = None) -> None:
+def raise_not_found(resource: str) -> None:
     """
     Raise a 404 Not Found HTTPException.
 
     Args:
         resource: Name of the resource (e.g., "User", "Portfolio holding")
-        resource_id: Optional ID to include in the message
 
     Raises:
         HTTPException: 404 Not Found
@@ -590,10 +589,7 @@ def find_malformed_route_ids(
     if th:
         _flag("thread_path_id", th.group(1))
     if query_string:
-        try:
-            params = parse_qs(query_string.decode("latin-1"))
-        except (UnicodeDecodeError, ValueError):
-            params = {}
+        params = parse_qs(query_string.decode("latin-1"))
         for value in params.get("workspace_id", []):
             _flag("workspace_id_param", value)
 

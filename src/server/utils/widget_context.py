@@ -8,13 +8,10 @@ middleware shape so widgets and directives share the same injection path.
 """
 
 import json
-import logging
 from datetime import datetime
 from typing import Any, List, Optional
 
 from src.server.models.additional_context import MCP_APP_TYPE, SENT_BY_WIDGET_TYPE, WidgetContext
-
-logger = logging.getLogger(__name__)
 
 
 def parse_widget_contexts(

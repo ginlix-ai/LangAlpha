@@ -104,8 +104,7 @@ class SecretRedactor:
         return _replaced(text[start:end], inside)
 
     def redact_bytes(
-        self, data: bytes, encoding: str = "utf-8",
-        vault_secrets: dict[str, str] | None = None,
+        self, data: bytes, vault_secrets: dict[str, str] | None = None
     ) -> bytes:
         """Decode bytes, redact secrets, re-encode.
 
@@ -116,9 +115,9 @@ class SecretRedactor:
         secret are not caught.
         """
         try:
-            text = data.decode(encoding)
-            return self.redact(text, vault_secrets=vault_secrets).encode(encoding)
-        except (UnicodeDecodeError, LookupError):
+            text = data.decode()
+            return self.redact(text, vault_secrets=vault_secrets).encode()
+        except UnicodeDecodeError:
             text = data.decode("latin-1")
             return self.redact(text, vault_secrets=vault_secrets).encode("latin-1")
 
@@ -289,14 +288,10 @@ async def _connector_secret_literals(user_id: str) -> dict[str, str]:
             if len(value) >= 8:
                 out[f"mcp:{server}:{key}"] = value
 
-    entries = [
-        (row.get("name") or "", row.get("env"), row.get("headers"), row.get("args"))
-        for row in await list_catalog_servers(user_id)
-    ]
-
     literals: dict[str, str] = {}
-    for server, env, headers, args in entries:
-        _collect(server, env, literals)
-        _collect(server, headers, literals)
-        _collect_args(server, args, literals)
+    for row in await list_catalog_servers(user_id):
+        server = row.get("name") or ""
+        _collect(server, row.get("env"), literals)
+        _collect(server, row.get("headers"), literals)
+        _collect_args(server, row.get("args"), literals)
     return literals

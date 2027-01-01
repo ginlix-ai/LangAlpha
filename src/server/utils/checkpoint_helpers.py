@@ -9,8 +9,7 @@ import logging
 from collections import defaultdict
 from contextlib import AsyncExitStack, asynccontextmanager, nullcontext
 from dataclasses import dataclass, field
-from functools import wraps
-from typing import TYPE_CHECKING, Any, AsyncIterator, Callable, TypeVar
+from typing import TYPE_CHECKING, Any, AsyncIterator
 
 from fastapi import HTTPException
 from langgraph.checkpoint.base import CheckpointTuple, writes_sort_key
@@ -25,9 +24,6 @@ if TYPE_CHECKING:
     from src.server.database.runs.lifecycle import NewestCheckpoint
 
 _logger = logging.getLogger(__name__)
-
-# Type variable for decorated functions
-F = TypeVar("F", bound=Callable[..., Any])
 
 
 class CheckpointBranchTipNotFound(LookupError):
@@ -63,30 +59,6 @@ def build_checkpoint_config(
     if checkpoint_id:
         config["configurable"]["checkpoint_id"] = checkpoint_id
     return config
-
-
-def require_checkpointer(func: F) -> F:
-    """Decorator that ensures checkpointer is initialized before endpoint execution.
-
-    Raises HTTPException with status 500 if checkpointer is not available.
-
-    Usage:
-        @router.get("/endpoint")
-        @require_checkpointer
-        async def my_endpoint(...):
-            # checkpointer is guaranteed to exist here
-            ...
-    """
-    @wraps(func)
-    async def wrapper(*args: Any, **kwargs: Any) -> Any:
-        if not runtime.checkpointer:
-            raise HTTPException(
-                status_code=500,
-                detail="Checkpointer not initialized"
-            )
-        return await func(*args, **kwargs)
-
-    return wrapper  # type: ignore[return-value]
 
 
 def get_checkpointer():

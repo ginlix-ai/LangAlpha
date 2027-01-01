@@ -5,12 +5,9 @@ Parses DirectiveContext items from additional_context and builds
 system-reminder strings for inline injection into user messages.
 """
 
-import logging
 from typing import Any, List, Optional
 
 from src.server.models.additional_context import DirectiveContext
-
-logger = logging.getLogger(__name__)
 
 
 def parse_directive_contexts(
@@ -40,13 +37,6 @@ def parse_directive_contexts(
                 )
         elif isinstance(ctx, DirectiveContext):
             contexts.append(ctx)
-        elif hasattr(ctx, "type") and ctx.type == "directive":
-            contexts.append(
-                DirectiveContext(
-                    type="directive",
-                    content=getattr(ctx, "content", ""),
-                )
-            )
 
     return contexts
 

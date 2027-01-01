@@ -1,9 +1,4 @@
-"""
-LangGraph Checkpointer Utilities
-
-Provides PostgreSQL, SQLite, and in-memory checkpointers for LangGraph workflows.
-This module is standalone and does not depend on deep_research.
-"""
+"""The PostgreSQL and in-memory LangGraph checkpointers, and the store on the same pool."""
 
 import asyncio
 import logging

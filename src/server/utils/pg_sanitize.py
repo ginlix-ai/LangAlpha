@@ -11,7 +11,6 @@ replacement for `psycopg.types.json.Json` when binding JSONB.
 
 from __future__ import annotations
 
-import asyncio
 import json
 import math
 import re
@@ -122,34 +121,6 @@ def _safe_dumps(value: Any) -> str:
     if "\\u0000" not in s:
         return s
     return _NUL_ESCAPE.sub(r"\1", s)
-
-
-# Items per slice: a few milliseconds of encoding between event-loop yields.
-_JSON_ARRAY_SLICE = 2000
-
-
-async def safe_jsonb_array(items: list[Any]) -> Jsonb:
-    """``SafeJson`` encoding of a long list, a slice at a time, bound as jsonb.
-
-    The C encoder holds the GIL for a whole ``json.dumps``, so the loop yields
-    between slices. The split is here, not in smaller writes, because a
-    subagent archive write must carry each task's events whole (it replaces
-    those agents' rows), and one write can be the entire archive: every task
-    settled before collection starts, or what a turn collector hands its orphan
-    continuation. Each slice becomes UTF-8 as it is dumped and psycopg sends
-    the joined bytes as they are, so no str of the whole array is ever built:
-    one character past Latin-1 anywhere would widen all of it.
-    """
-    chunks = [b"["]
-    for start in range(0, len(items), _JSON_ARRAY_SLICE):
-        if start:
-            await asyncio.sleep(0)
-            chunks.append(b", ")
-        chunks.append(
-            _safe_dumps(items[start : start + _JSON_ARRAY_SLICE])[1:-1].encode()
-        )
-    chunks.append(b"]")
-    return Jsonb(b"".join(chunks), dumps=_as_is)
 
 
 def _as_is(data: bytes) -> bytes:
