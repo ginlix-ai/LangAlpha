@@ -599,11 +599,12 @@ def test_an_openai_family_client_is_held_and_its_own_routing_dropped(monkeypatch
     assert repr(custom) == saved
 
 
-def test_without_a_hold_a_client_is_built_as_before():
+def test_without_a_hold_a_client_dials_as_usual():
     llm = create_llm_from_custom(
         _custom("openai"), api_key="sk-test", base_url="https://gateway.test/v1"
     )
-    assert llm.http_client is None and llm.http_async_client is None
+    assert llm.http_client is None
+    assert not isinstance(llm.root_async_client._client._transport, egress._HeldHttpx2)
 
 
 def test_an_anthropic_client_is_held_on_both_its_clients(monkeypatch):

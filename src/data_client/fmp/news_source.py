@@ -80,7 +80,7 @@ class FMPNewsSource:
         oldest_first = (order or "").lower() == "asc"
         whole_page = published_after or published_before or oldest_first
         count = max(limit, _FULL_PAGE) if whole_page else limit
-        async with FMPClient() as client:
+        async with FMPClient(shared_connections=True) as client:
             if tickers:
                 raw = await client.get_stock_news(
                     tickers=",".join(tickers),
@@ -108,7 +108,7 @@ class FMPNewsSource:
     ) -> dict[str, Any] | None:
         """Fetch recent articles and return the one matching *article_id*."""
         try:
-            async with FMPClient() as client:
+            async with FMPClient(shared_connections=True) as client:
                 raw = await client.get_general_news(limit=50)
             articles = raw if isinstance(raw, list) else []
             for a in articles:

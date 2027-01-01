@@ -16,6 +16,7 @@ from langchain_qwq import ChatQwen
 
 from . import claude_code, env_isolation
 from .client_copy import mark_speed
+from .connections import share_connections
 from .endpoints import anthropic_sdk_base_url, is_official_openai_endpoint, same_endpoint
 from .model_spec import (
     ModelSpec,
@@ -1100,10 +1101,12 @@ class LLM:
                 raise MissingProviderKeyError(f"{self.env_key} environment variable is not set")
         return "EMPTY"
 
-    def _hold_params_to_egress(self, params: dict, family: str) -> None:
+    def _set_connections(self, params: dict, family: str) -> None:
         """Send every request of the client ``params`` builds through the egress
-        transport. Applied last, so nothing in ``parameters`` can swap it out."""
+        transport, or with no hold on it, over the connections its kind shares.
+        Applied last, so nothing in ``parameters`` can swap the hold out."""
         if self.egress_transport is None:
+            share_connections(params, family)
             return
         _drop_connection_params(params, self.model)
         transport = self.egress_transport(family)
@@ -1191,7 +1194,7 @@ class LLM:
             existing_mk = params.get("model_kwargs") or {}
             params["model_kwargs"] = {**existing_mk, "prompt_cache_key": cache_key}
 
-        self._hold_params_to_egress(params, "openai")
+        self._set_connections(params, "openai")
         return params
 
     def _get_openai_llm(self, cache_key: str | None = None):
@@ -1257,7 +1260,7 @@ class LLM:
         if self.extra_body:
             params["extra_body"] = self.extra_body
 
-        self._hold_params_to_egress(params, "openai")
+        self._set_connections(params, "openai")
         return ChatDeepSeek(**params)
 
     def _get_openrouter_llm(self):
@@ -1287,7 +1290,7 @@ class LLM:
         if merged_headers:
             params["default_headers"] = merged_headers
 
-        self._hold_params_to_egress(params, "openrouter")
+        self._set_connections(params, "openrouter")
         return ChatOpenRouterClient(**params)
 
     def _get_glm_llm(self):
@@ -1316,7 +1319,7 @@ class LLM:
         if self.extra_body:
             params["extra_body"] = self.extra_body
 
-        self._hold_params_to_egress(params, "openai")
+        self._set_connections(params, "openai")
         return ChatZai(**params)
 
     def _get_qwq_llm(self):
@@ -1337,7 +1340,7 @@ class LLM:
         if self.extra_body:
             params["extra_body"] = self.extra_body
 
-        self._hold_params_to_egress(params, "openai")
+        self._set_connections(params, "openai")
         return ChatQwen(**params)
 
     def _get_anthropic_llm(self):
@@ -1385,7 +1388,7 @@ class LLM:
         if self.extra_body:
             params.setdefault("model_kwargs", {})["extra_body"] = self.extra_body
 
-        self._hold_params_to_egress(params, "anthropic")
+        self._set_connections(params, "anthropic")
         return ChatAnthropic(**params)
 
     def _get_gemini_llm(self):
@@ -1422,7 +1425,7 @@ class LLM:
         if self.extra_body:
             params.setdefault("model_kwargs", {})["extra_body"] = self.extra_body
 
-        self._hold_params_to_egress(params, "gemini")
+        self._set_connections(params, "gemini")
         return ChatGoogleGenerativeAI(**params)
 
 
