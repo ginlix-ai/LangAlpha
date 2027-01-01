@@ -26,6 +26,14 @@ from tests.unit.server.thread_rows import thread_row
 PREP = "src.server.handlers.chat.request_prep"
 
 
+def _thread_request(**overrides):
+    """A send naming no external thread, platform, origin or subagent switch."""
+    unset = dict.fromkeys(
+        ("external_thread_id", "platform", "origin", "subagents_allowed")
+    )
+    return MagicMock(**{**unset, **overrides})
+
+
 # ---------------------------------------------------------------------------
 # ensure_thread
 # ---------------------------------------------------------------------------
@@ -46,11 +54,7 @@ class TestEnsureThread:
     async def test_basic_call(self):
         from src.server.handlers.chat.request_prep import ensure_thread
 
-        request = MagicMock()
-        request.external_thread_id = None
-        request.platform = None
-        request.origin = None
-        request.subagents_allowed = None
+        request = _thread_request()
 
         with patch(f"{PREP}.qr_db.ensure_thread_exists", new_callable=AsyncMock) as mock_db:
             await ensure_thread(
@@ -74,11 +78,7 @@ class TestEnsureThread:
         """No title call follows, so its handle is written where it is made."""
         from src.server.handlers.chat.request_prep import ensure_thread
 
-        request = MagicMock()
-        request.external_thread_id = None
-        request.platform = None
-        request.origin = None
-        request.subagents_allowed = None
+        request = _thread_request()
 
         with (
             patch(f"{PREP}.qr_db.ensure_thread_exists", new_callable=AsyncMock, return_value=created),
@@ -96,11 +96,7 @@ class TestEnsureThread:
     async def test_with_external_thread(self):
         from src.server.handlers.chat.request_prep import ensure_thread
 
-        request = MagicMock()
-        request.external_thread_id = "ext-123"
-        request.platform = "slack"
-        request.origin = None
-        request.subagents_allowed = None
+        request = _thread_request(external_thread_id="ext-123", platform="slack")
 
         with patch(f"{PREP}.qr_db.ensure_thread_exists", new_callable=AsyncMock) as mock_db:
             await ensure_thread(
@@ -115,11 +111,7 @@ class TestEnsureThread:
     async def test_default_initial_query(self):
         from src.server.handlers.chat.request_prep import ensure_thread
 
-        request = MagicMock()
-        request.external_thread_id = None
-        request.platform = None
-        request.origin = None
-        request.subagents_allowed = None
+        request = _thread_request()
 
         with patch(f"{PREP}.qr_db.ensure_thread_exists", new_callable=AsyncMock) as mock_db:
             await ensure_thread(request, "t-1", "ws-1", "u-1")
@@ -133,11 +125,7 @@ class TestEnsureThread:
         from src.server.handlers.chat.request_prep import ensure_thread
         from src.server.models.chat import ThreadOrigin
 
-        request = MagicMock()
-        request.external_thread_id = None
-        request.platform = None
-        request.origin = ThreadOrigin(type="agent", id="home-t-1")
-        request.subagents_allowed = None
+        request = _thread_request(origin=ThreadOrigin(type="agent", id="home-t-1"))
 
         with patch(
             f"{PREP}.qr_db.ensure_thread_exists",
@@ -159,11 +147,7 @@ class TestEnsureThread:
         applies it only if the row is new."""
         from src.server.handlers.chat.request_prep import ensure_thread
 
-        request = MagicMock()
-        request.external_thread_id = None
-        request.platform = None
-        request.origin = None
-        request.subagents_allowed = named
+        request = _thread_request(subagents_allowed=named)
 
         with patch(
             f"{PREP}.qr_db.ensure_thread_exists",
@@ -179,11 +163,7 @@ class TestEnsureThread:
         """A newly created thread with a first query spawns title generation."""
         from src.server.handlers.chat.request_prep import ensure_thread
 
-        request = MagicMock()
-        request.external_thread_id = None
-        request.platform = None
-        request.origin = None
-        request.subagents_allowed = None
+        request = _thread_request()
 
         with (
             patch(
@@ -208,11 +188,7 @@ class TestEnsureThread:
         """created=False (pre-created or follow-up turn) must not re-title."""
         from src.server.handlers.chat.request_prep import ensure_thread
 
-        request = MagicMock()
-        request.external_thread_id = None
-        request.platform = None
-        request.origin = None
-        request.subagents_allowed = None
+        request = _thread_request()
 
         with (
             patch(
@@ -235,11 +211,7 @@ class TestEnsureThread:
         """The read has to see the row as it was, so it runs first."""
         from src.server.handlers.chat.request_prep import ensure_thread
 
-        request = MagicMock()
-        request.external_thread_id = None
-        request.platform = None
-        request.origin = None
-        request.subagents_allowed = None
+        request = _thread_request()
 
         calls: list[str] = []
         stamp = datetime(2026, 3, 1, 14, 30, tzinfo=UTC)
@@ -275,11 +247,7 @@ class TestEnsureThread:
         only by an admitted turn."""
         from src.server.handlers.chat.request_prep import ensure_thread
 
-        request = MagicMock()
-        request.external_thread_id = None
-        request.platform = None
-        request.origin = None
-        request.subagents_allowed = None
+        request = _thread_request()
         renamed_at = datetime(2026, 3, 4, 9, 0, tzinfo=UTC)
         last_turn = datetime(2026, 3, 1, 14, 30, tzinfo=UTC)
 
@@ -307,11 +275,7 @@ class TestEnsureThread:
         """A naive stamp would raise against the envelope's aware clock."""
         from src.server.handlers.chat.request_prep import ensure_thread
 
-        request = MagicMock()
-        request.external_thread_id = None
-        request.platform = None
-        request.origin = None
-        request.subagents_allowed = None
+        request = _thread_request()
 
         with (
             patch(
@@ -338,11 +302,7 @@ class TestEnsureThread:
         nothing in the checkpoint; its settle time reaches the turn's build."""
         from src.server.handlers.chat.request_prep import ensure_thread
 
-        request = MagicMock()
-        request.external_thread_id = None
-        request.platform = None
-        request.origin = None
-        request.subagents_allowed = None
+        request = _thread_request()
         started = datetime(2026, 3, 1, 14, 30, tzinfo=UTC)
         settled = datetime(2026, 3, 1, 14, 31, tzinfo=UTC)
 
@@ -374,11 +334,7 @@ class TestEnsureThread:
         """It made no model call, so the cache counts from the attempt before."""
         from src.server.handlers.chat.request_prep import ensure_thread
 
-        request = MagicMock()
-        request.external_thread_id = None
-        request.platform = None
-        request.origin = None
-        request.subagents_allowed = None
+        request = _thread_request()
         called = datetime(2026, 3, 1, 14, 0, tzinfo=UTC)
         refused = datetime(2026, 3, 1, 14, 31, tzinfo=UTC)
 
@@ -414,11 +370,7 @@ class TestEnsureThread:
         that attempt refreshed, so its settle time is the one that counts."""
         from src.server.handlers.chat.request_prep import ensure_thread
 
-        request = MagicMock()
-        request.external_thread_id = None
-        request.platform = None
-        request.origin = None
-        request.subagents_allowed = None
+        request = _thread_request()
         request.fork_from_turn = 3
         request.checkpoint_id = "ckpt-3"
         before = datetime(2026, 3, 1, 9, 0, tzinfo=UTC)
@@ -447,11 +399,7 @@ class TestEnsureThread:
     async def test_a_run_settled_before_the_ledger_stamped_it_counts_from_its_duration(self):
         from src.server.handlers.chat.request_prep import ensure_thread
 
-        request = MagicMock()
-        request.external_thread_id = None
-        request.platform = None
-        request.origin = None
-        request.subagents_allowed = None
+        request = _thread_request()
         started = datetime(2026, 3, 1, 14, 30)
 
         with (
@@ -479,11 +427,7 @@ class TestEnsureThread:
         reads ends at turn 2, so that is the prior turn."""
         from src.server.handlers.chat.request_prep import ensure_thread
 
-        request = MagicMock()
-        request.external_thread_id = None
-        request.platform = None
-        request.origin = None
-        request.subagents_allowed = None
+        request = _thread_request()
         request.fork_from_turn = 3
         request.checkpoint_id = "ckpt-3"
         before = datetime(2026, 3, 1, 9, 0, tzinfo=UTC)
@@ -515,11 +459,7 @@ class TestEnsureThread:
         """Without a checkpoint there is no fork, whatever ``fork_from_turn`` says."""
         from src.server.handlers.chat.request_prep import ensure_thread
 
-        request = MagicMock()
-        request.external_thread_id = None
-        request.platform = None
-        request.origin = None
-        request.subagents_allowed = None
+        request = _thread_request()
         request.fork_from_turn = None
         request.checkpoint_id = None
 
@@ -546,11 +486,7 @@ class TestEnsureThread:
         happened; its ``updated_at`` is not a turn."""
         from src.server.handlers.chat.request_prep import ensure_thread
 
-        request = MagicMock()
-        request.external_thread_id = None
-        request.platform = None
-        request.origin = None
-        request.subagents_allowed = None
+        request = _thread_request()
 
         with (
             patch(
@@ -571,11 +507,7 @@ class TestEnsureThread:
     async def test_first_turn_has_no_prior(self):
         from src.server.handlers.chat.request_prep import ensure_thread
 
-        request = MagicMock()
-        request.external_thread_id = None
-        request.platform = None
-        request.origin = None
-        request.subagents_allowed = None
+        request = _thread_request()
 
         with patch(f"{PREP}.qr_db.ensure_thread_exists", new_callable=AsyncMock):
             prior = await ensure_thread(
@@ -590,11 +522,7 @@ class TestEnsureThread:
         attempt, and keeps what the row said."""
         from src.server.handlers.chat.request_prep import ensure_thread
 
-        request = MagicMock()
-        request.external_thread_id = None
-        request.platform = None
-        request.origin = None
-        request.subagents_allowed = None
+        request = _thread_request()
 
         with (
             patch(
@@ -624,11 +552,7 @@ class TestEnsureThread:
         fails, rather than running as an ordinary agent."""
         from src.server.handlers.chat.request_prep import ensure_thread
 
-        request = MagicMock()
-        request.external_thread_id = None
-        request.platform = None
-        request.origin = None
-        request.subagents_allowed = None
+        request = _thread_request()
 
         with (
             patch(

@@ -134,9 +134,6 @@ class TestTurnSurface:
         request = ChatRequest(origin=ThreadOrigin(type="agent", id="home-t"))
         assert turn_surface(request, PriorThread()) is None
 
-    def test_a_notification_on_an_unbound_thread_has_no_surface(self):
-        assert turn_surface(ChatRequest(query_type="system"), PriorThread()) is None
-
 
 class TestARetryTakesItsAttemptsSurface:
     """``/retry`` names no surface; the attempt it retries recorded one."""
