@@ -13,12 +13,14 @@ from tests.unit.utils.pdf_files import text_pdf
 
 
 def _page(*draws: tuple[float, float, str], rotate: int = 0) -> str:
-    text = child._pdfium_extract(text_pdf(list(draws), rotate=rotate), 1 << 20)
+    # Not through the fork: these files embed no font, and macOS kills a fork of
+    # a process with threads, as pytest is, when it loads one of the system's.
+    text = child._pdfium_read(text_pdf(list(draws), rotate=rotate), 1 << 20)
     return text.removeprefix("--- Page 1 ---\n\n")
 
 
 def test_pages_are_marked_and_blank_ones_left_out():
-    text = child._pdfium_extract(text_pdf("First", " ", "Third"), 1 << 20)
+    text = child._pdfium_read(text_pdf("First", " ", "Third"), 1 << 20)
     assert text == "--- Page 1 ---\n\nFirst\n\n--- Page 3 ---\n\nThird"
 
 
