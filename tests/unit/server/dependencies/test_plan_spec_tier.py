@@ -8,6 +8,7 @@ not take for standard.
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from fastapi import HTTPException
 
 PLATFORM = "src.server.services.platform_client"
 OFFERED = ("standard", "performance", "max")
@@ -104,11 +105,13 @@ async def test_a_late_read_from_before_a_downgrade_leaves_the_gates_denial():
         patch(f"{PLATFORM}.platform_gating_active", return_value=True),
     ):
         with patch(f"{PLATFORM}.call_validate", downgraded):
-            assert not await usage_limits.spec_grantable("user-1", "max", current_tier="standard")
+            with pytest.raises(HTTPException):
+                await usage_limits.assert_spec_allowed("user-1", "max", current_tier="standard")
         with patch(f"{PLATFORM}.call_validate", stale):
             assert await usage_limits.plan_spec_tier("user-1", OFFERED) == "max"
         with patch(f"{PLATFORM}.call_validate", downgraded):
-            assert not await usage_limits.spec_grantable("user-1", "max", current_tier="standard")
+            with pytest.raises(HTTPException):
+                await usage_limits.assert_spec_allowed("user-1", "max", current_tier="standard")
         assert usage_limits._scope_cache["user-1"][0] == []
 
 

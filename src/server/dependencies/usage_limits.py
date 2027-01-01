@@ -523,17 +523,6 @@ async def _lacks_scope(user_id: str, scope: str, *, plan_changed: bool = False) 
     return scopes is not None and scope not in scopes
 
 
-def require_scope(scope: str):
-    """FastAPI dependency factory — checks user has scope. No-op in OSS mode."""
-    async def check(user_id: str = Depends(get_current_user_id)):
-        if not platform_client.platform_gating_active():
-            return user_id  # OSS mode: everything allowed
-        if await _lacks_scope(user_id, scope):
-            raise HTTPException(403, detail=f"Requires scope: {scope}")
-        return user_id
-    return Depends(check)
-
-
 # ---------------------------------------------------------------------------
 # Workspace entitlement enforcement (hybrid scope + count quota; OSS no-op)
 # ---------------------------------------------------------------------------
@@ -964,24 +953,6 @@ async def get_provider_allowances(
     return {kind: allowed(kind) for kind in kinds}
 
 
-async def spec_grantable(
-    user_id: str, tier: str, *, current_tier: Optional[str] = None
-) -> bool:
-    """Non-raising form of :func:`assert_spec_allowed` (full scope 403 + count 429
-    gate) for service-layer callers that must not import/catch ``HTTPException``.
-
-    Returns True when the user may hold a workspace at ``tier`` and False when the
-    gate would reject (missing scope or exhausted count). ``standard``/
-    unknown tiers and OSS mode fail open to True. Confines HTTP semantics to this
-    dependency layer.
-    """
-    try:
-        await assert_spec_allowed(user_id, tier, current_tier=current_tier)
-        return True
-    except HTTPException:
-        return False
-
-
 async def _scope_entitlement_lost(user_id: str, scope: str) -> bool:
     """True only when the platform confirms ``scope`` is no longer granted.
 
@@ -1038,4 +1009,3 @@ def chat_limiter() -> ChatLimit:
 
 # Annotated types for cleaner endpoint signatures
 ChatLimiter = Annotated[ChatLimit, Depends(chat_limiter)]
-ComputerLimitCheck = Annotated[str, Depends(enforce_computer_limit)]
