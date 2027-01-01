@@ -333,12 +333,12 @@ class TestARelayEndToEnd:
                 await worker.open_connection(TUNNEL, 22)
             assert raised.value.reason == relay.GATEWAY_NO_ANSWER
             machine_end = gateway._forwards[TUNNEL][-1].conn
-            assert gateway._abandoned.pending_for(machine_end)
+            assert machine_end in gateway._abandoned._pending
 
             answer.set()
             await asyncio.wait_for(_until(lambda: sshds), _HANG_S)
             await asyncio.wait_for(sshds[0].lost.wait(), _HANG_S)
-            assert not gateway._abandoned.pending_for(machine_end)
+            assert machine_end not in gateway._abandoned._pending
             assert not machine.is_closed() and not worker.is_closed()
 
             reader, writer = await worker.open_connection(TUNNEL, 22)
@@ -415,9 +415,7 @@ class TestMachinesOverSSH:
             await asyncio.wait_for(sessions_lost(sessions), _HANG_S)
             assert not conn.is_closed()
             assert TUNNEL in gateway._forwards
-            assert not gateway._abandoned.pending_for(
-                gateway._forwards[TUNNEL][-1].conn
-            )
+            assert gateway._forwards[TUNNEL][-1].conn not in gateway._abandoned._pending
 
     @pytest.mark.enable_socket
     @pytest.mark.asyncio

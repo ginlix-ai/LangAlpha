@@ -678,13 +678,13 @@ class TestDials:
             assert gateway._forwards[TUNNEL] == [fwd]
             await _turns()
             assert tunnels.slow == []  # it may be gone rather than slow
-            assert gateway._abandoned.pending_for(conn)
+            assert conn in gateway._abandoned._pending
 
             conn.answer.set()
             await _turns()
             assert [p.closed for p in conn.peers] == [True]
             assert tunnels.slow == [TUNNEL]
-            assert not gateway._abandoned.pending_for(conn)
+            assert conn not in gateway._abandoned._pending
             assert not conn.closed
             # And the next dial, answered in time, relays.
             assert await gateway.dial(_Conn(), TUNNEL, "127.0.0.1", 0)  # type: ignore[arg-type]
