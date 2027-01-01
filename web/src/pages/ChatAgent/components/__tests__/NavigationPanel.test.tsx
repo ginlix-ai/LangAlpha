@@ -418,26 +418,26 @@ describe('NavigationPanel — workspace drag-reorder affordances', () => {
   });
 });
 
-describe('NavigationPanel — expansion survives remounts', () => {
-  function renderOrderPanel(currentWorkspaceId: string, expandWorkspace: (wsId: string) => void = vi.fn()) {
-    return render(
-      <NavigationPanel
-        workspaces={[
-          { workspace_id: 'ws-a', name: 'Workspace A', is_home: false },
-          { workspace_id: 'ws-b', name: 'Workspace B', is_home: false },
-        ]}
-        workspaceThreads={{
-          'ws-a': { threads: [{ thread_id: 'ta-1', title: 'Thread A1' }], loading: false },
-          'ws-b': { threads: [{ thread_id: 'tb-1', title: 'Thread B1' }], loading: false },
-        }}
-        currentWorkspaceId={currentWorkspaceId}
-        currentThreadId={null}
-        expandWorkspace={expandWorkspace}
-        onNavigateThread={vi.fn()}
-      />,
-    );
-  }
+function renderOrderPanel(currentWorkspaceId: string, expandWorkspace: (wsId: string) => void = vi.fn()) {
+  return render(
+    <NavigationPanel
+      workspaces={[
+        { workspace_id: 'ws-a', name: 'Workspace A', is_home: false },
+        { workspace_id: 'ws-b', name: 'Workspace B', is_home: false },
+      ]}
+      workspaceThreads={{
+        'ws-a': { threads: [{ thread_id: 'ta-1', title: 'Thread A1' }], loading: false },
+        'ws-b': { threads: [{ thread_id: 'tb-1', title: 'Thread B1' }], loading: false },
+      }}
+      currentWorkspaceId={currentWorkspaceId}
+      currentThreadId={null}
+      expandWorkspace={expandWorkspace}
+      onNavigateThread={vi.fn()}
+    />,
+  );
+}
 
+describe('NavigationPanel — expansion survives remounts', () => {
   it('keeps a manually opened folder expanded after the panel remounts', async () => {
     resetNavPanelExpansion();
     const user = userEvent.setup();
@@ -503,30 +503,11 @@ describe('NavigationPanel — shared expansion across instances', () => {
   // bug: a per-instance snapshot left a panel cached before a folder was opened
   // showing it collapsed, so the same folder appeared open or closed depending
   // on which thread was active.)
-  function renderInstance(currentWorkspaceId: string) {
-    return render(
-      <NavigationPanel
-        workspaces={[
-          { workspace_id: 'ws-a', name: 'Workspace A', is_home: false },
-          { workspace_id: 'ws-b', name: 'Workspace B', is_home: false },
-        ]}
-        workspaceThreads={{
-          'ws-a': { threads: [{ thread_id: 'ta-1', title: 'Thread A1' }], loading: false },
-          'ws-b': { threads: [{ thread_id: 'tb-1', title: 'Thread B1' }], loading: false },
-        }}
-        currentWorkspaceId={currentWorkspaceId}
-        currentThreadId={null}
-        expandWorkspace={vi.fn()}
-        onNavigateThread={vi.fn()}
-      />,
-    );
-  }
-
   it('reflects a folder toggle in one panel across all mounted panels', async () => {
     resetNavPanelExpansion();
     const user = userEvent.setup();
-    const a = renderInstance('ws-a');
-    const b = renderInstance('ws-a');
+    const a = renderOrderPanel('ws-a');
+    const b = renderOrderPanel('ws-a');
 
     // ws-b starts collapsed in both panels.
     expect(within(a.container).queryByText('Thread B1')).toBeNull();

@@ -9,7 +9,7 @@
  * chat's view is cached while unsent and taken up by the next navigation to
  * one, whose pick replaces whatever the view held.
  */
-import { describe, it, expect, vi, beforeAll, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import '@testing-library/jest-dom';
 import type React from 'react';
 import { act, render, waitFor } from '@testing-library/react';
@@ -35,17 +35,7 @@ vi.mock('@/contexts/ThemeContext', () => ({
   useTheme: () => ({ theme: 'light', setTheme: () => {} }),
 }));
 vi.mock('../Markdown', async () => (await import('./chatViewHarness')).markdownMock());
-// The harness's composer, with the one handle method a draft is seeded through.
-vi.mock('../../../../components/ui/chat-input', async () => {
-  const { useImperativeHandle } = await import('react');
-  const { default: Stub } = (await import('./chatViewHarness')).chatInputMock();
-  return {
-    default: function ChatInputStub(props: Record<string, unknown>) {
-      useImperativeHandle(props.ref as React.Ref<unknown>, () => ({ setValue: mocks.setValue }));
-      return Stub(props);
-    },
-  };
-});
+vi.mock('../../../../components/ui/chat-input', async () => (await import('./chatViewHarness')).chatInputMock(mocks.setValue));
 vi.mock('../../hooks/useChatMessages', async (importOriginal) =>
   (await import('./chatViewHarness')).chatMessagesMock(await importOriginal()));
 vi.mock('../../hooks/useWorkspaceFiles', async () => (await import('./chatViewHarness')).workspaceFilesMock());
@@ -58,27 +48,8 @@ vi.mock('../../utils/api', async (importOriginal) => ({
   updateThread: mocks.updateThread,
 }));
 
-import { THREAD_ID, WORKSPACE_ID, chatInput, chatState, mountChatView, resetChatState, type ChatState } from './chatViewHarness';
+import { THREAD_ID, WORKSPACE_ID, chatInput, chatState, mountChatView, resetChatState, send, type ChatState } from './chatViewHarness';
 import ChatView from '../ChatView';
-import type { ComposerSend } from '@/components/ui/chat-input.types';
-
-type OnSend = (send: ComposerSend) => void;
-
-/** The composer's send, as a press of Enter makes it. */
-function send(options: Record<string, unknown> = {}) {
-  act(() => { (chatInput.props!.onSend as OnSend)({ text: 'hello', files: [], mentions: [], commands: [], message: 'hello', modelOptions: options as unknown as ComposerSend['modelOptions'] }); });
-  const calls = chatState.handleSendMessage.mock.calls;
-  return calls[calls.length - 1][3] as Record<string, unknown>;
-}
-
-beforeAll(() => {
-  if (!Element.prototype.scrollTo) {
-    Element.prototype.scrollTo = (() => {}) as typeof Element.prototype.scrollTo;
-  }
-  if (!Element.prototype.scrollIntoView) {
-    Element.prototype.scrollIntoView = (() => {}) as typeof Element.prototype.scrollIntoView;
-  }
-});
 
 beforeEach(() => {
   resetChatState();

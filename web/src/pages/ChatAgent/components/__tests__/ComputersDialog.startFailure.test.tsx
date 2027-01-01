@@ -453,20 +453,20 @@ describe('Reinstall', () => {
   });
 });
 
-describe('Reconnect over SSH', () => {
-  const NEW_KEY = 'SHA256:newHostKey';
-  const probe: SshProbeResult = {
-    host_key: 'ssh-ed25519 AAAAnew', fingerprint: NEW_KEY, os: 'Linux', arch: 'x86_64', distro: 'Ubuntu 24.04',
-    home: '/home/dev', shell: '/bin/bash', is_root: false, has_sudo: true, disk_free_bytes: null, supported: true,
-    problems: [], suggested_root_dir: ROOT, hostname: 'box', helper: false,
-  };
-  const READY: SshPairingStatus = {
-    status: 'ready', expires_at: '2026-10-25T17:00:00Z', error: null,
-    target: { host: 'box', port: 22, username: 'dev', tunnel_id: 'tun-9' },
-    probe,
-    machine: { username: 'dev', hostname: 'box', os: 'Linux', addresses: [] },
-  };
+const NEW_KEY = 'SHA256:newHostKey';
+const PROBE: SshProbeResult = {
+  host_key: 'ssh-ed25519 AAAAnew', fingerprint: NEW_KEY, os: 'Linux', arch: 'x86_64', distro: 'Ubuntu 24.04',
+  home: '/home/dev', shell: '/bin/bash', is_root: false, has_sudo: true, disk_free_bytes: null, supported: true,
+  problems: [], suggested_root_dir: ROOT, hostname: 'box', helper: false,
+};
+const READY: SshPairingStatus = {
+  status: 'ready', expires_at: '2026-10-25T17:00:00Z', error: null,
+  target: { host: 'box', port: 22, username: 'dev', tunnel_id: 'tun-9' },
+  probe: PROBE,
+  machine: { username: 'dev', hostname: 'box', os: 'Linux', addresses: [] },
+};
 
+describe('Reconnect over SSH', () => {
   beforeEach(() => {
     listWith(box({ start_failure: NOT_CONNECTED }));
     mockMint.mockResolvedValue({
@@ -772,16 +772,7 @@ describe('Reconnect of a Linux helper', () => {
       token: 'tok-re', script_url: 'https://api.example.com/s', command: 'curl https://api.example.com/s | sh',
       expires_at: '2026-10-25T17:00:00Z', local_only: false,
     });
-    mockPairing.mockResolvedValue({
-      status: 'ready', expires_at: '2026-10-25T17:00:00Z', error: null,
-      target: { host: 'box', port: 22, username: 'dev', tunnel_id: 'tun-9' },
-      probe: {
-        host_key: 'ssh-ed25519 AAAAnew', fingerprint: 'SHA256:newHostKey', os: 'Linux', arch: 'x86_64', distro: 'Ubuntu 24.04',
-        home: '/home/dev', shell: '/bin/bash', is_root: false, has_sudo: true, disk_free_bytes: null, supported: true,
-        problems: [], suggested_root_dir: ROOT, hostname: 'box', helper: true,
-      },
-      machine: { username: 'dev', hostname: 'box', os: 'Linux', addresses: [] },
-    });
+    mockPairing.mockResolvedValue({ ...READY, probe: { ...PROBE, helper: true } });
     const user = userEvent.setup();
     open();
     const card = await boxCard();

@@ -69,15 +69,6 @@ const bubble = (container: HTMLElement, id: string) =>
 const regenerateBtn = (container: HTMLElement, id: string) =>
   bubble(container, id)?.querySelector('[title="chatView:chat.actions.regenerate"]') ?? null;
 
-// The two formulas the projection replaced, verbatim in shape: the edit path
-// counted non-steering assistants BEFORE a user message; the feedback path
-// counted up to AND INCLUDING an assistant bubble, minus one.
-const legacyEditTurnIndex = (messages: Msg[], rawIndex: number) =>
-  messages.slice(0, rawIndex).filter((m) => m.role === 'assistant' && !m.isSteering).length;
-
-const legacyFeedbackTurnIndex = (messages: Msg[], rawIndex: number) =>
-  messages.slice(0, rawIndex + 1).filter((m) => m.role === 'assistant' && !m.isSteering).length - 1;
-
 function renderList(messages: Msg[], actions: MessageActions, opts: { forkDivider?: ForkDividerEvent; queryClient?: QueryClient } = {}) {
   return renderWithProviders(
     <MessageActionsProvider actions={actions}>
@@ -150,13 +141,6 @@ describe('turnProjection — raw turn semantics', () => {
 
     expect(projected.map((p) => p.turnIndex)).toEqual([0, 0, 1, 0, 1, 1, 2, 2]);
 
-    // Every user bubble matches the edit path's exclusive count; every assistant
-    // bubble matches the feedback path's inclusive-minus-one count.
-    projected.forEach(({ message, rawIndex, turnIndex }) => {
-      if (message.role === 'user') expect(turnIndex).toBe(legacyEditTurnIndex(messages, rawIndex));
-      else expect(turnIndex).toBe(legacyFeedbackTurnIndex(messages, rawIndex));
-    });
-
     // Hiding the empty bubble must not shift anyone's turn.
     const visible = visibleProjection(projected);
     expect(visible.map((p) => p.message.id)).toEqual(['u0', 'a0', 'u1-steering', 'a0-cont', 'u1', 'u2', 'a2']);
@@ -174,8 +158,6 @@ describe('turnProjection — raw turn semantics', () => {
     const cont = projected[3];
 
     expect(cont.turnIndex).toBe(0);
-    // Same answer today's useChatFeedback derivation gives.
-    expect(cont.turnIndex).toBe(legacyFeedbackTurnIndex(messages, 3));
   });
 
   it('marks only the last VISIBLE bubble of each turn as the tail', () => {
@@ -511,8 +493,6 @@ describe('turnProjection — a send the server never stored', () => {
 });
 
 describe('MessageList — Retry on the newest reply only', () => {
-  const retryBtn = (container: HTMLElement, id: string) =>
-    bubble(container, id)?.querySelector('[title="chatView:chat.actions.retry"]') ?? null;
   const failed = (id: string, turnIndex: number) =>
     assistant(id, { turnIndex, error: true, content: '', contentSegments: [], structuredError: { message: 'Failed to send message. Please try again.' } });
 

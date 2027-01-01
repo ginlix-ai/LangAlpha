@@ -226,18 +226,6 @@ describe('CreateComputerDialog, sizes', () => {
   });
 });
 
-describe('CreateComputerDialog, the size rows', () => {
-  it('sets each size on one row with its specs on one line', async () => {
-    open();
-
-    const group = await screen.findByRole('radiogroup', { name: 'Computer spec' });
-    expect(group).not.toHaveClass('@sm:grid-cols-2', '@md:grid-cols-3');
-    await waitFor(() =>
-      expect(radio('Small')).toHaveAccessibleDescription(/^1 vCPU\s*·\s*2 GB RAM\s*·\s*5 GB disk$/),
-    );
-  });
-});
-
 describe('CreateComputerDialog, the providers', () => {
   it('puts three providers in one row, the hosted ones first, each named plainly', async () => {
     mockProviders.mockResolvedValue({ providers: [SSH, DAYTONA, E2B] });

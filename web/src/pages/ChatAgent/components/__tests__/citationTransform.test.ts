@@ -2,18 +2,6 @@ import { describe, it, expect } from 'vitest';
 import { transformCitationBubbles, escapeHtmlAttr } from '../../utils/markdownSource';
 
 describe('escapeHtmlAttr', () => {
-  it('escapes ampersands', () => {
-    expect(escapeHtmlAttr('a&b')).toBe('a&amp;b');
-  });
-
-  it('escapes double quotes', () => {
-    expect(escapeHtmlAttr('a"b')).toBe('a&quot;b');
-  });
-
-  it('escapes angle brackets', () => {
-    expect(escapeHtmlAttr('a<b')).toBe('a&lt;b');
-  });
-
   it('escapes all special chars together', () => {
     expect(escapeHtmlAttr('x&y"z<w')).toBe('x&amp;y&quot;z&lt;w');
   });

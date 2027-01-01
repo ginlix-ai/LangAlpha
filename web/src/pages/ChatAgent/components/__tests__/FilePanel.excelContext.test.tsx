@@ -1,4 +1,3 @@
-import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { screen, fireEvent, within } from '@testing-library/react';
 import { renderWithProviders } from '@/test/utils';
@@ -23,24 +22,6 @@ vi.mock('@/pages/ChatAgent/components/viewers/CodeEditor', () => ({
     <textarea data-testid="editor" value={value ?? ''} onChange={(e) => onChange?.(e.target.value)} />
   ),
 }));
-// The real surface opens a websocket and pulls the chart stack; the panel only
-// has to mount it with the right symbol and interval. `mounts` counts how many
-// times a surface instance came up, so a remount is visible to a test.
-const { surface, mounts } = vi.hoisted(() => ({ surface: vi.fn(), mounts: vi.fn() }));
-vi.mock('@/pages/MarketView/components/MarketChartSurface', () => ({
-  MarketChartSurface: (props: Record<string, unknown>) => {
-    surface(props);
-    React.useEffect(() => { mounts(); }, []);
-    return (
-      <div data-testid="chart-surface" data-symbol={props.symbol as string} data-timeframe={props.timeframe as string}>
-        <button type="button" onClick={() => (props.onIntervalChange as (i: string) => void)('1hour')}>switch</button>
-        <button type="button" onClick={() => (props.onSwitchSymbol as (s: string) => void)('nvda')}>retarget</button>
-        {props.headerActions as React.ReactNode}
-      </div>
-    );
-  },
-}));
-
 // The real viewer parses a workbook; the panel only has to hand it a callback
 // and answer for what that callback does to the tab.
 vi.mock('@/pages/ChatAgent/components/viewers/ExcelViewer', () => ({

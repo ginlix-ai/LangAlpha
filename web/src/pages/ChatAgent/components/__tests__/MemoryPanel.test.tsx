@@ -10,18 +10,7 @@ import { renderWithProviders } from '@/test/utils';
 // ---------------------------------------------------------------------------
 
 vi.mock('react-i18next', () => ({
-  useTranslation: () => ({
-    t: (key: string, opts?: Record<string, unknown>) => {
-      if (opts && typeof opts === 'object') {
-        let out = key;
-        for (const [k, v] of Object.entries(opts)) {
-          out = out.replace(new RegExp(`{{\\s*${k}\\s*}}`, 'g'), String(v));
-        }
-        return out;
-      }
-      return key;
-    },
-  }),
+  useTranslation: () => ({ t: (key: string) => key }),
 }));
 
 vi.mock('../Markdown', () => ({
@@ -135,10 +124,6 @@ beforeEach(() => {
   wsReadState = { data: undefined, loading: false, error: null };
 });
 
-// ---------------------------------------------------------------------------
-// Fix #5 — race
-// ---------------------------------------------------------------------------
-
 describe('MemoryPanel — cache-refetch race (Fix #5)', () => {
   it('does not flash not-found while a background refetch is in flight; opens entry once it lands', async () => {
     // Stale list with no target, refetch in flight.
@@ -196,10 +181,6 @@ describe('MemoryPanel — cache-refetch race (Fix #5)', () => {
     ).not.toBeInTheDocument();
   });
 });
-
-// ---------------------------------------------------------------------------
-// Fix #6 — body link rewrite heuristic
-// ---------------------------------------------------------------------------
 
 describe('MemoryPanel — body link routing (Fix #6)', () => {
   it('rewrites `.md` siblings into the memory dir but passes other extensions through unchanged', async () => {
@@ -262,10 +243,6 @@ describe('MemoryPanel — body link routing (Fix #6)', () => {
     );
   });
 });
-
-// ---------------------------------------------------------------------------
-// Fix #9 — banner clears on equal-length membership change
-// ---------------------------------------------------------------------------
 
 describe('MemoryPanel — not-found banner clears on key-set change (Fix #9)', () => {
   it('clears the banner when the missing key replaces another entry (length unchanged)', async () => {

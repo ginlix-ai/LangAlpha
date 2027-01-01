@@ -29,11 +29,11 @@ function renderInWorkspace(
   );
 }
 
-describe('WorkspaceImage — __wsref__ downloader selection', () => {
-  beforeEach(() => {
-    downloadWorkspaceFile.mockClear();
-  });
+beforeEach(() => {
+  downloadWorkspaceFile.mockClear();
+});
 
+describe('WorkspaceImage — __wsref__ downloader selection', () => {
   // Regression: the public shared view (no workspace context, only a
   // share-token blob fetcher) must NOT fall back to the authed
   // /workspaces/{id}/files/download endpoint for __wsref__ images — that 401s
@@ -96,10 +96,6 @@ describe('WorkspaceImage — __wsref__ downloader selection', () => {
 });
 
 describe('WorkspaceImage reads a destination the way a link does', () => {
-  beforeEach(() => {
-    downloadWorkspaceFile.mockClear();
-  });
-
   // Regression: the raw src went to the downloader, so an absolute destination
   // asked for `/home/workspace/charts/x.png`, which no workspace path matches.
   // The image then failed with nothing on screen saying so. A link to the same
@@ -181,7 +177,6 @@ describe('WorkspaceImage reads a destination the way a link does', () => {
 describe('WorkspaceImage forgets the account on sign-out', () => {
   let revokeUrl: typeof URL.revokeObjectURL;
   beforeEach(() => {
-    downloadWorkspaceFile.mockClear();
     revokeUrl = URL.revokeObjectURL;
     URL.revokeObjectURL = vi.fn();
   });
@@ -270,10 +265,6 @@ describe('WorkspaceImage forgets the account on sign-out', () => {
 });
 
 describe('WorkspaceImage shows the copy its reply was captured with', () => {
-  beforeEach(() => {
-    downloadWorkspaceFile.mockClear();
-  });
-
   // Regression: the reply named a path the agent then rewrote, and a reply
   // that names a path shows whatever the file holds now.
   it('draws the captured URL in place of the path, without reading the file', () => {

@@ -21,6 +21,19 @@ function stream(ticks: string[], mount = '') {
   return view;
 }
 
+const reduceMotion = () => {
+  vi.spyOn(window, 'matchMedia').mockImplementation((query: string) => ({
+    matches: query.includes('prefers-reduced-motion'),
+    media: query,
+    onchange: null,
+    addListener: () => {},
+    removeListener: () => {},
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    dispatchEvent: () => false,
+  }));
+};
+
 const freshSpans = (el: Element) => [...el.querySelectorAll<HTMLElement>('[data-fresh]')];
 const idOf = (el: HTMLElement) => Number(el.dataset.fresh);
 
@@ -97,16 +110,7 @@ describe('Markdown reveal fade', () => {
   });
 
   it('marks nothing under reduced motion', () => {
-    vi.spyOn(window, 'matchMedia').mockImplementation((query: string) => ({
-      matches: query.includes('prefers-reduced-motion'),
-      media: query,
-      onchange: null,
-      addListener: () => {},
-      removeListener: () => {},
-      addEventListener: () => {},
-      removeEventListener: () => {},
-      dispatchEvent: () => false,
-    }));
+    reduceMotion();
     const view = stream(['Hello', 'Hello world']);
     expect(view.container.textContent).toBe('Hello world');
     expect(freshSpans(view.container)).toEqual([]);
@@ -380,16 +384,7 @@ describe('Markdown reveal fade, animated', () => {
   });
 
   it('starts no fade under reduced motion', () => {
-    vi.spyOn(window, 'matchMedia').mockImplementation((query: string) => ({
-      matches: query.includes('prefers-reduced-motion'),
-      media: query,
-      onchange: null,
-      addListener: () => {},
-      removeListener: () => {},
-      addEventListener: () => {},
-      removeEventListener: () => {},
-      dispatchEvent: () => false,
-    }));
+    reduceMotion();
     stream(['Hello', 'Hello world']);
     expect(fades).toEqual([]);
   });

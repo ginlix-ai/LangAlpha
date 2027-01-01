@@ -7,19 +7,8 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { act, screen, fireEvent, renderHook, within } from '@testing-library/react';
 import { renderWithProviders } from '@/test/utils';
 
-vi.mock('@/pages/ChatAgent/utils/api', async (importOriginal) => {
-  const orig = await importOriginal<Record<string, unknown>>();
-  return {
-    ...orig,
-    readWorkspaceFile: vi.fn(async () => ({ content: '# Notes', mime: 'text/markdown', truncated: false, from: { kind: 'live' } })),
-    readWorkspaceFileFull: vi.fn(async () => ({ content: '# Notes', version: null, rewriting: false, from: { kind: 'live' } })),
-    writeWorkspaceFile: vi.fn(async () => ({ version: null })),
-    downloadWorkspaceFileAsArrayBuffer: vi.fn(),
-    triggerFileDownload: vi.fn(),
-    resolveWorkspaceFile: vi.fn(),
-    getPreviewUrl: vi.fn(),
-  };
-});
+vi.mock('@/pages/ChatAgent/utils/api', async (importOriginal) =>
+  (await import('./filePanelHarness')).apiMock(await importOriginal()));
 vi.mock('@/hooks/useWorkspace', () => ({ useWorkspace: () => ({ data: { status: 'running', name: 'ws', workspace_id: 'ws', computer_id: 'machine' } }) }));
 vi.mock('@/contexts/ThemeContext', () => ({ useTheme: () => ({ theme: 'dark' }) }));
 // The bodies are the panels that used to sit behind the segments; here each

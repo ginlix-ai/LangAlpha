@@ -31,56 +31,12 @@ import { ProjectedSegments } from '../messageList/__tests__/projected';
 // Mocks
 // ---------------------------------------------------------------------------
 
-// Stub framer-motion: motion.* render as plain elements (framer-only props
-// stripped), AnimatePresence is a passthrough (exits unmount synchronously),
-// `animate` (used by useAnimatedText) is a no-op. `motion.create` mirrors the
-// real API used by TextShimmer.
-vi.mock('@/lib/framer', async () => {
-  const React = await vi.importActual<typeof import('react')>('react');
-  const FRAMER_ONLY_PROPS = new Set([
-    'initial', 'animate', 'exit', 'transition', 'variants',
-    'whileHover', 'whileTap', 'whileInView', 'layout', 'layoutId',
-    'onAnimationComplete', 'onAnimationStart',
-  ]);
-  // Loosened createElement signature, the stub forwards arbitrary tag names
-  // and components without modeling their prop types.
-  const createEl = React.createElement as (type: unknown, props?: unknown, ...children: unknown[]) => React.ReactElement;
-  const make = (Comp: React.ElementType | string) =>
-    function MotionStub({ children, ...props }: { children?: React.ReactNode } & Record<string, unknown>) {
-      const domProps: Record<string, unknown> = {};
-      for (const [k, v] of Object.entries(props)) {
-        if (!FRAMER_ONLY_PROPS.has(k)) domProps[k] = v;
-      }
-      return createEl(Comp, domProps, children);
-    };
-  return {
-    motion: new Proxy({} as Record<string, unknown>, {
-      get: (_target, key: string) => (key === 'create' ? make : make(key)),
-    }),
-    AnimatePresence: ({ children }: { children?: React.ReactNode }) =>
-      React.createElement(React.Fragment, null, children),
-    animate: () => ({ stop: () => {} }),
-    useMotionValue: (v: number) => ({ get: () => v, set: () => {}, jump: () => {}, getVelocity: () => 0, on: () => () => {} }),
-    useIsPresent: () => true,
-    usePresence: () => [true, null],
-    PresenceContext: React.createContext(null),
-    useReducedMotion: () => false,
-  };
-});
+// Motion elements are plain tags and AnimatePresence a passthrough, so exits
+// unmount synchronously.
+vi.mock('@/lib/framer', async () => (await import('./chatViewHarness')).framerMock());
 
 vi.mock('react-i18next', () => ({
-  useTranslation: () => ({
-    t: (key: string, opts?: Record<string, unknown>) => {
-      if (opts && typeof opts === 'object') {
-        let out = key;
-        for (const [k, v] of Object.entries(opts)) {
-          out = out.replace(new RegExp(`{{\\s*${k}\\s*}}`, 'g'), String(v));
-        }
-        return out;
-      }
-      return key;
-    },
-  }),
+  useTranslation: () => ({ t: (key: string) => key }),
 }));
 
 // Markdown is heavy and irrelevant to partition logic.
@@ -159,10 +115,6 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-// ---------------------------------------------------------------------------
-// Immediate fold on stream end
-// ---------------------------------------------------------------------------
-
 describe('MessageContentSegments, immediate fold on stream end', () => {
   it('folds completing items into the accordion as soon as isStreaming flips false, with no timer advance', () => {
     const now = Date.now();
@@ -193,10 +145,6 @@ describe('MessageContentSegments, immediate fold on stream end', () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// A running call outlives its bubble's stream
-// ---------------------------------------------------------------------------
-
 describe('MessageContentSegments, a call its bubble stopped streaming under', () => {
   it('stays in the live zone until its own record ends, then folds', () => {
     // A steer mid-command moves the stream to a new bubble, and the call stays
@@ -218,10 +166,6 @@ describe('MessageContentSegments, a call its bubble stopped streaming under', ()
     expect(view.container.querySelector('[id^="activity-summary-"]')).toBeInTheDocument();
   });
 });
-
-// ---------------------------------------------------------------------------
-// Cooldown boundary while streaming
-// ---------------------------------------------------------------------------
 
 describe('MessageContentSegments, live-zone cooldown while streaming', () => {
   it('keeps a just-completed item in the live zone through the cooldown, then folds it when the window elapses', () => {
@@ -254,10 +198,6 @@ describe('MessageContentSegments, live-zone cooldown while streaming', () => {
     expect(view.container.querySelector('.nrow')).toBeNull();
   });
 });
-
-// ---------------------------------------------------------------------------
-// Inline-artifact tools never flash through live zone or accordion
-// ---------------------------------------------------------------------------
 
 describe('MessageContentSegments, inline-artifact tools', () => {
   it('renders a ready artifact as a compact chart block, never in the live zone or accordion, streaming and after stream end', () => {

@@ -20,19 +20,20 @@ vi.mock('@/config/supportLinks', async (original) => ({
 describe('SubagentStopNotices', () => {
   const ZERO = { input: 0, output: 0, total: 0 };
 
-  const withTelemetry = (telemetry: Partial<SubagentTelemetry> | undefined) =>
+  const withTelemetries = (byId: Record<string, Partial<SubagentTelemetry> | undefined>) =>
     render(
       <MemoryRouter>
         <SubagentTelemetryContext.Provider
           value={{
-            resolve: () => (telemetry ? { toolCalls: 0, tokenUsage: ZERO, ...telemetry } : undefined),
+            resolve: (id) => (byId[id] ? { toolCalls: 0, tokenUsage: ZERO, ...byId[id] } : undefined),
             followsRuns: true,
           }}
         >
-          <SubagentStopNotices subagentIds={['sub-1']} />
+          <SubagentStopNotices subagentIds={Object.keys(byId)} />
         </SubagentTelemetryContext.Provider>
       </MemoryRouter>,
     );
+  const withTelemetry = (telemetry: Partial<SubagentTelemetry> | undefined) => withTelemetries({ 'sub-1': telemetry });
 
   it('surfaces a credit stop in the main transcript, with the account pages', () => {
     withTelemetry({
@@ -54,20 +55,6 @@ describe('SubagentStopNotices', () => {
     withTelemetry(undefined);
     expect(screen.queryByTestId('subagent-credit-stop-notice')).toBeNull();
   });
-
-  const withTelemetries = (byId: Record<string, Partial<SubagentTelemetry>>) =>
-    render(
-      <MemoryRouter>
-        <SubagentTelemetryContext.Provider
-          value={{
-            resolve: (id) => (byId[id] ? { toolCalls: 0, tokenUsage: ZERO, ...byId[id] } : undefined),
-            followsRuns: true,
-          }}
-        >
-          <SubagentStopNotices subagentIds={Object.keys(byId)} />
-        </SubagentTelemetryContext.Provider>
-      </MemoryRouter>,
-    );
 
   it('shows one notice for tasks one denial stopped, and one per distinct reason', () => {
     const monthly = { stopReason: 'Monthly credit limit reached (50/50 credits)', stopReasonType: 'credit_stop' };

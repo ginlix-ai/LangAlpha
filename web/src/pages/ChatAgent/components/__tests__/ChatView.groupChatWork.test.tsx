@@ -3,7 +3,7 @@
  * the bot's header, with a line to that group chat where the composer sits
  * and nothing that would change it.
  */
-import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import '@testing-library/jest-dom';
 import { fireEvent, screen } from '@testing-library/react';
 import { useLocation } from 'react-router';
@@ -47,11 +47,6 @@ vi.mock('../../utils/api', async (importOriginal) => ({
 import { useArtifactCommentSender } from '../artifactComments/sendContext';
 import { THREAD_ID, WORKSPACE_ID, chatState, resetChatState } from './chatViewHarness';
 import ChatView from '../ChatView';
-
-beforeAll(() => {
-  Element.prototype.scrollTo ??= (() => {}) as typeof Element.prototype.scrollTo;
-  Element.prototype.scrollIntoView ??= (() => {}) as typeof Element.prototype.scrollIntoView;
-});
 
 function Where() {
   const { pathname, state } = useLocation();

@@ -5,7 +5,7 @@
  * composer opens one, keeping this thread's settings. The data's card and the
  * draft are `useWidgetPromptActions`'s, tested beside it.
  */
-import { describe, it, expect, vi, beforeAll, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import '@testing-library/jest-dom';
 import type React from 'react';
 import { act, render, waitFor } from '@testing-library/react';
@@ -115,15 +115,6 @@ async function prompts() {
   await waitFor(() => expect((mocks.actions.current?.widgetPrompts as WidgetPrompts | undefined)?.startThread).toBeTypeOf('function'));
   return mocks.actions.current!.widgetPrompts as Required<WidgetPrompts>;
 }
-
-beforeAll(() => {
-  if (!Element.prototype.scrollTo) {
-    Element.prototype.scrollTo = (() => {}) as typeof Element.prototype.scrollTo;
-  }
-  if (!Element.prototype.scrollIntoView) {
-    Element.prototype.scrollIntoView = (() => {}) as typeof Element.prototype.scrollIntoView;
-  }
-});
 
 beforeEach(() => {
   resetChatState();

@@ -21,18 +21,7 @@ vi.mock('@/hooks/useFeatures', () => ({ useFeatureEnabled: () => false }));
 vi.mock('@/lib/framer', async () => (await import('./chatViewHarness')).framerMock());
 
 vi.mock('react-i18next', () => ({
-  useTranslation: () => ({
-    t: (key: string, opts?: Record<string, unknown>) => {
-      if (opts && typeof opts === 'object') {
-        let out = key;
-        for (const [k, v] of Object.entries(opts)) {
-          out = out.replace(new RegExp(`{{\\s*${k}\\s*}}`, 'g'), String(v));
-        }
-        return out;
-      }
-      return key;
-    },
-  }),
+  useTranslation: () => ({ t: (key: string) => key }),
 }));
 
 vi.mock('../Markdown', () => ({
@@ -95,10 +84,6 @@ const textSeg = (order: number, content = 'placeholder answer text') => ({
   order,
 });
 
-// ---------------------------------------------------------------------------
-// Error-detail expander
-// ---------------------------------------------------------------------------
-
 describe('model_fallback divider, error detail expander', () => {
   it('uses the error toggle labels and reveals the detail text', () => {
     render(
@@ -132,10 +117,6 @@ describe('model_fallback divider, error detail expander', () => {
     expect(screen.queryByRole('button', { name: 'chatView:chat.viewErrorDetail' })).toBeNull();
   });
 });
-
-// ---------------------------------------------------------------------------
-// No switch action on the divider (it lives in ChatView's suggestion pill)
-// ---------------------------------------------------------------------------
 
 describe('model_fallback divider, no inline switch action', () => {
   it('renders only the error toggle, no other buttons', () => {

@@ -4,7 +4,7 @@
  * way back to itself; a view kept mounted behind another opens nothing; and a
  * turn's end rereads the automations saved from the thread.
  */
-import { describe, it, expect, vi, beforeAll, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import '@testing-library/jest-dom';
 import React from 'react';
 import { act, screen } from '@testing-library/react';
@@ -53,15 +53,6 @@ import { THREAD_ID, WORKSPACE_ID, chatState, resetChatState } from './chatViewHa
 import ChatView from '../ChatView';
 import { queryKeys } from '@/lib/queryKeys';
 import type { LocationState } from '../chatView/types';
-
-beforeAll(() => {
-  if (!Element.prototype.scrollTo) {
-    Element.prototype.scrollTo = (() => {}) as typeof Element.prototype.scrollTo;
-  }
-  if (!Element.prototype.scrollIntoView) {
-    Element.prototype.scrollIntoView = (() => {}) as typeof Element.prototype.scrollIntoView;
-  }
-});
 
 // Every place the router went, with the state it carried.
 const seen: { path: string; search: string; hash: string; key: string; state: LocationState | null }[] = [];

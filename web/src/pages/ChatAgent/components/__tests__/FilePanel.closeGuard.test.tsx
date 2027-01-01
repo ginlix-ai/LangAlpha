@@ -7,27 +7,11 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { screen, fireEvent, act, within } from '@testing-library/react';
 import { renderWithProviders } from '@/test/utils';
 
-vi.mock('@/pages/ChatAgent/utils/api', async (importOriginal) => {
-  const orig = await importOriginal<Record<string, unknown>>();
-  return {
-    ...orig,
-    readWorkspaceFile: vi.fn(async () => ({ content: '# Notes', mime: 'text/markdown', truncated: false, from: { kind: 'live' } })),
-    readWorkspaceFileFull: vi.fn(async () => ({ content: '# Notes', version: null, rewriting: false, from: { kind: 'live' } })),
-    writeWorkspaceFile: vi.fn(async () => ({ version: null })),
-    downloadWorkspaceFileAsArrayBuffer: vi.fn(),
-    triggerFileDownload: vi.fn(),
-    resolveWorkspaceFile: vi.fn(),
-    getPreviewUrl: vi.fn(),
-  };
-});
+vi.mock('@/pages/ChatAgent/utils/api', async (importOriginal) =>
+  (await import('./filePanelHarness')).apiMock(await importOriginal()));
 vi.mock('@/hooks/useWorkspace', () => ({ useWorkspace: () => ({ data: { status: 'running', name: 'ws' } }) }));
 vi.mock('@/contexts/ThemeContext', () => ({ useTheme: () => ({ theme: 'dark' }) }));
-// Monaco stands in as a textarea: the guard reads what the editor reports, not how.
-vi.mock('@/pages/ChatAgent/components/viewers/CodeEditor', () => ({
-  default: ({ value, onChange }: { value?: string; onChange?: (v: string) => void }) => (
-    <textarea data-testid="editor" value={value ?? ''} onChange={(e) => onChange?.(e.target.value)} />
-  ),
-}));
+vi.mock('@/pages/ChatAgent/components/viewers/CodeEditor', async () => (await import('./filePanelHarness')).codeEditorMock());
 
 import FilePanel from '@/pages/ChatAgent/components/FilePanel';
 

@@ -5,7 +5,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import {
-  Clock, Contact, HardDrive, MessagesSquare, Send, Terminal, User, Wrench,
+  Clock, Contact, HardDrive, MessagesSquare, Send, Terminal, User,
 } from 'lucide-react';
 import {
   categorizeTool,
@@ -247,8 +247,6 @@ describe('messaging tools: a named step, not a bare wrench', () => {
   it('draws each tool with its own icon', () => {
     expect(getToolIcon('send_message')).toBe(Send);
     expect(getToolIcon('list_message_targets')).toBe(Contact);
-    expect(getToolIcon('send_message')).not.toBe(Wrench);
-    expect(getToolIcon('list_message_targets')).not.toBe(Wrench);
   });
 
   it('names both tools, translated and not', () => {

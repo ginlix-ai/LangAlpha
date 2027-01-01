@@ -5,19 +5,10 @@ import { renderWithProviders } from '@/test/utils';
 import { threadTabsStorageKey } from '@/pages/ChatAgent/components/filePanel/useFileTabs';
 import { URL_FRESH_MS } from '@/pages/ChatAgent/components/filePanel/usePreviews';
 
-vi.mock('@/pages/ChatAgent/utils/api', async (importOriginal) => {
-  const orig = await importOriginal<Record<string, unknown>>();
-  return {
-    ...orig,
-    readWorkspaceFile: vi.fn(async () => ({ content: '# Notes', mime: 'text/markdown', truncated: false, from: { kind: 'live' } })),
-    readWorkspaceFileFull: vi.fn(async () => ({ content: '# Notes', version: null, rewriting: false, from: { kind: 'live' } })),
-    writeWorkspaceFile: vi.fn(async () => ({ version: null })),
-    downloadWorkspaceFileAsArrayBuffer: vi.fn(),
-    triggerFileDownload: vi.fn(),
-    resolveWorkspaceFile: vi.fn(),
-    getPreviewUrl: vi.fn(async () => ({ url: 'https://8050-sandbox.example.com/' })),
-  };
-});
+vi.mock('@/pages/ChatAgent/utils/api', async (importOriginal) =>
+  (await import('./filePanelHarness')).apiMock(await importOriginal(), {
+  getPreviewUrl: vi.fn(async () => ({ url: 'https://8050-sandbox.example.com/' })),
+}));
 // In a browser the app's address goes into a frame host of its own, which
 // jsdom cannot load; framing it directly keeps the address on the frame.
 vi.mock('@/pages/ChatAgent/components/viewers/frameHost', async (importOriginal) => ({

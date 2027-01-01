@@ -396,13 +396,7 @@ describe('ComputersDialog', () => {
     [3, 'You can have up to 3 SSH computers. Remove one to add another.'],
   ])('words the SSH computer cap (limit %i) in its own copy on a create', async (limit, copy) => {
     const user = userEvent.setup();
-    const detail = { code: 'ssh_computer_limit', message: 'server words', limit };
-    mockCreate.mockRejectedValue(
-      Object.assign(new Error('Request failed with status code 409'), {
-        status: 409,
-        response: { status: 409, data: { detail }, headers: {} },
-      }),
-    );
+    mockCreate.mockRejectedValue(conflict('ssh_computer_limit', 'server words', { limit }));
     await openCreateForm(user);
 
     await user.type(screen.getByLabelText(/^Name/), 'One too many');
