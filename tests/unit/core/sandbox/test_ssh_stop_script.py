@@ -85,10 +85,7 @@ def test_a_supervisor_in_its_own_session_ends_with_its_computer(tmp_path):
     finally:
         for proc, child in ((supervisor, server), (neighbour, neighbours_server)):
             for pid in (child, proc.pid):
-                try:
-                    os.kill(pid, 9)
-                except ProcessLookupError:
-                    pass
+                _kill(pid)
             proc.wait(timeout=5)
             proc.stdout.close()
 

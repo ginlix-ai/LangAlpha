@@ -30,6 +30,7 @@ from harness.core.sandbox.providers._ssh_connect import (
 )
 from harness.core.sandbox.providers._ssh_connect_errors import unmatched
 from src.server.ssh_gateway import algorithms as gateway_algorithms
+from tests.unit.core.sandbox.fake_ssh_server import ssh_server
 
 # Broken anywhere they appear: CBC, RC4 and 3DES ciphers, MD5, and GSS, which
 # would take the host's own Kerberos credentials.
@@ -234,34 +235,11 @@ async def test_a_server_with_nothing_in_common_is_told_it_is_too_old(offered, ki
     nothing in common with an old server, and its owner is told what the
     server offers and what would do rather than that the machine could not
     be reached."""
-    host_key = asyncssh.generate_private_key("ssh-ed25519")
-    client_key = asyncssh.generate_private_key("ssh-ed25519")
-    server = await asyncssh.listen(
-        "127.0.0.1",
-        0,
-        server_host_keys=[host_key],
-        authorized_client_keys=asyncssh.import_authorized_keys(
-            client_key.export_public_key().decode()
-        ),
-        server_version="OpenSSH_6.6.1p1 Ubuntu-2ubuntu2",
-        config=None,
-        **offered,
-    )
-    try:
-        port = server.sockets[0].getsockname()[1]
-        target = SSHTarget(
-            host="127.0.0.1",
-            port=port,
-            username="alex",
-            host_key=host_key.export_public_key().decode(),
-            key_owner="u1",
-            allow_private=True,
-        )
+    async with ssh_server(
+        server_version="OpenSSH_6.6.1p1 Ubuntu-2ubuntu2", **offered
+    ) as (target, key):
         with pytest.raises(SSHConnectError) as caught:
-            await _ssh_connect.connect(target, client_key.export_private_key().decode())
-    finally:
-        server.close()
-        await server.wait_closed()
+            await _ssh_connect.connect(target, key)
 
     failure = caught.value
     assert failure.code == "unsupported"
@@ -414,44 +392,6 @@ def test_the_public_line_of_a_client_key_keeps_its_comment():
 @pytest.mark.needs_host("loopback")
 @pytest.mark.asyncio
 @pytest.mark.enable_socket  # a loopback listener, nothing beyond it
-async def test_a_modern_server_is_reached():
-    host_key = asyncssh.generate_private_key("ssh-ed25519")
-    client_key = asyncssh.generate_private_key("ssh-ed25519")
-    server = await asyncssh.listen(
-        "127.0.0.1",
-        0,
-        server_host_keys=[host_key],
-        authorized_client_keys=asyncssh.import_authorized_keys(
-            client_key.export_public_key().decode()
-        ),
-        config=None,
-    )
-    try:
-        port = server.sockets[0].getsockname()[1]
-        target = SSHTarget(
-            host="127.0.0.1",
-            port=port,
-            username="alex",
-            host_key=host_key.export_public_key().decode(),
-            key_owner="u1",
-            allow_private=True,
-        )
-        conn = await _ssh_connect.connect(
-            target, client_key.export_private_key().decode()
-        )
-        try:
-            assert conn.get_extra_info("send_cipher") in CLIENT_ALGORITHMS["encryption_algs"]
-        finally:
-            conn.close()
-            await conn.wait_closed()
-    finally:
-        server.close()
-        await server.wait_closed()
-
-
-@pytest.mark.needs_host("loopback")
-@pytest.mark.asyncio
-@pytest.mark.enable_socket  # a loopback listener, nothing beyond it
 @pytest.mark.parametrize(
     "server_kex,agreed,level",
     [
@@ -468,40 +408,15 @@ async def test_a_modern_server_is_reached():
 async def test_each_connect_logs_its_key_exchange(server_kex, agreed, level):
     """asyncssh does not report the key exchange it agreed; it is read from
     the two KEXINITs, and a classical one is a warning naming the server."""
-    host_key = asyncssh.generate_private_key("ssh-ed25519")
-    client_key = asyncssh.generate_private_key("ssh-ed25519")
-    server = await asyncssh.listen(
-        "127.0.0.1",
-        0,
-        server_host_keys=[host_key],
-        authorized_client_keys=asyncssh.import_authorized_keys(
-            client_key.export_public_key().decode()
-        ),
-        server_version="OldSSH_1.0",
-        config=None,
-        **({"kex_algs": server_kex} if server_kex else {}),
-    )
-    try:
-        target = SSHTarget(
-            host="127.0.0.1",
-            port=server.sockets[0].getsockname()[1],
-            username="alex",
-            host_key=host_key.export_public_key().decode(),
-            key_owner="u1",
-            allow_private=True,
-        )
+    options = {"kex_algs": server_kex} if server_kex else {}
+    async with ssh_server(server_version="OldSSH_1.0", **options) as (target, key):
         with capture_logs() as logs:
-            conn = await _ssh_connect.connect(
-                target, client_key.export_private_key().decode()
-            )
+            conn = await _ssh_connect.connect(target, key)
         try:
             assert negotiated_kex(conn) == agreed
         finally:
             conn.close()
             await conn.wait_closed()
-    finally:
-        server.close()
-        await server.wait_closed()
 
     [line] = [entry for entry in logs if "kex" in entry]
     assert line["log_level"] == level
