@@ -5,7 +5,7 @@
 wire, so the cases live in JSON and a change on one side fails the other's
 suite. Locating the profile is not part of that contract: the TypeScript
 resolver is handed both layers already selected, so the selection and
-malformed-shape cases below are Python's alone.
+malformed-shape cases are Python's alone, in ``test_preferences.py``.
 """
 
 import json
@@ -30,35 +30,6 @@ def test_contract_covers_every_tuning_field():
 def test_shared_precedence(case):
     model_pref = {**case["account"], "profiles": {MODEL: case["profile"]}}
     assert resolve_tuning_field(model_pref, MODEL, case["field"]) == case["expected"]
-
-
-@pytest.mark.parametrize(
-    "model_pref,model,expected",
-    [
-        # Another model's profile is not this model's.
-        ({"reasoning_effort": "low", "profiles": {"other": {"reasoning_effort": "high"}}}, MODEL, "low"),
-        # No model in hand: the account value is the only answer available.
-        ({"reasoning_effort": "low", "profiles": {MODEL: {"reasoning_effort": "high"}}}, None, "low"),
-        # No profiles map at all.
-        ({"reasoning_effort": "low"}, MODEL, "low"),
-    ],
-)
-def test_profile_selection(model_pref, model, expected):
-    assert resolve_tuning_field(model_pref, model, "reasoning_effort") == expected
-
-
-@pytest.mark.parametrize(
-    "profiles",
-    ["not-a-map", 42, [], {MODEL: "not-a-map"}, {MODEL: None}],
-    ids=["str", "int", "list", "entry-str", "entry-none"],
-)
-def test_malformed_profiles_fall_through_rather_than_raising(profiles):
-    """A stored shape the writer should have rejected must not break a turn.
-
-    The write path validates, but rows outlive the code that wrote them.
-    """
-    model_pref = {"reasoning_effort": "low", "profiles": profiles}
-    assert resolve_tuning_field(model_pref, MODEL, "reasoning_effort") == "low"
 
 
 def test_resolve_tuning_agrees_with_the_single_field_resolver():

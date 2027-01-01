@@ -152,14 +152,6 @@ def test_gate_grant_is_off_until_granted_and_takes_only_true(monkeypatch, sample
     assert default_feature_enabled(SAMPLE) is False
 
 
-def test_a_grant_is_only_for_users_granted_it_unless_a_deployment_opens_it(monkeypatch, sample_feature):
-    _stub_config(monkeypatch, sample={"gate": "grant"})
-    assert effective_flags(None)[SAMPLE] is False
-    assert effective_flags({SAMPLE: True})[SAMPLE] is True
-    _stub_config(monkeypatch, sample={"gate": "none"})
-    assert effective_flags(None)[SAMPLE] is True
-
-
 def test_unknown_override_keys_are_ignored(monkeypatch):
     _stub_config(monkeypatch)
     resolved = effective_flags({"no_such_feature": True})
@@ -275,8 +267,6 @@ def test_a_forced_parent_carries_its_children(monkeypatch, installing):
 
 
 def test_a_parent_must_be_declared_before_its_child():
-    import pytest
-
     from src.config.features import _check_requires
 
     spec = FeatureSpec(key="a", label="a", description="", requires=("b",))

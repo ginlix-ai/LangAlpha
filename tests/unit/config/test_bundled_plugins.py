@@ -436,9 +436,8 @@ class TestABundleRootThatWillNotOpen:
     loud nothing, which is the contract this pins.
     """
 
-    def test_an_unreadable_root_is_the_same_loud_nothing_as_a_missing_one(
-        self, monkeypatch, tmp_path, caplog
-    ):
+    @pytest.fixture
+    def unreadable_root(self, monkeypatch, tmp_path):
         root = tmp_path / "plugins"
         root.mkdir()
         monkeypatch.setattr(bundles, "BUNDLES_DIR", root)
@@ -452,25 +451,15 @@ class TestABundleRootThatWillNotOpen:
 
         monkeypatch.setattr(Path, "iterdir", _iterdir)
 
+        return root
+
+    def test_an_unreadable_root_is_the_same_loud_nothing_as_a_missing_one(
+        self, unreadable_root, caplog
+    ):
         with caplog.at_level(logging.ERROR):
             assert bundles._bundle_dirs() == []
-        assert str(root) in caplog.text
+        assert str(unreadable_root) in caplog.text
 
-    def test_composition_answers_an_empty_set_rather_than_raising(
-        self, monkeypatch, tmp_path
-    ):
-        root = tmp_path / "plugins"
-        root.mkdir()
-        monkeypatch.setattr(bundles, "BUNDLES_DIR", root)
-
-        real_iterdir = Path.iterdir
-
-        def _iterdir(self):
-            if self == root:
-                raise PermissionError(13, "Permission denied")
-            return real_iterdir(self)
-
-        monkeypatch.setattr(Path, "iterdir", _iterdir)
-
+    def test_composition_answers_an_empty_set_rather_than_raising(self, unreadable_root):
         assert bundles.bundled_mcp_servers() == []
         assert bundles.bundled_skill_dirs() == []

@@ -11,7 +11,6 @@ needs a person, so a shared workspace's holder goes without it.
 from __future__ import annotations
 
 import functools
-import json
 import logging
 from unittest.mock import AsyncMock
 
@@ -141,7 +140,7 @@ def test_with_no_application_a_bundled_server_naming_a_source_is_left_out(
 ):
     hosting(Host())
     plugins._say_no_host.cache_clear()
-    bundled({"relay": True, "host_arguments": {"tenant": WORD}})
+    bundled("warehouse", {"relay": True, "host_arguments": {"tenant": WORD}})
 
     with caplog.at_level(logging.WARNING, logger=plugins.logger.name):
         assert create_mcp_config(_section()).servers == []
@@ -188,28 +187,9 @@ def test_a_server_names_exactly_what_its_source_fills(deploy, arguments):
         create_mcp_config(_section(_warehouse(host_arguments=arguments)))
 
 
-def _bundle(root, meta: dict) -> None:
-    (root / "data").mkdir(parents=True)
-    (root / "data" / "plugin.json").write_text(json.dumps({
-        "name": "data", "extensions": {"ai.langalpha": {"servers": {"warehouse": meta}}},
-    }))
-    (root / "data" / "mcp.json").write_text(json.dumps({"mcpServers": {"warehouse": {
-        "type": "streamable-http", "url": URL,
-        "headers": {"Authorization": "Bearer ${WAREHOUSE_KEY}"},
-    }}}))
-
-
-@pytest.fixture
-def bundled(monkeypatch, tmp_path):
-    root = tmp_path / "bundles"
-    monkeypatch.setattr(plugins, "BUNDLES_DIR", root)
-    monkeypatch.setattr(plugins, "bundle_folders", lambda: [root])
-    return lambda meta: _bundle(root, meta)
-
-
 def test_a_bundle_declares_them_in_its_meta(deploy, bundled):
     deploy("acme", on_disk=[_declaring()])
-    bundled({"relay": True, "host_arguments": {"tenant": WORD}})
+    bundled("warehouse", {"relay": True, "host_arguments": {"tenant": WORD}})
 
     (server,) = create_mcp_config(_section()).servers
 
@@ -229,7 +209,7 @@ def test_a_bundled_server_whose_source_cannot_fill_is_left_out(
     deploy, bundled, caplog, running, arguments, level
 ):
     deploy(*(["acme"] if running else []), on_disk=[_declaring()])
-    bundled({"relay": True, "host_arguments": arguments})
+    bundled("warehouse", {"relay": True, "host_arguments": arguments})
 
     with caplog.at_level(logging.INFO):
         assert create_mcp_config(_section()).servers == []

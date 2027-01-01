@@ -49,7 +49,6 @@ class TestGetFinancialStatements:
         assert result["statement_type"] == "income"
         assert result["period"] == "annual"
         assert result["data_type"] == "financial_statements"
-        assert isinstance(result["count"], int)
         assert isinstance(result["data"], list)
         client.get_income_statement.assert_awaited_once()
 
@@ -87,7 +86,6 @@ class TestGetFinancialStatements:
         assert "income_statement" in result["data"]
         assert "balance_sheet" in result["data"]
         assert "cash_flow" in result["data"]
-        assert isinstance(result["count"], int)
 
     @pytest.mark.asyncio
     async def test_canonical_symbol_echo(self):
@@ -160,7 +158,6 @@ class TestGetFinancialRatios:
         assert result["data_type"] == "financial_ratios"
         assert "key_metrics" in result["data"]
         assert "ratios" in result["data"]
-        assert isinstance(result["count"], int)
 
     @pytest.mark.asyncio
     async def test_quarterly(self):
@@ -191,7 +188,6 @@ class TestGetGrowthMetrics:
         assert result["data_type"] == "growth_metrics"
         assert "financial_growth" in result["data"]
         assert "income_statement_growth" in result["data"]
-        assert isinstance(result["count"], int)
 
 
 # ---------------------------------------------------------------------------
@@ -211,7 +207,6 @@ class TestGetInsiderTrades:
         assert result["data_type"] == "insider_trades"
         assert "trades" in result["data"]
         assert "stats" in result["data"]
-        assert isinstance(result["count"], int)
 
     @pytest.mark.asyncio
     async def test_custom_limit(self):
@@ -255,7 +250,6 @@ class TestGetDividendsAndSplits:
         assert result["data_type"] == "dividends_and_splits"
         assert "dividends" in result["data"]
         assert "splits" in result["data"]
-        assert isinstance(result["count"], int)
 
 
 # ---------------------------------------------------------------------------

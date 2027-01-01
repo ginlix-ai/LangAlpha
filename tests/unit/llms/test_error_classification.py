@@ -131,7 +131,6 @@ class TestProgrammingErrors:
     def test_found_anywhere_in_the_chain(self):
         # The SDKs wrap whatever their transport raised in a connection error.
         import anthropic
-        import httpx
 
         request = httpx.Request("POST", "https://example.test/v1/messages")
         wrapped = _chained(
@@ -165,8 +164,6 @@ class TestProgrammingErrors:
         assert is_retryable_error(exc) is False
 
     def test_network_failures_stay_retryable(self):
-        import httpx
-
         request = httpx.Request("POST", "https://example.test/v1/messages")
         for exc in (
             httpx.ConnectError("refused", request=request),
@@ -182,7 +179,6 @@ class TestProgrammingErrors:
     def test_sdk_connection_errors_stay_retryable(self):
         # Built the way each SDK builds them around a transport failure.
         import anthropic
-        import httpx
         import openai
 
         request = httpx.Request("POST", "https://example.test/v1/messages")

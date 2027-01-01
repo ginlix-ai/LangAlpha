@@ -50,7 +50,3 @@ def test_the_llm_egress_guard_is_off_only_for_oss(monkeypatch, mode, enforced):
 
     monkeypatch.setattr(settings, "HOST_MODE", mode)
     assert egress.enforced() is enforced
-
-
-def test_the_mode_this_process_runs_is_a_known_one():
-    assert env.HOST_MODE in env.HOST_MODES

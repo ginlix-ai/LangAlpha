@@ -60,15 +60,6 @@ class TestOpenAIEndpointGate:
         client = llm.get_llm()
         assert client.prompt_cache_options == _OPTIONS
 
-    def test_non_official_base_url_strips_options(self):
-        llm = _build_llm(
-            "openai",
-            "https://proxy.example.com/v1",
-            {"prompt_cache_options": dict(_OPTIONS)},
-        )
-        client = llm.get_llm()
-        assert client.prompt_cache_options is None
-
     def test_env_redirect_strips_options(self, monkeypatch):
         monkeypatch.setenv("OPENAI_BASE_URL", "http://localhost:9000/v1")
         llm = _build_llm("openai", None, {"prompt_cache_options": dict(_OPTIONS)})

@@ -4,7 +4,6 @@ only ever switches tracing off."""
 from __future__ import annotations
 
 from typing import Any
-from unittest.mock import patch
 
 import pytest
 from langchain_core.messages import AIMessage
@@ -56,18 +55,13 @@ async def test_fallback_handles_content_blocks_list() -> None:
     ]
     llm = _StubLLM(_ListContentMessage(blocks))
 
-    # ``tracing_context`` requires LangSmith plumbing we don't need in a
-    # unit test — patch it out.
-    with patch("langsmith.tracing_context") as ctx:
-        ctx.return_value.__enter__ = lambda self: None
-        ctx.return_value.__exit__ = lambda self, *a: None
-        result = await make_api_call(
-            llm,
-            system_prompt="sys",
-            user_prompt="user",
-            response_schema=_Schema,
-            max_parsing_retries=2,
-        )
+    result = await make_api_call(
+        llm,
+        system_prompt="sys",
+        user_prompt="user",
+        response_schema=_Schema,
+        max_parsing_retries=2,
+    )
 
     assert isinstance(result, _Schema)
     assert result.description == "A test memo."
@@ -81,17 +75,14 @@ async def test_fallback_still_rejects_truly_empty_list() -> None:
     ]
     llm = _StubLLM(_ListContentMessage(blocks))
 
-    with patch("langsmith.tracing_context") as ctx:
-        ctx.return_value.__enter__ = lambda self: None
-        ctx.return_value.__exit__ = lambda self, *a: None
-        with pytest.raises(ValueError) as exc_info:
-            await make_api_call(
-                llm,
-                system_prompt="sys",
-                user_prompt="user",
-                response_schema=_Schema,
-                max_parsing_retries=2,
-            )
+    with pytest.raises(ValueError) as exc_info:
+        await make_api_call(
+            llm,
+            system_prompt="sys",
+            user_prompt="user",
+            response_schema=_Schema,
+            max_parsing_retries=2,
+        )
 
     # The error should be about JSON extraction, not type rejection.
     assert "Response is not a string" not in str(exc_info.value)

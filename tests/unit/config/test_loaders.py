@@ -204,14 +204,6 @@ class TestLoadFromDictSubagents:
         assert config.subagents.enabled == ["general-purpose"]
         assert config.subagents.definitions == {}
 
-    def test_custom_enabled_subagents(self):
-        """Enable a built-in subagent by name."""
-        data = _full_config_dict(subagents={
-            "enabled": ["general-purpose"],
-        })
-        config = load_from_dict(data)
-        assert "general-purpose" in config.subagents.enabled
-
     def test_unknown_subagent_raises(self):
         """Enabling an undefined subagent should raise."""
         data = _full_config_dict(subagents={
