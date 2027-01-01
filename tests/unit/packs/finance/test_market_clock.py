@@ -24,7 +24,6 @@ from src.packs.finance.market_clock import (
     REGULAR_HOURS,
     MarketClock,
     derive_preferred_market,
-    get_market_calendar,
     market_status_line,
     sessions_closed_between,
 )
@@ -74,7 +73,7 @@ def et(year: int, month: int, day: int, hour: int, minute: int = 0) -> datetime:
     ],
 )
 def test_us_session_boundaries(moment, expected):
-    assert CLOCK.session_at("US", moment).name == expected
+    assert CLOCK.calendar("US").session_at(moment).name == expected
 
 
 def test_us_boundaries_agree_with_the_market_data_tool():
@@ -83,70 +82,51 @@ def test_us_boundaries_agree_with_the_market_data_tool():
 
     for hour, minute in [(3, 59), (4, 0), (9, 30), (15, 59), (16, 0), (20, 0)]:
         moment = et(2026, 9, 9, hour, minute)
-        assert CLOCK.session_at("US", moment).name == get_market_session(moment)[0]
+        assert CLOCK.calendar("US").session_at(moment).name == get_market_session(moment)[0]
 
 
-def test_us_session_transitions_name_the_phase_that_begins():
-    session = CLOCK.session_at("US", et(2026, 9, 9, 10, 0))
-    assert session.next_transition_at == et(2026, 9, 9, 16, 0)
-    assert session.next_transition_name == AFTER_HOURS
+def test_us_session_on_a_published_day_is_verified():
+    session = CLOCK.calendar("US").session_at(et(2026, 9, 9, 10, 0))
     assert session.is_trading_day is True
     assert session.calendar_known is True
-    assert session.market_tz == "America/New_York"
-
-
-def test_us_evening_rolls_to_the_next_morning():
-    session = CLOCK.session_at("US", et(2026, 9, 9, 21, 0))
-    assert session.name == CLOSED
-    assert session.next_transition_at == et(2026, 9, 10, 4, 0)
-    assert session.next_transition_name == PRE_MARKET
 
 
 def test_us_weekend_is_closed_and_opens_monday():
     # Saturday 2026-09-12.
-    session = CLOCK.session_at("US", et(2026, 9, 12, 12, 0))
+    session = CLOCK.calendar("US").session_at(et(2026, 9, 12, 12, 0))
     assert session.name == CLOSED
     assert session.is_trading_day is False
-    assert session.next_transition_at == et(2026, 9, 14, 4, 0)
-    assert CLOCK.next_open("US", et(2026, 9, 12, 12, 0)) == et(2026, 9, 14, 9, 30)
+    assert CLOCK.calendar("US").next_open(et(2026, 9, 12, 12, 0)) == et(2026, 9, 14, 9, 30)
 
 
 def test_us_listed_holiday_is_not_a_trading_day():
     # Thanksgiving 2026 is Thursday 2026-11-26; Friday the 27th trades.
-    session = CLOCK.session_at("US", et(2026, 11, 26, 11, 0))
+    session = CLOCK.calendar("US").session_at(et(2026, 11, 26, 11, 0))
     assert session.name == CLOSED
     assert session.is_trading_day is False
     assert session.calendar_known is True
-    assert CLOCK.next_open("US", et(2026, 11, 26, 11, 0)) == et(2026, 11, 27, 9, 30)
+    assert CLOCK.calendar("US").next_open(et(2026, 11, 26, 11, 0)) == et(2026, 11, 27, 9, 30)
 
 
 def test_us_early_close_shortens_the_session():
     """The day after Thanksgiving closes at 13:00 with after-hours to 17:00."""
-    assert CLOCK.session_at("US", et(2026, 11, 27, 12, 30)).name == REGULAR_HOURS
-    after = CLOCK.session_at("US", et(2026, 11, 27, 13, 30))
+    assert CLOCK.calendar("US").session_at(et(2026, 11, 27, 12, 30)).name == REGULAR_HOURS
+    after = CLOCK.calendar("US").session_at(et(2026, 11, 27, 13, 30))
     assert after.name == AFTER_HOURS
     assert after.calendar_known is True
-    noon = CLOCK.session_at("US", et(2026, 11, 27, 12, 0))
-    assert (noon.next_transition_at, noon.next_transition_name) == (
-        et(2026, 11, 27, 13, 0),
-        AFTER_HOURS,
-    )
-    late = CLOCK.session_at("US", et(2026, 11, 27, 16, 30))
-    assert (late.next_transition_at, late.next_transition_name) == (
-        et(2026, 11, 27, 17, 0),
-        CLOSED,
-    )
+    assert CLOCK.calendar("US").session_at(et(2026, 11, 27, 16, 59)).name == AFTER_HOURS
+    assert CLOCK.calendar("US").session_at(et(2026, 11, 27, 17, 0)).name == CLOSED
     assert (
         sessions_closed_between("US", et(2026, 11, 27, 12, 0), et(2026, 11, 27, 14, 0))
         == 1
     )
     # An ordinary day is untouched.
-    assert CLOCK.session_at("US", et(2026, 11, 30, 13, 30)).name == REGULAR_HOURS
+    assert CLOCK.calendar("US").session_at(et(2026, 11, 30, 13, 30)).name == REGULAR_HOURS
 
 
 def test_us_day_past_the_calendar_horizon_falls_back_to_weekdays():
     day = monday_past_horizon("XNYS")
-    session = CLOCK.session_at("US", et(day.year, day.month, day.day, 10, 0))
+    session = CLOCK.calendar("US").session_at(et(day.year, day.month, day.day, 10, 0))
     assert session.name == REGULAR_HOURS
     assert session.calendar_known is False
 
@@ -178,26 +158,8 @@ def test_us_day_past_the_calendar_horizon_falls_back_to_weekdays():
 def test_us_overnight_boundaries_agree_with_the_market_data_tool(moment, expected):
     from src.tools.market_data.utils import get_market_session
 
-    assert CLOCK.session_at("US", moment).name == expected
+    assert CLOCK.calendar("US").session_at(moment).name == expected
     assert get_market_session(moment)[0] == expected
-
-
-def test_us_dark_hour_turns_into_the_overnight_session():
-    dark = CLOCK.session_at("US", et(2026, 12, 7, 20, 30))
-    assert (dark.next_transition_at, dark.next_transition_name) == (
-        et(2026, 12, 7, 21, 0),
-        OVERNIGHT,
-    )
-    night = CLOCK.session_at("US", et(2026, 12, 7, 22, 0))
-    assert (night.next_transition_at, night.next_transition_name) == (
-        et(2026, 12, 8, 4, 0),
-        PRE_MARKET,
-    )
-    friday = CLOCK.session_at("US", et(2026, 12, 11, 22, 0))
-    assert (friday.next_transition_at, friday.next_transition_name) == (
-        et(2026, 12, 13, 21, 0),
-        OVERNIGHT,
-    )
 
 
 @pytest.mark.parametrize(
@@ -226,7 +188,7 @@ def test_describe_counts_down_to_the_regular_open_overnight():
 def test_us_sunday_evening_past_the_horizon_is_overnight():
     monday = monday_past_horizon("XNYS")
     sunday = monday - timedelta(days=1)
-    session = CLOCK.session_at("US", et(sunday.year, sunday.month, sunday.day, 22, 0))
+    session = CLOCK.calendar("US").session_at(et(sunday.year, sunday.month, sunday.day, 22, 0))
     assert (session.name, session.calendar_known) == (OVERNIGHT, False)
 
 
@@ -243,13 +205,11 @@ def test_an_overnight_session_closes_no_session():
 def test_cn_lunch_break_is_closed_and_reopens_at_one():
     # Wednesday 2026-09-09, 12:00 in Shanghai: between the two sessions.
     lunch = datetime(2026, 9, 9, 12, 0, tzinfo=SHANGHAI)
-    session = CLOCK.session_at("CN", lunch)
+    session = CLOCK.calendar("CN").session_at(lunch)
     assert session.name == CLOSED
     assert session.is_trading_day is True
-    assert session.next_transition_at == datetime(2026, 9, 9, 13, 0, tzinfo=SHANGHAI)
-    assert session.next_transition_name == REGULAR_HOURS
     assert session.calendar_known is True
-    assert session.market_tz == "Asia/Shanghai"
+    assert CLOCK.calendar("CN").next_open(lunch) == datetime(2026, 9, 9, 13, 0, tzinfo=SHANGHAI)
 
 
 @pytest.mark.parametrize(
@@ -263,29 +223,28 @@ def test_cn_lunch_break_is_closed_and_reopens_at_one():
     ],
 )
 def test_cn_session_boundaries(moment, expected):
-    assert CLOCK.session_at("CN", moment).name == expected
+    assert CLOCK.calendar("CN").session_at(moment).name == expected
 
 
 def test_hk_afternoon_session_and_close():
     trading = datetime(2026, 9, 9, 14, 0, tzinfo=HONG_KONG)
-    session = CLOCK.session_at("HK", trading)
+    session = CLOCK.calendar("HK").session_at(trading)
     assert session.name == REGULAR_HOURS
-    assert session.next_transition_at == datetime(2026, 9, 9, 16, 0, tzinfo=HONG_KONG)
     assert session.calendar_known is True
-    assert session.market_tz == "Asia/Hong_Kong"
 
     noon = datetime(2026, 9, 9, 12, 30, tzinfo=HONG_KONG)
-    assert CLOCK.session_at("HK", noon).name == CLOSED
+    assert CLOCK.calendar("HK").session_at(noon).name == CLOSED
+    assert CLOCK.calendar("HK").next_open(noon) == datetime(2026, 9, 9, 13, 0, tzinfo=HONG_KONG)
 
 
 def test_cn_national_day_break_is_a_holiday_closure():
     # Golden Week 2026: the mainland is shut from Thursday 10-01 through 10-07.
-    session = CLOCK.session_at("CN", datetime(2026, 10, 1, 10, 0, tzinfo=SHANGHAI))
+    session = CLOCK.calendar("CN").session_at(datetime(2026, 10, 1, 10, 0, tzinfo=SHANGHAI))
     assert session.name == CLOSED
     assert session.is_trading_day is False
     assert session.calendar_known is True
-    assert CLOCK.next_open(
-        "CN", datetime(2026, 10, 1, 10, 0, tzinfo=SHANGHAI)
+    assert CLOCK.calendar("CN").next_open(
+        datetime(2026, 10, 1, 10, 0, tzinfo=SHANGHAI)
     ) == datetime(2026, 10, 8, 9, 30, tzinfo=SHANGHAI)
     assert CLOCK.describe(
         "CN", datetime(2026, 10, 1, 10, 0, tzinfo=SHANGHAI)
@@ -302,14 +261,14 @@ def test_cn_national_day_break_is_a_holiday_closure():
 
 
 def test_hk_national_day_is_a_holiday_closure():
-    session = CLOCK.session_at("HK", datetime(2026, 10, 1, 10, 0, tzinfo=HONG_KONG))
+    session = CLOCK.calendar("HK").session_at(datetime(2026, 10, 1, 10, 0, tzinfo=HONG_KONG))
     assert (session.name, session.is_trading_day, session.calendar_known) == (
         CLOSED,
         False,
         True,
     )
-    assert CLOCK.next_open(
-        "HK", datetime(2026, 10, 1, 10, 0, tzinfo=HONG_KONG)
+    assert CLOCK.calendar("HK").next_open(
+        datetime(2026, 10, 1, 10, 0, tzinfo=HONG_KONG)
     ) == datetime(2026, 10, 2, 9, 30, tzinfo=HONG_KONG)
 
 
@@ -345,7 +304,7 @@ def test_a_next_open_past_the_horizon_is_unverified(monkeypatch):
     )
     clock = MarketClock({"CN": calendar})
     last_close = datetime(2026, 9, 9, 16, 0, tzinfo=SHANGHAI)
-    assert clock.session_at("CN", last_close).calendar_known is True
+    assert clock.calendar("CN").session_at(last_close).calendar_known is True
     assert clock.describe("CN", last_close) == (
         "CN: closed, next open in 17h 30m (Thu 09:30 CST), holidays unverified"
     )
@@ -383,9 +342,8 @@ def test_a_calendar_that_cannot_build_demotes_to_the_weekday_table(monkeypatch, 
 
 
 def test_unknown_market_yields_none_and_never_raises():
-    assert get_market_calendar("JP") is None
-    assert get_market_calendar(None) is None
-    assert CLOCK.session_at("JP", et(2026, 9, 9, 10, 0)) is None
+    assert CLOCK.calendar("JP") is None
+    assert CLOCK.calendar(None) is None
     assert CLOCK.describe("JP", et(2026, 9, 9, 10, 0)) is None
     assert (
         sessions_closed_between("JP", et(2026, 9, 8, 10, 0), et(2026, 9, 9, 10, 0)) == 0
@@ -393,7 +351,7 @@ def test_unknown_market_yields_none_and_never_raises():
 
 
 def test_market_code_is_case_and_space_insensitive():
-    assert CLOCK.session_at(" us ", et(2026, 9, 9, 10, 0)).name == REGULAR_HOURS
+    assert CLOCK.calendar(" us ").session_at(et(2026, 9, 9, 10, 0)).name == REGULAR_HOURS
 
 
 # ---------------------------------------------------------------------------
@@ -596,7 +554,7 @@ def test_elapsed_summary_pairs_the_gap_with_the_session_count():
 def test_spring_forward_weekend_is_an_hour_short():
     """US DST starts Sunday 2026-03-08: the Friday-to-Monday gap loses an hour."""
     friday_close = datetime(2026, 3, 6, 16, 30, tzinfo=ET)
-    monday_open = CLOCK.next_open("US", friday_close)
+    monday_open = CLOCK.calendar("US").next_open(friday_close)
     assert monday_open == datetime(2026, 3, 9, 9, 30, tzinfo=ET)
     assert monday_open.utcoffset() == timedelta(hours=-4)
     assert friday_close.utcoffset() == timedelta(hours=-5)
@@ -607,7 +565,7 @@ def test_spring_forward_weekend_is_an_hour_short():
 def test_fall_back_weekend_is_an_hour_long():
     """US DST ends Sunday 2026-11-01: the same weekend gains an hour."""
     friday_close = datetime(2026, 10, 30, 16, 30, tzinfo=ET)
-    monday_open = CLOCK.next_open("US", friday_close)
+    monday_open = CLOCK.calendar("US").next_open(friday_close)
     assert monday_open == datetime(2026, 11, 2, 9, 30, tzinfo=ET)
     assert monday_open.utcoffset() == timedelta(hours=-5)
     assert format_elapsed(friday_close, monday_open) == "2d 18h"
@@ -626,7 +584,7 @@ def test_sessions_are_counted_once_across_a_dst_change():
 
 
 def test_session_boundaries_hold_on_both_sides_of_a_dst_change():
-    calendar = get_market_calendar("US")
+    calendar = CLOCK.calendar("US")
     assert calendar.regular_close(date(2026, 3, 6)).utcoffset() == timedelta(hours=-5)
     assert calendar.regular_close(date(2026, 3, 9)).utcoffset() == timedelta(hours=-4)
     for day in (date(2026, 3, 6), date(2026, 3, 9)):

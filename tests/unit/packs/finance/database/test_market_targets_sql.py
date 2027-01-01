@@ -1,13 +1,13 @@
 """The statements that give a market-watch target its identity. A target is
 on a listing, the symbol in its market: HSI the US ticker and HSI the Hang
 Seng are both stored as HSI, so a statement matching the symbol alone would
-replace or cancel the other one."""
+cancel the other one."""
 
 from __future__ import annotations
 
 import re
 from contextlib import asynccontextmanager
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from unittest.mock import patch
 
 import pytest
@@ -29,24 +29,6 @@ def cursor(mock_connection, mock_cursor):
 
 def _sql(call) -> str:
     return re.sub(r"\s+", " ", call.args[0])
-
-
-@pytest.mark.asyncio
-async def test_arming_replaces_the_same_kind_on_its_own_listing_only(cursor):
-    cursor.fetchone.side_effect = [{"n": 0}, {"target_id": "t-1", "value": 21000}]
-    now = datetime.now(timezone.utc)
-
-    await market_targets.arm_target(
-        thread_id=_THREAD, user_id="u-1", symbol="HSI", market="index", kind="above",
-        value=21000.0, pct_from=None, armed_price=None,
-        expires_at=now + timedelta(hours=6), warn_at=now + timedelta(hours=5), max_armed=10,
-    )
-
-    replace = next(
-        c for c in cursor.execute.call_args_list if "SET status = 'cancelled'" in c.args[0]
-    )
-    assert "AND symbol = %s AND market = %s AND kind = %s" in _sql(replace)
-    assert replace.args[1] == (_THREAD, "HSI", "index", "above")
 
 
 @pytest.mark.asyncio

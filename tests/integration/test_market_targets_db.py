@@ -2,8 +2,8 @@
 
 A target is on a listing, the symbol in its market: HSI the US ticker and HSI
 the Hang Seng are both stored as HSI. Only the database shows that the armed
-kind's unique index and arm_target's replace agree on that, so arming one
-listing never cancels the other, or fails on it.
+kind's unique index holds both, and that a cancel reaches only the listing it
+names.
 """
 
 from __future__ import annotations
@@ -14,6 +14,8 @@ from types import SimpleNamespace
 
 import pytest
 import pytest_asyncio
+
+from tests.integration.market_target_rows import seed_target
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio(loop_scope="session")]
 
@@ -57,50 +59,16 @@ async def thread(patched_get_db_connection, test_db_pool):
             await conn.execute("DELETE FROM users WHERE user_id = %s", (user_id,))
 
 
-async def _arm(thread, market: str, value: float):
-    from src.packs.finance.database.market_targets import arm_target
-
-    now = datetime.now(timezone.utc)
-    return await arm_target(
-        thread_id=thread.id, user_id=thread.user_id, symbol="HSI", market=market,
-        kind="above", value=value, pct_from=None, armed_price=None,
-        expires_at=now + timedelta(hours=6), warn_at=now + timedelta(hours=5), max_armed=10,
-    )
-
-
-async def test_one_kind_on_both_listings_of_a_symbol_stays_armed(thread):
-    await _arm(thread, "stock", 13.0)
-    await _arm(thread, "index", 21000.0)
-    assert await thread.armed() == [("index", 21000.0), ("stock", 13.0)]
-
-    # Setting the kind again replaces it on its own listing only.
-    await _arm(thread, "stock", 14.0)
-    assert await thread.armed() == [("index", 21000.0), ("stock", 14.0)]
-
-
 async def test_a_cancel_by_listing_leaves_the_other_listing_armed(thread):
     from src.packs.finance.database.market_targets import cancel_targets
 
-    await _arm(thread, "stock", 13.0)
-    await _arm(thread, "index", 21000.0)
+    await seed_target(thread, "HSI", value=13.0)
+    await seed_target(thread, "HSI", market="index", value=21000.0)
 
     cancelled = await cancel_targets(thread.id, listings=[("HSI", "index")])
 
     assert [r["market"] for r in cancelled] == ["index"]
     assert await thread.armed() == [("stock", 13.0)]
-
-
-async def _arm_on(thread, symbol: str, *, expires_in: timedelta = timedelta(hours=6)):
-    from src.packs.finance.database.market_targets import arm_target
-
-    now = datetime.now(timezone.utc)
-    row = await arm_target(
-        thread_id=thread.id, user_id=thread.user_id, symbol=symbol, market="stock",
-        kind="above", value=10.0, pct_from=None, armed_price=None,
-        expires_at=now + expires_in, warn_at=now + expires_in - timedelta(minutes=30),
-        max_armed=10,
-    )
-    return row["target_id"]
 
 
 async def _hit_jobs(test_db_pool, thread_id: str) -> dict:
@@ -128,7 +96,7 @@ async def test_two_workers_claiming_the_same_hits_each_win_a_target_once(thread,
     symbols = ["AAA", "BBB", "CCC", "DDD", "EEE"]
     rounds = 3
     for _ in range(rounds):
-        ids = [await _arm_on(thread, symbol) for symbol in symbols]
+        ids = [await seed_target(thread, symbol) for symbol in symbols]
 
         # Both claims queue on rows held elsewhere, so they contend when it
         # lets go instead of running one after the other.
@@ -161,9 +129,9 @@ async def test_two_workers_claiming_the_same_hits_each_win_a_target_once(thread,
 async def test_a_claim_skips_a_target_no_longer_armed(thread, test_db_pool):
     from src.packs.finance.database.market_targets import cancel_targets, fire_targets
 
-    armed = await _arm_on(thread, "AAA")
-    cancelled = await _arm_on(thread, "BBB")
-    lapsed = await _arm_on(thread, "CCC", expires_in=timedelta(minutes=-1))
+    armed = await seed_target(thread, "AAA")
+    cancelled = await seed_target(thread, "BBB")
+    lapsed = await seed_target(thread, "CCC", expires_in=timedelta(minutes=-1))
     await cancel_targets(thread.id, target_id=cancelled)
     printed = datetime.now(timezone.utc) - timedelta(minutes=15)
 
@@ -180,8 +148,8 @@ async def test_a_claim_skips_a_target_no_longer_armed(thread, test_db_pool):
 async def test_a_thread_reload_reads_that_threads_armed_targets_only(thread):
     from src.packs.finance.database.market_targets import cancel_targets, list_armed_targets
 
-    armed = await _arm_on(thread, "AAA")
-    cancelled = await _arm_on(thread, "BBB")
+    armed = await seed_target(thread, "AAA")
+    cancelled = await seed_target(thread, "BBB")
     await cancel_targets(thread.id, target_id=cancelled)
 
     assert [r["target_id"] for r in await list_armed_targets(thread_ids=[thread.id])] == [armed]
@@ -208,8 +176,8 @@ async def test_a_workspace_cancel_ends_its_threads_targets_and_no_others(thread,
         conversation_thread_id=elsewhere.id, workspace_id=other_id, current_status="completed"
     )
     try:
-        here = [await _arm_on(thread, "AAA"), await _arm_on(sibling, "BBB")]
-        kept = await _arm_on(elsewhere, "CCC")
+        here = [await seed_target(thread, "AAA"), await seed_target(sibling, "BBB")]
+        kept = await seed_target(elsewhere, "CCC")
 
         cancelled = await cancel_workspace_targets(thread.workspace_id)
 

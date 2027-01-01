@@ -140,16 +140,7 @@ def unknown_currency_message(symbol: str) -> str:
 
 
 async def get_user_portfolio(user_id: str, conn: Any = None) -> List[Dict[str, Any]]:
-    """
-    Get all portfolio holdings for a user.
-
-    Args:
-        user_id: User ID
-        conn: A connection whose transaction the read joins
-
-    Returns:
-        List of portfolio holding dicts
-    """
+    """All of a user's holdings, newest first; *conn* is a connection whose transaction the read joins."""
     async with get_db_connection(conn) as conn:
         async with conn.cursor(row_factory=dict_row) as cur:
             await cur.execute("""
@@ -170,16 +161,7 @@ async def get_portfolio_holding(
     user_portfolio_id: str,
     user_id: str
 ) -> Optional[Dict[str, Any]]:
-    """
-    Get a single portfolio holding by ID.
-
-    Args:
-        user_portfolio_id: Portfolio holding ID
-        user_id: User ID (for ownership verification)
-
-    Returns:
-        Portfolio holding dict or None if not found
-    """
+    """A holding of the user's by ID, or None."""
     async with get_db_connection() as conn:
         async with conn.cursor(row_factory=dict_row) as cur:
             await cur.execute("""
@@ -211,21 +193,6 @@ async def update_portfolio_holding(
     Update a portfolio holding.
 
     Only updates fields that are provided (not None).
-
-    Args:
-        user_portfolio_id: Portfolio holding ID
-        user_id: User ID (for ownership verification)
-        name: New name
-        quantity: New quantity
-        average_cost: New average cost
-        currency: New currency
-        account_name: New account name
-        notes: New notes
-        metadata: New metadata
-        first_purchased_at: New first purchase date
-
-    Returns:
-        Updated portfolio holding dict or None if not found
 
     Raises:
         HoldingCurrencyMismatch: ``currency`` is a pence code without an
@@ -392,12 +359,8 @@ async def upsert_portfolio_holding(
                             existing_qty * existing_cost + quantity * average_cost,
                             total_qty,
                         )
-                    elif average_cost is not None:
-                        merged_avg_cost = average_cost
-                    elif existing_cost is not None:
-                        merged_avg_cost = existing_cost
                     else:
-                        merged_avg_cost = None
+                        merged_avg_cost = average_cost if average_cost is not None else existing_cost
 
                     # Keep the earlier first_purchased_at
                     existing_date = existing["first_purchased_at"]
@@ -476,16 +439,7 @@ async def upsert_portfolio_holding(
 
 
 async def delete_portfolio_holding(user_portfolio_id: str, user_id: str) -> bool:
-    """
-    Delete a portfolio holding.
-
-    Args:
-        user_portfolio_id: Portfolio holding ID
-        user_id: User ID (for ownership verification)
-
-    Returns:
-        True if holding was deleted, False if not found
-    """
+    """Delete a holding of the user's; whether there was one."""
     async with get_db_connection() as conn, conn.transaction():
         async with conn.cursor() as cur:
             await lock_user_profile(cur, user_id)

@@ -61,10 +61,6 @@ def _row_phrase(row: Mapping[str, Any], ref: Optional[InstrumentRef]) -> str:
     return price_phrase(row.get("price_kind"), as_float(row.get("price_value")), armed, ref)
 
 
-def _price_what(row: Mapping[str, Any]) -> str:
-    return f"{shown_symbol(row) or row.get('symbol')} {_row_phrase(row, listing_ref(row))}"
-
-
 def _venue_when(ref: Optional[InstrumentRef], at: datetime, user_zone: Zone) -> str:
     """The time on the venue's clock, with the user's reading when it differs."""
     zone = venue_zone(ref, at)
@@ -73,9 +69,12 @@ def _venue_when(ref: Optional[InstrumentRef], at: datetime, user_zone: Zone) -> 
     return f"{text} ({user})" if user else text
 
 
-def _price_body(
-    row: Mapping[str, Any], user_tz: str, last: Optional[float], level: Optional[float]
-) -> str:
+def price_body(row: Mapping[str, Any], now: datetime, user_tz: str, reading: Any) -> str:
+    """``reading`` is a % trigger's latest price and the price it fires at
+    (``PriceReading``), which turn "up 3%" into a distance the agent can
+    sanity-check; None when none was read."""
+    last = getattr(reading, "last", None)
+    level = getattr(reading, "level", None)
     ref = listing_ref(row)
     expires = as_datetime(row.get("expires_at"))
     lapses = _venue_when(ref, expires, user_zone_of(user_tz)) if expires else "soon"
@@ -94,17 +93,8 @@ def _price_body(
     return f"{symbol} {phrase}; lapses {lapses}"
 
 
-def price_body(row: Mapping[str, Any], now: datetime, user_tz: str, reading: Any) -> str:
-    """``reading`` is a % trigger's latest price and the price it fires at
-    (``PriceReading``), which turn "up 3%" into a distance the agent can
-    sanity-check; None when none was read."""
-    last = getattr(reading, "last", None)
-    level = getattr(reading, "level", None)
-    return _price_body(row, user_tz, last, level)
-
-
 def price_what(row: Mapping[str, Any], user_tz: str, parens: bool) -> str:
-    return _price_what(row)
+    return f"{shown_symbol(row) or row.get('symbol')} {_row_phrase(row, listing_ref(row))}"
 
 
 def price_zone(row: Mapping[str, Any], at: datetime) -> Zone:

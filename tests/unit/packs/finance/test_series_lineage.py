@@ -16,7 +16,7 @@ from src.packs.finance.series_lineage import (
     basis_record,
     decide,
     hold_record,
-    read_lineage,
+    read_series,
 )
 from tests.unit.server.services.test_series_cache_core import _DAYS, _FakeCache, _bar
 
@@ -248,13 +248,13 @@ def test_a_written_decision_states_what_its_newest_part_states():
 async def test_a_lineage_record_this_build_cannot_read_is_unknown():
     cache = _FakeCache()
     key = "ohlcv:AAPL.XNAS:ohlcv-1d"
-    assert await read_lineage(cache, key) == Lineage(0, None)
+    assert (await read_series(cache, key))[1] == Lineage(0, None)
     cache.store[f"series-gen:{key}"] = 3
     cache.store[f"series-basis:{key}"] = basis_record(_on(scope="venue"))
-    lineage = await read_lineage(cache, key)
+    lineage = (await read_series(cache, key))[1]
     assert lineage.generation == 3 and basis_record(lineage.last) == basis_record(_on(scope="venue"))
     cache.store[f"series-basis:{key}"] = {**basis_record(_on()), "feed_scope": "dark_pool"}
-    assert await read_lineage(cache, key) == Lineage(3, None, unknown=True)
+    assert (await read_series(cache, key))[1] == Lineage(3, None, unknown=True)
 
 
 def test_a_hold_names_the_generation_and_the_disputed_basis():

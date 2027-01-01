@@ -12,7 +12,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import datetime
 from decimal import Decimal
 from typing import Any
 from uuid import uuid4
@@ -87,20 +87,17 @@ async def count_portfolio_for_user(user_id: str) -> int:
             return int(count)
 
 
+def _iso_day(value: datetime | None) -> str | None:
+    """A TIMESTAMPTZ column as YYYY-MM-DD, so the agent-visible form matches
+    the README and round-trips cleanly without phantom diffs from Postgres
+    canonicalizing a bare date back to a midnight datetime."""
+    return value.date().isoformat() if value is not None else None
+
+
 def serialize_portfolio(rows: list[dict[str, Any]]) -> dict[str, Any]:
     """DB rows → JSON-ready dict (numbers as strings to preserve Decimal precision)."""
     holdings: list[dict[str, Any]] = []
     for row in rows:
-        first_purchased = row.get("first_purchased_at")
-        # DB column is TIMESTAMPTZ; emit YYYY-MM-DD so the agent-visible form
-        # matches the README and round-trips cleanly without phantom diffs from
-        # Postgres canonicalizing a bare date back to a midnight datetime.
-        if isinstance(first_purchased, datetime):
-            first_purchased_iso = first_purchased.date().isoformat()
-        elif isinstance(first_purchased, date):
-            first_purchased_iso = first_purchased.isoformat()
-        else:
-            first_purchased_iso = None
         holdings.append(
             {
                 "symbol": row["symbol"],
@@ -112,7 +109,7 @@ def serialize_portfolio(rows: list[dict[str, Any]]) -> dict[str, Any]:
                 "currency": row.get("currency"),
                 "account_name": row.get("account_name"),
                 "notes": row.get("notes"),
-                "first_purchased_at": first_purchased_iso,
+                "first_purchased_at": _iso_day(row.get("first_purchased_at")),
             }
         )
     return stamp_version({"holdings": holdings})
@@ -271,15 +268,7 @@ def _portfolio_row_differs(existing: dict[str, Any], proposed: dict[str, Any]) -
     # Compare on the date component only — serialize_portfolio emits YYYY-MM-DD,
     # so a TIMESTAMPTZ existing value at any wall-clock time on the same day is
     # not a diff from the agent's perspective.
-    proposed_date = proposed.get("first_purchased_at")
-    existing_date = existing.get("first_purchased_at")
-    if isinstance(existing_date, datetime):
-        existing_iso = existing_date.date().isoformat()
-    elif isinstance(existing_date, date):
-        existing_iso = existing_date.isoformat()
-    else:
-        existing_iso = existing_date
-    if (existing_iso or None) != (proposed_date or None):
+    if _iso_day(existing.get("first_purchased_at")) != (proposed.get("first_purchased_at") or None):
         return True
     return False
 
@@ -304,7 +293,7 @@ async def write_portfolio_diff(cur: Any, diff: PortfolioDiff, user_id: str) -> N
             """,
             [
                 (
-                    row.get("id") or str(uuid4()),
+                    str(uuid4()),
                     user_id, row["symbol"], row["instrument_type"],
                     row.get("exchange"), row.get("name"), row["quantity"],
                     row.get("average_cost"), row.get("average_cost"), row["currency"],
@@ -697,7 +686,6 @@ async def write_watchlist_diff(cur: Any, diff: WatchlistDiff, user_id: str) -> N
             ],
         )
 
-    # Item inserts (honor agent-provided id if any, else generate)
     if diff.item_inserts:
         await cur.executemany(
             """
@@ -710,7 +698,7 @@ async def write_watchlist_diff(cur: Any, diff: WatchlistDiff, user_id: str) -> N
             """,
             [
                 (
-                    item.get("id") or str(uuid4()),
+                    str(uuid4()),
                     item["watchlist_id"], user_id, item["symbol"], item["instrument_type"],
                     item.get("exchange"), item.get("name"), item.get("notes"),
                     Json(item.get("alert_settings") or {}),

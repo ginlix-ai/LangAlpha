@@ -45,9 +45,9 @@ REGULAR_HOURS = "REGULAR_HOURS"
 AFTER_HOURS = "AFTER_HOURS"
 CLOSED = "CLOSED"
 
-# How far ahead a transition search walks before giving up. The longest gap a
-# covered calendar has is a week-long national break plus its weekends (CN
-# Spring Festival, Golden Week).
+# How far ahead the search for the next open walks before giving up. The
+# longest gap a covered calendar has is a week-long national break plus its
+# weekends (CN Spring Festival, Golden Week).
 _LOOKAHEAD_DAYS = 14
 
 # Day-by-day scan ceiling for :meth:`TableCalendar.trading_days_between`, so a
@@ -63,25 +63,18 @@ _SESSION_LABELS = {
 }
 
 # The envelope's phases over the protocol's. A lunch break reads as closed:
-# nothing trades, and the next transition is the afternoon open.
+# nothing trades, and the next open is the afternoon's.
 _PHASE_NAMES = SESSION_NAMES
 
 
 @dataclass(frozen=True, slots=True)
 class MarketSession:
-    """One market's session state at one instant.
-
-    ``next_transition_name`` is the phase that *begins* at
-    ``next_transition_at``, not the one being left.
-    """
+    """One market's session state at one instant."""
 
     market: str
     name: str
     is_trading_day: bool
-    next_transition_at: datetime | None
-    next_transition_name: str | None
     calendar_known: bool
-    market_tz: str
 
 
 class TableCalendar:
@@ -106,7 +99,6 @@ class TableCalendar:
         windows: Iterable[tuple[time, time, str]],
     ) -> None:
         self.market = market
-        self.tz_name = tz_name
         self.tz = ZoneInfo(tz_name)
         self.tz_label = tz_label
         self.windows = tuple(windows)
@@ -168,25 +160,17 @@ class TableCalendar:
         for offset in range(_LOOKAHEAD_DAYS):
             yield from self._day_edges(start_day + timedelta(days=offset), after)
 
-    def next_transition(self, now: datetime) -> tuple[datetime, str] | None:
-        current = self.phase_at(now)
-        return next(((t, p) for t, p in self._edges_after(now) if p != current), None)
-
     def next_open(self, now: datetime) -> datetime | None:
         """Start of the next regular session strictly after ``now``."""
         return next((t for t, p in self._edges_after(now) if p == REGULAR_HOURS), None)
 
     def session_at(self, now: datetime) -> MarketSession:
         local_day = now.astimezone(self.tz).date()
-        transition = self.next_transition(now)
         return MarketSession(
             market=self.market,
             name=self.phase_at(now),
             is_trading_day=self.is_trading_day(local_day),
-            next_transition_at=transition[0] if transition else None,
-            next_transition_name=transition[1] if transition else None,
             calendar_known=self.calendar_known(local_day),
-            market_tz=self.tz_name,
         )
 
 
@@ -322,32 +306,17 @@ MARKET_CALENDARS: dict[str, TableCalendar] = {
 }
 
 
-def get_market_calendar(market: str | None) -> TableCalendar | None:
-    """Calendar for a market code, or None for an unknown or missing one."""
-    if not isinstance(market, str):
-        return None
-    return MARKET_CALENDARS.get(market.strip().upper())
-
-
 class MarketClock:
-    """Session and transition answers across the registered markets."""
+    """The registered markets' calendars, and the line that describes one."""
 
     def __init__(self, calendars: Mapping[str, TableCalendar] | None = None) -> None:
         self._calendars = dict(MARKET_CALENDARS if calendars is None else calendars)
 
     def calendar(self, market: str | None) -> TableCalendar | None:
+        """Calendar for a market code, or None for an unknown or missing one."""
         if not isinstance(market, str):
             return None
         return self._calendars.get(market.strip().upper())
-
-    def session_at(self, market: str | None, now: datetime) -> MarketSession | None:
-        """Session state for ``market`` at ``now``; None for an unknown market."""
-        calendar = self.calendar(market)
-        return None if calendar is None else calendar.session_at(now)
-
-    def next_open(self, market: str | None, now: datetime) -> datetime | None:
-        calendar = self.calendar(market)
-        return None if calendar is None else calendar.next_open(now)
 
     def describe(
         self,
@@ -503,7 +472,7 @@ def sessions_closed_between(market: str | None, start: datetime, end: datetime) 
     looked" tells the model its prices are stale in a way an hour count cannot.
     Zero for an unknown market or a non-positive interval.
     """
-    calendar = get_market_calendar(market)
+    calendar = MARKET_CLOCK.calendar(market)
     if (
         calendar is None
         or not isinstance(start, datetime)

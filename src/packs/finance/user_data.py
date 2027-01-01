@@ -17,15 +17,12 @@ class FinanceUserData:
         """A stock watched or held. Every watchlist is read, then the
         portfolio, whatever the first answers."""
         watchlists = await watchlist_db.get_user_watchlists(user_id)
-        total_items = 0
-        for wl in watchlists or []:
-            items = await watchlist_db.get_watchlist_items(wl["watchlist_id"], user_id)
-            total_items += len(items or [])
-        has_watchlist_stock = total_items > 0
-
+        watched = False
+        for wl in watchlists:
+            if await watchlist_db.get_watchlist_items(wl["watchlist_id"], user_id):
+                watched = True
         holdings = await portfolio_db.get_user_portfolio(user_id)
-        has_portfolio_stock = len(holdings or []) > 0
-        return has_watchlist_stock or has_portfolio_stock
+        return watched or bool(holdings)
 
     async def activity(self, user_id: str) -> str:
         # Here, so onboarding's check never loads the block's rendering.

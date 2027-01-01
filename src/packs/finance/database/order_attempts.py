@@ -790,7 +790,7 @@ _THREAD_DELETED = {
 }
 
 
-async def refuse_attempts_on_thread_delete(thread_id: str, *, conn=None) -> list[str]:
+async def refuse_attempts_on_thread_delete(thread_id: str, *, conn) -> list[str]:
     """Refuse the orders a deleted thread still held for a verdict or a call.
 
     With the thread gone no card can answer a proposal and no run can spend an
@@ -799,28 +799,21 @@ async def refuse_attempts_on_thread_delete(thread_id: str, *, conn=None) -> list
     admitted between this and the delete.
     """
 
-    async def _execute(conn) -> list[str]:
-        async with conn.cursor(row_factory=dict_row) as cur:
-            await cur.execute(
-                """
-                UPDATE order_attempts
-                   SET status = 'refused',
-                       failure = %s,
-                       decided_at = COALESCE(decided_at, NOW()),
-                       completed_at = NOW(),
-                       updated_at = NOW()
-                 WHERE thread_id = %s AND status IN ('proposed', 'approved')
-                RETURNING attempt_id
-                """,
-                (SafeJson(_THREAD_DELETED), thread_id),
-            )
-            return [str(row["attempt_id"]) for row in await cur.fetchall()]
-
-    if conn is not None:
-        refused = await _execute(conn)
-    else:
-        async with get_db_connection() as own:
-            refused = await _execute(own)
+    async with conn.cursor(row_factory=dict_row) as cur:
+        await cur.execute(
+            """
+            UPDATE order_attempts
+               SET status = 'refused',
+                   failure = %s,
+                   decided_at = COALESCE(decided_at, NOW()),
+                   completed_at = NOW(),
+                   updated_at = NOW()
+             WHERE thread_id = %s AND status IN ('proposed', 'approved')
+            RETURNING attempt_id
+            """,
+            (SafeJson(_THREAD_DELETED), thread_id),
+        )
+        refused = [str(row["attempt_id"]) for row in await cur.fetchall()]
     if refused:
         logger.info(
             "[ORDERS] thread=%s: deleted, refused attempts %s", thread_id, refused
