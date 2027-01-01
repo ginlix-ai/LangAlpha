@@ -405,11 +405,6 @@ class DirectMCPBinding:
         or fail per call with the same reason, and the rest of the toolset is
         unaffected.
         """
-        if not self._clients:
-            async with aclosing(stream):
-                async for event in stream:
-                    yield event
-            return
         async with AsyncExitStack() as stack:
 
             async def _open(server: str, client: Any) -> None:

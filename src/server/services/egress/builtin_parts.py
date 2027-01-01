@@ -488,6 +488,9 @@ class _Registry:
     owners: Mapping[str, str]
 
 
+# Keyed on the parts' factories, running and not, so a test that runs other
+# packs reads its own words and nothing has to be reset.
+@lru_cache(maxsize=32)
 def _build(
     declared: packs.Declared, what: str, check: Callable[[str, Any], str | None]
 ) -> _Registry:
@@ -522,7 +525,7 @@ def registry() -> _Registry:
     """The credential kinds of every part on disk. Read where a process puts
     its parts together (``src.server.builtin.check_clashes``), so a clash
     stops it before any config names a word."""
-    return _registry(packs.declared("credential_kinds"))
+    return _build(packs.declared("credential_kinds"), "credential kind", _kind_refusal)
 
 
 def _kind_refusal(word: str, kind: Any) -> str | None:
@@ -556,17 +559,10 @@ def _kind_refusal(word: str, kind: Any) -> str | None:
     return None
 
 
-@lru_cache(maxsize=8)
-def _registry(declared: packs.Declared) -> _Registry:
-    # Keyed on the parts' factories, running and not, so a test that runs
-    # other packs reads its own kinds and nothing has to be reset.
-    return _build(declared, "credential kind", _kind_refusal)
-
-
 def source_registry() -> _Registry:
     """The argument sources of every part on disk, read where ``registry``
     is."""
-    return _source_registry(packs.declared("argument_sources"))
+    return _build(packs.declared("argument_sources"), "argument source", _source_refusal)
 
 
 def _source_refusal(word: str, source: Any) -> str | None:
@@ -588,15 +584,10 @@ def _source_refusal(word: str, source: Any) -> str | None:
     return None
 
 
-@lru_cache(maxsize=8)
-def _source_registry(declared: packs.Declared) -> _Registry:
-    return _build(declared, "argument source", _source_refusal)
-
-
 def audience_registry() -> _Registry:
     """The audience sources of every part on disk, read where ``registry``
     is."""
-    return _audience_registry(packs.declared("audience_sources"))
+    return _build(packs.declared("audience_sources"), "audience source", _audience_refusal)
 
 
 def _audience_refusal(word: str, source: Any) -> str | None:
@@ -608,14 +599,9 @@ def _audience_refusal(word: str, source: Any) -> str | None:
     return None
 
 
-@lru_cache(maxsize=8)
-def _audience_registry(declared: packs.Declared) -> _Registry:
-    return _build(declared, "audience source", _audience_refusal)
-
-
 def value_registry() -> _Registry:
     """The caller values of every part on disk, read where ``registry`` is."""
-    return _value_registry(packs.declared("caller_values"))
+    return _build(packs.declared("caller_values"), "caller value", _value_refusal)
 
 
 def _value_refusal(word: str, value: Any) -> str | None:
@@ -625,11 +611,6 @@ def _value_refusal(word: str, value: Any) -> str | None:
     if shape is not None:
         return f" with {shape}"
     return None
-
-
-@lru_cache(maxsize=8)
-def _value_registry(declared: packs.Declared) -> _Registry:
-    return _build(declared, "caller value", _value_refusal)
 
 
 #: What each config field's words name, and where they are declared.

@@ -54,7 +54,6 @@ UNSERVED_REASON = "this connector is not available on this server"
 # the binder reads the group.
 Binding = Literal["computer", "direct", "both"]
 ALL_BINDINGS: frozenset[Binding] = frozenset(get_args(Binding))
-BINDINGS: frozenset[str] = ALL_BINDINGS
 
 
 @dataclass(frozen=True)
