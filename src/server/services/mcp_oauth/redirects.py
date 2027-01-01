@@ -14,6 +14,7 @@ from ipaddress import ip_address
 from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
 
 from src.config.env import SERVER_BASE_URL
+from src.config.urls import is_loopback_name
 
 DEFAULT_RETURN_TO = "/plugins"
 
@@ -54,13 +55,7 @@ def callback_uri() -> str:
 
 
 def _host_is_loopback(host: str | None) -> bool:
-    host = (host or "").lower()
-    if host == "localhost" or host.endswith(".localhost"):
-        return True
-    try:
-        return ip_address(host).is_loopback
-    except ValueError:
-        return False
+    return is_loopback_name((host or "").lower())
 
 
 def _server_origin() -> str:

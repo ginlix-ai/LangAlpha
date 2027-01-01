@@ -85,15 +85,15 @@ class TestSummarizeHitlResponseMap:
     """Tests for summarize_hitl_response_map."""
 
     def test_all_approve_returns_approved(self):
-        from src.server.models.chat import summarize_hitl_response_map
+        from src.server.models.chat import HITLResponse, summarize_hitl_response_map
 
         raw = {"decisions": [{"type": "approve"}, {"type": "approve"}]}
-        result = summarize_hitl_response_map({"int-1": raw})
+        result = summarize_hitl_response_map({"int-1": HITLResponse.model_validate(raw)})
         assert result["feedback_action"] == "APPROVED"
         assert result["content"] == ""
 
     def test_any_reject_returns_declined(self):
-        from src.server.models.chat import summarize_hitl_response_map
+        from src.server.models.chat import HITLResponse, summarize_hitl_response_map
 
         raw = {
             "decisions": [
@@ -101,16 +101,16 @@ class TestSummarizeHitlResponseMap:
                 {"type": "reject", "message": "too slow"},
             ]
         }
-        result = summarize_hitl_response_map({"int-1": raw})
+        result = summarize_hitl_response_map({"int-1": HITLResponse.model_validate(raw)})
         assert result["feedback_action"] == "DECLINED"
         assert "too slow" in result["content"]
 
     def test_interrupt_ids_are_collected(self):
-        from src.server.models.chat import summarize_hitl_response_map
+        from src.server.models.chat import HITLResponse, summarize_hitl_response_map
 
         result = summarize_hitl_response_map({
-            "int-1": {"decisions": [{"type": "approve"}]},
-            "int-2": {"decisions": [{"type": "approve"}]},
+            "int-1": HITLResponse.model_validate({"decisions": [{"type": "approve"}]}),
+            "int-2": HITLResponse.model_validate({"decisions": [{"type": "approve"}]}),
         })
         assert set(result["interrupt_ids"]) == {"int-1", "int-2"}
 

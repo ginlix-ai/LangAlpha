@@ -237,6 +237,33 @@ async def claim_outbox_jobs(
     excluded += [
         t for t in alerts.types if t not in alerts.running and t not in excluded
     ]
+    # One text for both phases, so they cannot judge a row differently. Takes
+    # the excluded types and ``max_attempts`` as its parameters, in that order.
+    due = f"""o.hook_type <> ALL(%s::varchar[])
+        AND (
+          (o.status = 'pending'
+           AND (o.next_retry_at IS NULL
+                OR o.next_retry_at <= NOW()
+                OR {_PAYLOAD_DUE_SQL}
+                OR {_STEER_SAFETY_NET_SQL}))
+          OR (o.status = 'claimed'
+              AND o.lease_expires_at <= NOW()
+              AND {_spent_sql("o")} < %s)
+        )"""
+    heads_its_chain = f"""NOT EXISTS (
+        SELECT 1 FROM hook_outbox p
+        WHERE p.ordering_key = o.ordering_key
+          AND p.hook_outbox_id <> o.hook_outbox_id
+          AND (
+            (p.status = 'claimed' AND p.lease_expires_at > NOW())
+            OR (
+              ((p.status = 'pending' AND NOT {waiting_alert_sql("p")})
+               OR (p.status = 'claimed' AND p.lease_expires_at <= NOW()))
+              AND (p.created_at, p.hook_outbox_id)
+                  < (o.created_at, o.hook_outbox_id)
+            )
+          )
+    )"""
     async with pool.get_db_connection() as conn:
         async with conn.transaction():
             async with conn.cursor(row_factory=dict_row) as cur:
@@ -245,34 +272,8 @@ async def claim_outbox_jobs(
                     SELECT o.ordering_key AS okey
                     FROM hook_outbox o
                     WHERE o.ordering_key IS NOT NULL
-                      AND o.hook_type <> ALL(%s::varchar[])
-                      AND (
-                        (o.status = 'pending'
-                         AND (o.next_retry_at IS NULL
-                              OR o.next_retry_at <= NOW()
-                              OR {_PAYLOAD_DUE_SQL}
-                              OR {_STEER_SAFETY_NET_SQL}))
-                        OR (o.status = 'claimed'
-                            AND o.lease_expires_at <= NOW()
-                            AND {_spent_sql("o")} < %s)
-                      )
-                      AND NOT EXISTS (
-                        SELECT 1 FROM hook_outbox p
-                        WHERE p.ordering_key = o.ordering_key
-                          AND p.hook_outbox_id <> o.hook_outbox_id
-                          AND (
-                            (p.status = 'claimed'
-                             AND p.lease_expires_at > NOW())
-                            OR (
-                              ((p.status = 'pending'
-                                AND NOT {waiting_alert_sql("p")})
-                               OR (p.status = 'claimed'
-                                   AND p.lease_expires_at <= NOW()))
-                              AND (p.created_at, p.hook_outbox_id)
-                                  < (o.created_at, o.hook_outbox_id)
-                            )
-                          )
-                      )
+                      AND {due}
+                      AND {heads_its_chain}
                     GROUP BY o.ordering_key
                     ORDER BY MIN(o.created_at)
                     LIMIT %s
@@ -297,39 +298,10 @@ async def claim_outbox_jobs(
                     f"""
                     WITH due AS (
                         SELECT o.hook_outbox_id FROM hook_outbox o
-                        WHERE o.hook_type <> ALL(%s::varchar[])
-                        AND (
-                            (o.status = 'pending'
-                             AND (o.next_retry_at IS NULL
-                                  OR o.next_retry_at <= NOW()
-                                  OR {_PAYLOAD_DUE_SQL}
-                                  OR {_STEER_SAFETY_NET_SQL}))
-                            OR (o.status = 'claimed'
-                                AND o.lease_expires_at <= NOW()
-                                AND {_spent_sql("o")} < %s)
-                        )
+                        WHERE {due}
                         AND (
                             o.ordering_key IS NULL
-                            OR (
-                              o.ordering_key = ANY(%s)
-                              AND NOT EXISTS (
-                                SELECT 1 FROM hook_outbox p
-                                WHERE p.ordering_key = o.ordering_key
-                                  AND p.hook_outbox_id <> o.hook_outbox_id
-                                  AND (
-                                    (p.status = 'claimed'
-                                     AND p.lease_expires_at > NOW())
-                                    OR (
-                                      ((p.status = 'pending'
-                                        AND NOT {waiting_alert_sql("p")})
-                                       OR (p.status = 'claimed'
-                                           AND p.lease_expires_at <= NOW()))
-                                      AND (p.created_at, p.hook_outbox_id)
-                                          < (o.created_at, o.hook_outbox_id)
-                                    )
-                                  )
-                              )
-                            )
+                            OR (o.ordering_key = ANY(%s) AND {heads_its_chain})
                         )
                         ORDER BY o.created_at, o.hook_outbox_id
                         LIMIT %s

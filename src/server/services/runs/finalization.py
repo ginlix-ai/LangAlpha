@@ -22,7 +22,6 @@ from src.server.contracts.status import (
     GATEWAY_OUTAGE_META,
     RESTART_INTERRUPTED_META,
     bills_subagents,
-    classify_interrupts,
     drew_nothing,
     run_end_stopper,
 )
@@ -88,14 +87,11 @@ async def classify_outcome(
     kind: Literal["stream_end", "cancelled", "failed"],
     *,
     handler,
-    graph,
-    thread_id: str,
     error: Optional[str],
 ) -> tuple[str, str, Optional[str], Optional[str], Optional[str]]:
     """In-band outcome classification -> (status, phase, interrupt_reason,
     pause_message, error). Interrupted-vs-completed comes from the streaming
-    handler's durability barrier; the timeout-prone aget_state probe survives
-    only for handler-less runs."""
+    handler's durability barrier."""
     interrupt_reason: Optional[str] = None
     pause_message: Optional[str] = None
     if kind == "cancelled":
@@ -117,30 +113,8 @@ async def classify_outcome(
             error = error or (
                 "interrupt_not_durable: the pause was not checkpointed"
             )
-    elif handler is not None:
-        status, phase = "completed", "completion"
     else:
-        # Handler-less run (defensive): legacy state probe as fallback.
         status, phase = "completed", "completion"
-        try:
-            if graph:
-                snapshot = await asyncio.wait_for(
-                    graph.aget_state({"configurable": {"thread_id": thread_id}}),
-                    timeout=get_checkpoint_flush_timeout(),
-                )
-                if snapshot and snapshot.next:
-                    status, phase = "interrupted", "interrupt"
-                    interrupt_reason, pause_message = classify_interrupts(
-                        intr
-                        for task in (snapshot.tasks or ())
-                        for intr in (getattr(task, "interrupts", ()) or ())
-                    )
-        except Exception:
-            logger.warning(
-                f"[Finalize] fallback state probe failed for "
-                f"({thread_id}, ...)",
-                exc_info=True,
-            )
     return status, phase, interrupt_reason, pause_message, error
 
 

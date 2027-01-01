@@ -55,6 +55,7 @@ from src.server.services.brokerage_orders.base import (
     StatusReadError,
     VendorOrder,
     body_parts,
+    order_size,
 )
 from src.server.services.brokerage_orders.models import (
     AssetClass,
@@ -326,19 +327,6 @@ def _rows(envelope: Mapping[str, Any]) -> list[Any] | None:
     return rows if isinstance(rows, list) else None
 
 
-def _size(order: BrokerOrder) -> str | None:
-    """How big the order is, in the unit the caller chose.
-
-    One field, because a cash-sized order and a share-sized one of the same
-    symbol must not pass for each other.
-    """
-    amount = norm_number(order.notional.amount if order.notional else None)
-    if amount:
-        return f"usd {amount}"
-    shares = norm_number(order.qty)
-    return f"qty {shares}" if shares else None
-
-
 def _token(ref: InstrumentRef | None) -> str | None:
     if isinstance(ref, (EquityRef, FutureRef)):
         return as_text(ref.symbol)
@@ -378,7 +366,7 @@ def _fingerprint(order: BrokerOrder | None) -> MatchKey | None:
     if order is None:
         return None
     token = _token(order.instrument)
-    size = _size(order)
+    size = order_size(order)
     if token is None or order.side is None or size is None:
         return None
     return MatchKey.of(

@@ -41,7 +41,7 @@ _ProviderError.__module__ = "openai"
 
 async def _failed_metadata(exc: BaseException) -> dict:
     status, phase, interrupt_reason, pause_message, error = await classify_outcome(
-        "failed", handler=None, graph=None, thread_id=_KEY[0], error=str(exc)
+        "failed", handler=None, error=str(exc)
     )
     outcome = await assemble_finalize_artifacts(
         _KEY,

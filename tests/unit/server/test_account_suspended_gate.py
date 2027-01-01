@@ -25,7 +25,6 @@ from src.server.utils.api import (
     CurrentUserId,
     OptionalUserId,
     PageViewer,
-    ServiceUserId,
     StampThreadAuth,
 )
 
@@ -45,7 +44,6 @@ def _gated() -> set:
 
     return {
         api.get_current_user_id,
-        api.get_service_user_id,
         api.get_optional_user_id,
         api.get_viewer,
         api.get_stamp_auth,
@@ -246,10 +244,6 @@ def _app() -> FastAPI:
     async def session(user_id: CurrentUserId):
         return {"user": user_id}
 
-    @app.get("/service")
-    async def service(user_id: ServiceUserId):
-        return {"user": user_id}
-
     @app.get("/optional")
     async def optional(user_id: OptionalUserId):
         return {"user": user_id}
@@ -304,7 +298,6 @@ def _refused(resp):
     [
         ("/session", SESSION),
         ("/session", SERVICE),
-        ("/service", SERVICE),
         ("/optional", SESSION),
         ("/optional", SERVICE),
         ("/stamp", SESSION),
@@ -399,8 +392,10 @@ async def test_with_the_flag_off_the_gate_reads_nothing():
     with stack, patch(
         "src.server.services.membership.share_membership_read"
     ) as shared:
-        for path in ("/session", "/principal", "/optional", "/stamp", "/service"):
-            headers = SERVICE if path == "/service" else SESSION
+        for path, headers in (
+            ("/session", SESSION), ("/session", SERVICE), ("/principal", SESSION),
+            ("/optional", SESSION), ("/stamp", SESSION),
+        ):
             assert (await _get(path, headers)).status_code == 200
     read.assert_not_awaited()
     shared.assert_not_called()

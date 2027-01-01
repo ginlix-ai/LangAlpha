@@ -1948,7 +1948,7 @@ class TestSupersededInterrupt:
         assert _payloads(frames, "interrupt") == []
         assert _payloads(frames, "error") == []
         status, *_ = await classify_outcome(
-            "stream_end", handler=handler, graph=None, thread_id="t-steer", error=None
+            "stream_end", handler=handler, error=None
         )
         assert status == "completed"
 

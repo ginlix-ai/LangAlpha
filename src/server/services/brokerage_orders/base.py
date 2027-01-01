@@ -16,6 +16,7 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Any, ClassVar
 
+from src.server.services.brokerage_orders._coerce import norm_number
 from src.server.services.brokerage_orders.models import (
     AttemptStatus,
     BrokerOrder,
@@ -115,6 +116,20 @@ class MatchKey:
         mine, theirs = dict(self.fields), dict(other.fields)
         shared = mine.keys() & theirs.keys()
         return bool(shared) and all(mine[name] == theirs[name] for name in shared)
+
+
+def order_size(order: BrokerOrder) -> str | None:
+    """How big the order is, in the unit the caller chose, for a match key.
+
+    One field, not two: an order states an amount or a count, and apart, a
+    one-dollar order and a one-share order of the same stock would pass for
+    each other, neither of them naming the field the other filled.
+    """
+    amount = norm_number(order.notional.amount if order.notional else None)
+    if amount:
+        return f"usd {amount}"
+    shares = norm_number(order.qty)
+    return f"qty {shares}" if shares else None
 
 
 @dataclass(frozen=True)

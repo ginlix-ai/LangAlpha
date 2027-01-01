@@ -52,6 +52,19 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
+def finite_number(value: Any) -> float | None:
+    """``value`` as a finite number, else None. JSON reads ``1e999`` as
+    infinity, Python's parser takes ``NaN``, and an integer too long for a
+    float would raise."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        number = float(value)
+    except OverflowError:
+        return None
+    return number if math.isfinite(number) else None
+
+
 @dataclass(frozen=True)
 class Charge:
     """What a reply says its call cost, in the vendor's credits. With
@@ -60,6 +73,14 @@ class Charge:
 
     credits: float
     job_ref: str | None = None
+
+    @classmethod
+    def from_reported(cls, value: Any) -> Charge | None:
+        """A cost as a reply reports it, else None. A negative one is
+        unreadable, which settles at the estimate: taken as is, it would settle
+        the call free."""
+        credits = finite_number(value)
+        return None if credits is None or credits < 0 else cls(credits)
 
 
 @dataclass(frozen=True)

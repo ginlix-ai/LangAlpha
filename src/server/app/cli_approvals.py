@@ -45,13 +45,7 @@ class ApprovalDecision(BaseModel):
 
 def _person(principal: Principal) -> str:
     if not principal.unlimited:
-        raise HTTPException(
-            status_code=403,
-            detail={
-                "type": "forbidden_for_token",
-                "message": "Only you, signed in to the app, answer what a computer asks",
-            },
-        )
+        raise forbidden("Only you, signed in to the app, answer what a computer asks")
     return principal.user_id
 
 
