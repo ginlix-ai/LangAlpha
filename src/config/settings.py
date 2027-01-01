@@ -623,3 +623,9 @@ def render_browser_sandbox_mode() -> str:
     if not value:
         return "auto"
     return "off" if value == "0" else "required"
+
+
+def chatgpt_relay_enabled() -> bool:
+    """Hosted deployments need OpenAI approval for ChatGPT plan usage."""
+    default = "false" if multi_user() else "true"
+    return os.getenv("CHATGPT_RELAY_ENABLED", default).lower() == "true"
