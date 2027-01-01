@@ -26,18 +26,14 @@ import {
  *
  * This is the widest of the three and belongs only to a mutation that really
  * is plugin-wide. An action confined to one tier takes that tier's fan-out
- * instead; both are re-exported here so the choice is visible in one place,
- * and each is defined beside the mutations that share its reasoning.
+ * instead (`mcpFanout.ts`, `useSkills.ts`).
  */
 export function invalidatePluginFanout(qc: QueryClient) {
   qc.invalidateQueries({ queryKey: queryKeys.plugins.all });
   invalidateMcpFanout(qc);
   invalidateSkillFanout(qc);
-  qc.invalidateQueries({ queryKey: queryKeys.subagents.all });
   qc.invalidateQueries({ queryKey: queryKeys.userVault.all });
 }
-
-export { invalidateMcpFanout, invalidateSkillFanout };
 
 export function usePlugins(enabled = true) {
   return useQuery({

@@ -134,6 +134,18 @@ function laterSave(queryClient: QueryClient, botId: string): boolean {
   return queryClient.isMutating({ mutationKey: queryKeys.workspaceBots.save(botId) }) > 1;
 }
 
+/** How a save, a photo's too, lands the bot the server answers with. */
+const settleSave = (queryClient: QueryClient, botId: string) => ({
+  onSuccess: (bot: WorkspaceBot) => {
+    if (!laterSave(queryClient, botId)) putBot(queryClient, bot);
+  },
+  onSettled: () => {
+    if (laterSave(queryClient, botId)) return;
+    void queryClient.invalidateQueries({ queryKey: queryKeys.workspaceBots.list() });
+    refreshBots(queryClient);
+  },
+});
+
 /**
  * Saves part of a workspace bot. The list shows the change at once and goes
  * back to the bot as it was if the server refuses it; the caller reads the
@@ -158,14 +170,7 @@ export function useUpdateWorkspaceBot(botId: string) {
       const before = context?.before;
       if (before && !laterSave(queryClient, botId)) mapBot(() => before);
     },
-    onSuccess: (bot) => {
-      if (!laterSave(queryClient, botId)) putBot(queryClient, bot);
-    },
-    onSettled: () => {
-      if (laterSave(queryClient, botId)) return;
-      void queryClient.invalidateQueries({ queryKey: queryKeys.workspaceBots.list() });
-      refreshBots(queryClient);
-    },
+    ...settleSave(queryClient, botId),
   });
 }
 
@@ -176,14 +181,7 @@ export function useUploadWorkspaceBotPhoto(botId: string) {
     ...botSaves(botId),
     mutationFn: (file: File) => uploadWorkspaceBotPhoto(botId, file),
     onMutate: () => queryClient.cancelQueries({ queryKey: queryKeys.workspaceBots.list() }),
-    onSuccess: (bot) => {
-      if (!laterSave(queryClient, botId)) putBot(queryClient, bot);
-    },
-    onSettled: () => {
-      if (laterSave(queryClient, botId)) return;
-      void queryClient.invalidateQueries({ queryKey: queryKeys.workspaceBots.list() });
-      refreshBots(queryClient);
-    },
+    ...settleSave(queryClient, botId),
   });
 }
 

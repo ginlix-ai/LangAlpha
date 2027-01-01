@@ -71,10 +71,6 @@ export function useDebouncedSave(
     timerRef.current = setTimeout(execute, delay);
   }, [delay, execute]);
 
-  const flush = useCallback(() => {
-    execute();
-  }, [execute]);
-
   useEffect(() => {
     mountedRef.current = true;
     return () => {
@@ -84,5 +80,5 @@ export function useDebouncedSave(
     };
   }, []);
 
-  return { trigger, flush, status };
+  return { trigger, flush: execute, status };
 }
