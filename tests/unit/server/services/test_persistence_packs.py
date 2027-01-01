@@ -29,17 +29,11 @@ from src.server.services.persistence.resolve import resolve_file_bytes
 from src.server.services.persistence.transfer import PACK_CUTOFF, PACK_MAX_BYTES, SYNC_MARKER_NAME, ScanEntry, ScanResult
 from src.server.database.workspace_file import micros_to_datetime
 from tests.unit.server.services._no_db import NoDbConn
-
-
-@pytest.fixture(autouse=True)
-def _transfer_mode_from_provider():
-    """The mode is read from the environment at import; pin it so a developer's
-    .env cannot reroute these through the other path."""
-    with (
-        patch("src.utils.storage.BLOB_TRANSFER_MODE", "auto"),
-        patch("src.utils.storage.STORAGE_PROVIDER", "s3"),
-    ):
-        yield
+from tests.unit.server.services._persistence_fakes import (  # noqa: F401
+    _capped,
+    _rows,
+    _transfer_mode_from_provider,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -96,18 +90,6 @@ def _sandbox(provider="daytona"):
     return sb
 
 
-def _capped(sb):
-    """A capped read: the plain read, refused past the cap it is given."""
-
-    async def read(path, cap):
-        data = await sb.adownload_file_bytes(path)
-        if data is not None and len(data) > cap(data):
-            raise FileOverCap(cap(data))
-        return data
-
-    return read
-
-
 def _chunk(members):
     """What the pack op reports for one chunk holding ``members`` in path order."""
     out, offset = [], 0
@@ -153,14 +135,6 @@ def db():
         patch.object(backup, "scan_workspace", new=AsyncMock(return_value=_scan(_entry("a.txt", A), _entry("b.txt", B), _entry("big.bin", BIG)))) as scan,
     ):
         yield {"meta": meta, "upsert": upsert, "registered": registered, "register": register, "push": push, "pack": pack, "scan": scan}
-
-
-def _rows(db):
-    return {
-        r["file_path"]: r
-        for call in db["upsert"].await_args_list
-        for r in call.args[1]
-    }
 
 
 # --- sync ---------------------------------------------------------------------
