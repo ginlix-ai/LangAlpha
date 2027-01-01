@@ -52,9 +52,9 @@ async def tracked_calls(
     from langchain_core.runnables.config import var_child_runnable_config
 
     from src.server.services.runs.coordinator import protected_finalize
-    from src.utils.tracking import TokenTrackingManager
+    from src.utils.tracking.per_call_token_tracker import PerCallTokenTracker
 
-    tracker = TokenTrackingManager.initialize_tracking(thread_id=thread_id)
+    tracker = PerCallTokenTracker()
     ambient = var_child_runnable_config.get() or {}
     callbacks = ambient.get("callbacks")
     if isinstance(callbacks, BaseCallbackManager):

@@ -22,7 +22,6 @@ from langchain_core.tools import StructuredTool
 from src.llms import LLM, format_llm_content, make_api_call, maybe_disable_streaming
 from src.llms.api_call import ask_at_its_speed
 from src.tools.web.inhouse.sitemap import get_sitemap_summary
-from src.utils.tracking.tool_usage import log_io
 from src.tools.web.router import FetchRouter
 from src.observability import stamp_run, stamp_tool_provider
 from src.tools.web.providers._shared import empty_content_error, mark_web_outcome
@@ -491,11 +490,8 @@ async def _web_fetch_tool_impl(
     return content, artifact
 
 
-# Apply decorator and create tool
-_decorated_impl = log_io(_web_fetch_tool_impl)
-
 web_fetch_tool = StructuredTool.from_function(
-    coroutine=_decorated_impl,
+    coroutine=_web_fetch_tool_impl,
     name="WebFetch",
     response_format="content_and_artifact",
     description="""Fetches a URL and answers a question about its content using a small, fast model.

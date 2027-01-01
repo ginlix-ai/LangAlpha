@@ -3,7 +3,7 @@ Tests for src/server/handlers/chat/request_prep.py: what a turn's run is wired
 with.
 
 Covers:
-- init_tracking: returns (TokenTrackingManager, ToolUsageTracker)
+- init_tracking: returns (PerCallTokenTracker, ToolUsageTracker)
 - build_graph_config: mode parameterization, optional fields
 """
 
@@ -22,25 +22,14 @@ PREP = "src.server.handlers.chat.request_prep"
 
 
 class TestInitTracking:
-    def test_returns_tuple(self):
+    def test_a_turn_gets_its_own_trackers(self):
         from src.server.handlers.chat.request_prep import init_tracking
 
-        with (
-            patch(
-                f"{PREP}.TokenTrackingManager.initialize_tracking",
-                return_value=MagicMock(),
-            ) as mock_token,
-            patch(
-                f"{PREP}.ToolUsageTracker",
-                return_value=MagicMock(),
-            ) as mock_tool,
-        ):
-            token_cb, tool_tr = init_tracking("thread-1")
+        tokens, tools = init_tracking("thread-1")
 
-        mock_token.assert_called_once_with(thread_id="thread-1", track_tokens=True)
-        mock_tool.assert_called_once_with(thread_id="thread-1")
-        assert token_cb is not None
-        assert tool_tr is not None
+        assert tokens.get_per_call_records() == []
+        assert tools.thread_id == "thread-1"
+        assert init_tracking("thread-1")[0] is not tokens
 
 
 # ---------------------------------------------------------------------------

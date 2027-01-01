@@ -62,7 +62,7 @@ from src.server.utils.skill_context import (
     parse_skill_contexts,
 )
 from src.utils.timezone_utils import zone_or_none
-from src.utils.tracking import TokenTrackingManager
+from src.utils.tracking.per_call_token_tracker import PerCallTokenTracker
 from src.utils.tracking.tool_usage import ToolUsageTracker
 
 if TYPE_CHECKING:
@@ -376,16 +376,12 @@ def normalize_request_messages(request: ChatRequest) -> list[dict]:
     return messages
 
 
-def init_tracking(thread_id: str) -> tuple[TokenTrackingManager, ToolUsageTracker]:
+def init_tracking(thread_id: str) -> tuple[PerCallTokenTracker, ToolUsageTracker]:
     """Initialise token + tool tracking for a workflow.
 
     Returns ``(token_callback, tool_tracker)``.
     """
-    token_callback = TokenTrackingManager.initialize_tracking(
-        thread_id=thread_id, track_tokens=True
-    )
-    tool_tracker = ToolUsageTracker(thread_id=thread_id)
-    return token_callback, tool_tracker
+    return PerCallTokenTracker(), ToolUsageTracker(thread_id=thread_id)
 
 
 class PriorThread(NamedTuple):

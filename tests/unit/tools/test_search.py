@@ -27,8 +27,7 @@ from src.tools.web.types import (
 from src.utils.tracking.tool_usage import (
     ToolUsageTracker,
     get_tool_tracker,
-    start_tool_tracking,
-    stop_tool_tracking,
+    set_tool_tracker,
 )
 
 
@@ -87,9 +86,9 @@ def engines(monkeypatch):
         monkeypatch.delenv(key, raising=False)
     monkeypatch.setenv("SERPER_API_KEY", "k")
     monkeypatch.setenv("TAVILY_API_KEY", "k")
-    start_tool_tracking()
+    set_tool_tracker(ToolUsageTracker())
     yield fakes
-    stop_tool_tracking()
+    set_tool_tracker(None)
 
 
 def _usage():
@@ -809,12 +808,6 @@ class TestToolUsageTracker:
         assert isinstance(summary, dict)
         assert summary["ToolA"] == 5
 
-    def test_reset_clears_usage(self):
-        tracker = ToolUsageTracker()
-        tracker.record_usage("ToolA", count=3)
-        tracker.reset()
-        assert tracker.get_summary() == {}
-
     def test_zero_count_not_recorded(self):
         tracker = ToolUsageTracker()
         tracker.record_usage("ToolA", count=0)
@@ -829,26 +822,9 @@ class TestToolUsageTracker:
         assert "total_calls=5" in r
 
 
-class TestToolTrackingContextVar:
-    """Tests for start/stop/get tool tracking via ContextVar."""
-
-    def test_start_and_get(self):
-        tracker = start_tool_tracking()
-        assert get_tool_tracker() is tracker
-        # Cleanup
-        stop_tool_tracking()
-
-    def test_stop_returns_summary(self):
-        tracker = start_tool_tracking()
-        tracker.record_usage("SearchTool", 2)
-        summary = stop_tool_tracking()
-        assert summary == {"SearchTool": 2}
-        # After stop, tracker should be gone
-        assert get_tool_tracker() is None
-
-    def test_stop_without_start_returns_none(self):
-        # Ensure no tracker is active
-        stop_tool_tracking()
-        result = stop_tool_tracking()
-        assert result is None
-
+def test_the_context_holds_the_tracker_it_was_given():
+    tracker = ToolUsageTracker()
+    set_tool_tracker(tracker)
+    assert get_tool_tracker() is tracker
+    set_tool_tracker(None)
+    assert get_tool_tracker() is None
