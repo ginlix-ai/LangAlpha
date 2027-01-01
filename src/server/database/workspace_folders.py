@@ -656,12 +656,7 @@ async def _folder_set_aside(workspace_id: str, *, moving: bool = False) -> bool:
 async def hold_workspace_folder(conn, workspace_id: str) -> bool:
     """Hold a folder for the session ``workspace_folders_lock`` gave, unless a
     file change has it; released with that lock."""
-    async with conn.cursor(row_factory=dict_row) as cur:
-        await cur.execute(
-            "SELECT pg_try_advisory_lock(hashtextextended(%s, 0)) AS held",
-            (f"{_IN_USE_NS}:{workspace_id}",),
-        )
-        return bool((await cur.fetchone())["held"])
+    return await _try_lock(conn, f"{_IN_USE_NS}:{workspace_id}")
 
 
 async def stage_folder_moves(
