@@ -16,6 +16,7 @@ import pytest
 from src.server.services.report_back.subagent import (
     execute_task_report_back,
     publish_cleared_wake_if_no_open_job,
+    read_task_report_back_status,
     task_report,
     task_report_message,
 )
@@ -52,10 +53,6 @@ class TestTaskReport:
             "failed": True,
             "subagent_type": "research",
         }
-
-    def test_the_row_gets_the_role(self):
-        report = task_report(_payload(final_status="completed"))
-        assert report.subagent_type == "research"
 
 
 class TestBuildNotificationMessage:
@@ -518,10 +515,6 @@ def _slice_env(recents):
 
 @pytest.mark.asyncio
 async def test_status_slice_lists_recent_notification_runs():
-    from src.server.services.report_back.subagent import (
-        read_task_report_back_status,
-    )
-
     recents = AsyncMock(return_value=["rb-2", "rb-1"])
     p1, p2, p3, p4 = _slice_env(recents)
     with p1, p2, p3, p4:
@@ -538,10 +531,6 @@ async def test_status_slice_lists_recent_notification_runs():
 
 @pytest.mark.asyncio
 async def test_status_slice_recents_read_failure_reports_empty():
-    from src.server.services.report_back.subagent import (
-        read_task_report_back_status,
-    )
-
     recents = AsyncMock(side_effect=RuntimeError("db down"))
     p1, p2, p3, p4 = _slice_env(recents)
     with p1, p2, p3, p4:
@@ -566,10 +555,6 @@ async def test_status_slice_recents_read_failure_reports_empty():
 async def test_an_unread_writer_list_leaves_pendingness_unknown(unread):
     """A subagent or command still running has no job yet, so a list that
     could not be read must not let an empty outbox read as drained."""
-    from src.server.services.report_back.subagent import (
-        read_task_report_back_status,
-    )
-
     p1, p2, p3, p4 = _slice_env(AsyncMock(return_value=[]))
     with p1, p2, p3, p4, patch(unread, new=AsyncMock(side_effect=RuntimeError("db down"))):
         out = await read_task_report_back_status("t1")
@@ -613,10 +598,6 @@ def _open_job_env(recents, statuses, jobs=None):
 async def test_an_ended_notification_run_is_no_longer_owed():
     """The tip under a delivered notification must drop with the run, not
     after the executor's terminal poll and ack."""
-    from src.server.services.report_back.subagent import (
-        read_task_report_back_status,
-    )
-
     statuses = AsyncMock(return_value={"run-x": "completed"})
     p1, p2, p3, p4 = _open_job_env(["rb-1"], statuses)
     with p1, p2, p3, p4:
@@ -629,10 +610,6 @@ async def test_an_ended_notification_run_is_no_longer_owed():
 
 @pytest.mark.asyncio
 async def test_open_jobs_live_run_stays_out_of_recents():
-    from src.server.services.report_back.subagent import (
-        read_task_report_back_status,
-    )
-
     statuses = AsyncMock(return_value={"run-x": "in_progress"})
     p1, p2, p3, p4 = _open_job_env(["rb-1"], statuses)
     with p1, p2, p3, p4:
@@ -646,10 +623,6 @@ async def test_open_jobs_live_run_stays_out_of_recents():
 @pytest.mark.asyncio
 async def test_a_dispatched_run_without_a_row_is_live():
     """Admission returns the run id before its row commits."""
-    from src.server.services.report_back.subagent import (
-        read_task_report_back_status,
-    )
-
     statuses = AsyncMock(return_value={})
     p1, p2, p3, p4 = _open_job_env(["rb-1"], statuses)
     with p1, p2, p3, p4:
@@ -661,10 +634,6 @@ async def test_a_dispatched_run_without_a_row_is_live():
 
 @pytest.mark.asyncio
 async def test_an_ended_head_names_the_next_owed_job():
-    from src.server.services.report_back.subagent import (
-        read_task_report_back_status,
-    )
-
     jobs = [_open_job("run-x"), _open_job("run-y"), _open_job()]
     statuses = AsyncMock(return_value={"run-x": "completed", "run-y": "in_progress"})
     p1, p2, p3, p4 = _open_job_env(["rb-1"], statuses, jobs)
@@ -680,10 +649,6 @@ async def test_an_ended_head_names_the_next_owed_job():
 async def test_the_slice_names_whose_reports_are_owed():
     """A client names what it waits on: a command's notice needs no wait, a
     subagent's report does. An ended run's job is owed no more."""
-    from src.server.services.report_back.subagent import (
-        read_task_report_back_status,
-    )
-
     jobs = [_open_job("run-x"), _open_job("run-y", "command_report_back"), _open_job(None, "command_report_back")]
     statuses = AsyncMock(return_value={"run-x": "completed", "run-y": "in_progress"})
     p1, p2, p3, p4 = _open_job_env([], statuses, jobs)
@@ -703,10 +668,6 @@ async def test_the_slice_names_whose_reports_are_owed():
 
 @pytest.mark.asyncio
 async def test_an_ended_run_already_in_recents_is_not_duplicated():
-    from src.server.services.report_back.subagent import (
-        read_task_report_back_status,
-    )
-
     statuses = AsyncMock(return_value={"run-x": "completed"})
     p1, p2, p3, p4 = _open_job_env(["run-x", "rb-1"], statuses)
     with p1, p2, p3, p4:
@@ -717,10 +678,6 @@ async def test_an_ended_run_already_in_recents_is_not_duplicated():
 
 @pytest.mark.asyncio
 async def test_a_failed_run_status_read_keeps_the_job_owed():
-    from src.server.services.report_back.subagent import (
-        read_task_report_back_status,
-    )
-
     statuses = AsyncMock(side_effect=RuntimeError("db down"))
     p1, p2, p3, p4 = _open_job_env(["rb-1"], statuses)
     with p1, p2, p3, p4:

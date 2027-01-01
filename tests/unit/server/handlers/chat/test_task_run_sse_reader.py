@@ -22,21 +22,6 @@ from src.server.handlers.chat.task_run_sse_reader import (
 _MOD = "src.server.handlers.chat.task_run_sse_reader"
 
 
-def _v1_prerender(record: dict, thread_id: str, task_id: str) -> str:
-    """The exact rendering spill_task_records wrote to the v1 leg."""
-    seq = int(record.get("seq") or 0)
-    data = {
-        **(record.get("data") or {}),
-        "thread_id": thread_id,
-        "agent": f"task:{task_id}",
-    }
-    return (
-        f"id: {seq}\n"
-        f"event: {record.get('event') or 'message_chunk'}\n"
-        f"data: {json.dumps(data, ensure_ascii=False, default=str)}\n\n"
-    )
-
-
 class TestRenderParity:
     def test_byte_identical_to_v1_prerender(self):
         record = {
@@ -46,8 +31,11 @@ class TestRenderParity:
             "agent_id": "ns-uuid",
             "ts": 123.4,
         }
-        assert _record_to_v1_sse(record, "t1", "ab12") == _v1_prerender(
-            record, "t1", "ab12"
+        assert _record_to_v1_sse(record, "t1", "ab12") == (
+            "id: 7\n"
+            "event: tool_calls\n"
+            'data: {"content": "héllo \u2014 ünïcode", "n": 3, "f": 1.5, '
+            '"thread_id": "t1", "agent": "task:ab12"}\n\n'
         )
 
     def test_event_defaults_to_message_chunk_and_injections_win(self):

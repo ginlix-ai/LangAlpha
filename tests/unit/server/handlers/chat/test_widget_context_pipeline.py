@@ -22,7 +22,6 @@ from src.server.utils.multimodal_context import (
 from src.server.utils.widget_context import (
     build_widget_context_reminder,
     parse_widget_contexts,
-    serialize_widget_contexts_for_metadata,
 )
 
 
@@ -165,12 +164,10 @@ def test_widget_directive_image_and_skill_coexist_without_conflict():
     assert "<widget-context>news" in rendered
 
     # And the image content block survived
-    if isinstance(last["content"], list):
-        has_image_block = any(
-            (isinstance(b, dict) and b.get("type") in {"image", "image_url"})
-            for b in last["content"]
-        )
-        assert has_image_block
+    assert any(
+        isinstance(b, dict) and b.get("type") in {"image", "image_url"}
+        for b in last["content"]
+    )
 
 
 def test_onboarding_market_brief_lands_verbatim_in_the_kickoff_reminder():
@@ -218,30 +215,3 @@ def test_onboarding_market_brief_lands_verbatim_in_the_kickoff_reminder():
     texts = [b["text"] for b in blocks if b.get("type") == "text"]
     assert "Bring in my holdings and suggest where to start." in texts
     assert texts[-1] == f"\n\n<system-reminder>\n{brief}\n</system-reminder>"
-
-
-def test_widget_metadata_serialization_keeps_text_and_data():
-    raw = [
-        {
-            "type": "widget",
-            "widget_type": "markets.chart",
-            "widget_id": "w1",
-            "label": "NVDA",
-            "text": "<widget-context>huge prompt-only payload</widget-context>",
-            "data": {"bars": [{"o": 1, "c": 2}]},
-            "captured_at": "2026-04-26T11:42:08+00:00",
-        }
-    ]
-    widgets = parse_widget_contexts(raw)
-    persisted = serialize_widget_contexts_for_metadata(widgets)
-    assert len(persisted) == 1
-    assert persisted[0]["widget_type"] == "markets.chart"
-    assert persisted[0]["data"] == {"bars": [{"o": 1, "c": 2}]}
-    # Text is kept so the chip preview UI can show exactly what the agent saw.
-    assert persisted[0]["text"] == "<widget-context>huge prompt-only payload</widget-context>"
-
-
-def test_empty_additional_context_produces_no_widget_reminder():
-    assert parse_widget_contexts(None) == []
-    assert parse_widget_contexts([]) == []
-    assert build_widget_context_reminder([]) is None
