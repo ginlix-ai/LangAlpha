@@ -152,6 +152,23 @@ interface UserQuestionCardProps {
   onSkip?: () => void;
 }
 
+/** Each way to read an answer as options joined with ', ', which an option's own text may hold too. */
+function readings(answer: string, options: string[]): string[][] {
+  return options.flatMap((option) => {
+    if (answer === option) return [[option]];
+    if (!answer.startsWith(`${option}, `)) return [];
+    return readings(answer.slice(option.length + 2), options.filter((o) => o !== option)).map((rest) => [option, ...rest]);
+  });
+}
+
+/** The options an answer picked, or null for one the person typed or one that
+ *  reads as more than one pick: that is shown as its text. */
+function pickedOptions(answer: string, options: string[], multiple: boolean): string[] | null {
+  if (!multiple) return options.includes(answer) ? [answer] : null;
+  const found = readings(answer, options);
+  return found.length === 1 ? found[0] : null;
+}
+
 /**
  * UserQuestionCard - Inline message segment for AskUserQuestion HITL interrupt.
  *
@@ -176,13 +193,7 @@ function UserQuestionCard({ questionData, onAnswer, onSkip }: UserQuestionCardPr
   // shown as asked but not answerable here.
   const inert = !onAnswer;
 
-  // Parse which options were selected from the answer string
-  const answeredOptions = isAnswered && answer
-    ? new Set(answer.split(', ').map((s) => s.trim()).filter(Boolean))
-    : new Set<string>();
-  // Whether the answer was a custom "Other" value (not matching any option)
-  const isCustomAnswer = isAnswered && answer && answeredOptions.size > 0
-    && ![...answeredOptions].some((a) => options.includes(a));
+  const picked = isAnswered && answer ? pickedOptions(answer, options, allow_multiple) : [];
 
   // --- Resolved (answered / skipped): the shared settled row, opening onto
   // the question and what was picked. A skip is the question declined.
@@ -208,15 +219,15 @@ function UserQuestionCard({ questionData, onAnswer, onSkip }: UserQuestionCardPr
             <ResolvedOption
               key={option}
               label={option}
-              isSelected={answeredOptions.has(option)}
+              isSelected={!!picked?.includes(option)}
               isMulti={allow_multiple}
             />
           ))}
         </div>
       )}
 
-      {/* Show custom answer if it didn't match any option */}
-      {isCustomAnswer && (
+      {/* An answer the person typed */}
+      {!picked && (
         <div className="flex items-center gap-2 pt-1 px-3">
           <span className="text-xs" style={{ color: 'var(--color-icon-muted)' }}>{t('chatView:chat.userQuestion.custom')}</span>
           <span className="text-sm" style={{ color: 'var(--color-text-tertiary)' }}>{answer}</span>
