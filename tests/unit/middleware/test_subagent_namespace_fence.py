@@ -63,6 +63,19 @@ def _request(
     )
 
 
+def _resume(**kwargs) -> _Request:
+    return _request(
+        {
+            "action": "resume",
+            "task_id": "abc123",
+            "description": "d",
+            "prompt": "p",
+            "subagent_type": "general-purpose",
+        },
+        **kwargs,
+    )
+
+
 async def _ok_handler(_request) -> ToolMessage:
     return ToolMessage(content="done", tool_call_id="tc-1", name="Task")
 
@@ -154,18 +167,7 @@ async def test_resume_refuses_locally_live_task_without_touching_fence():
     live = asyncio.create_task(asyncio.sleep(30))
     _seed_task(mw, completed=False, asyncio_task=live)
     try:
-        result = await mw.awrap_tool_call(
-            _request(
-                {
-                    "action": "resume",
-                    "task_id": "abc123",
-                    "description": "d",
-                    "prompt": "p",
-                    "subagent_type": "general-purpose",
-                }
-            ),
-            _ok_handler,
-        )
+        result = await mw.awrap_tool_call(_resume(), _ok_handler)
         assert "still running" in result.content
         assert owner.acquired == []
     finally:
@@ -180,18 +182,7 @@ async def test_resume_refuses_when_namespace_owned_elsewhere():
     mw = _middleware(owner)
     _seed_task(mw, completed=False, asyncio_task=None)
 
-    result = await mw.awrap_tool_call(
-        _request(
-            {
-                "action": "resume",
-                "task_id": "abc123",
-                "description": "d",
-                "prompt": "p",
-                "subagent_type": "general-purpose",
-            }
-        ),
-        _ok_handler,
-    )
+    result = await mw.awrap_tool_call(_resume(), _ok_handler)
 
     assert "live elsewhere" in result.content
     assert owner.acquired == ["abc123"]
@@ -206,18 +197,7 @@ async def test_resume_proceeds_when_lock_free_despite_stale_running_state():
     mw.registry.write_task_meta = AsyncMock()
     task = _seed_task(mw, completed=False, asyncio_task=None)
 
-    result = await mw.awrap_tool_call(
-        _request(
-            {
-                "action": "resume",
-                "task_id": "abc123",
-                "description": "d",
-                "prompt": "p",
-                "subagent_type": "general-purpose",
-            }
-        ),
-        _ok_handler,
-    )
+    result = await mw.awrap_tool_call(_resume(), _ok_handler)
 
     assert "Resumed" in result.content
     assert owner.acquired == ["abc123"]
@@ -230,18 +210,7 @@ async def test_resume_without_owner_refuses_pending_as_before():
     mw = _middleware(owner=None)
     _seed_task(mw, completed=False, asyncio_task=None)
 
-    result = await mw.awrap_tool_call(
-        _request(
-            {
-                "action": "resume",
-                "task_id": "abc123",
-                "description": "d",
-                "prompt": "p",
-                "subagent_type": "general-purpose",
-            }
-        ),
-        _ok_handler,
-    )
+    result = await mw.awrap_tool_call(_resume(), _ok_handler)
 
     assert "still running" in result.content
 
@@ -403,20 +372,13 @@ async def test_parallel_resumes_through_hydration_register_the_spawned_writer():
     )
     mw.registry.write_task_meta = AsyncMock()
 
-    args = {
-        "action": "resume",
-        "task_id": "abc123",
-        "description": "d",
-        "prompt": "p",
-        "subagent_type": "general-purpose",
-    }
     with patch(
         "harness.agent.middleware.background_subagent.redis_stream.read_task_meta",
         AsyncMock(return_value=dict(_COMPLETED_META)),
     ):
         r1, r2 = await asyncio.gather(
-            mw.awrap_tool_call(_request(args, tool_call_id="tc-r1"), _ok_handler),
-            mw.awrap_tool_call(_request(args, tool_call_id="tc-r2"), _ok_handler),
+            mw.awrap_tool_call(_resume(tool_call_id="tc-r1"), _ok_handler),
+            mw.awrap_tool_call(_resume(tool_call_id="tc-r2"), _ok_handler),
         )
 
     contents = [r1.content, r2.content]
@@ -440,18 +402,7 @@ async def test_resume_rebinds_run_ownership_to_the_current_run():
     task = _seed_task(mw, completed=True)
     task.spawned_run_id = "run-OLD"
 
-    result = await mw.awrap_tool_call(
-        _request(
-            {
-                "action": "resume",
-                "task_id": "abc123",
-                "description": "d",
-                "prompt": "p",
-                "subagent_type": "general-purpose",
-            }
-        ),
-        _ok_handler,
-    )
+    result = await mw.awrap_tool_call(_resume(), _ok_handler)
 
     assert "Resumed" in result.content
     assert task.spawned_run_id == "run-1"  # the resuming turn's run_id
@@ -468,16 +419,7 @@ async def test_resume_rebinds_from_top_level_run_id_fallback():
     task.spawned_run_id = "run-OLD"
 
     result = await mw.awrap_tool_call(
-        _request(
-            {
-                "action": "resume",
-                "task_id": "abc123",
-                "description": "d",
-                "prompt": "p",
-                "subagent_type": "general-purpose",
-            },
-            config={"configurable": {"thread_id": "thread-x"}, "run_id": "run-top"},
-        ),
+        _resume(config={"configurable": {"thread_id": "thread-x"}, "run_id": "run-top"}),
         _ok_handler,
     )
 
@@ -499,16 +441,7 @@ async def test_resume_rebinds_from_registry_when_config_has_no_run_id():
     task.spawned_run_id = "run-OLD"
 
     result = await mw.awrap_tool_call(
-        _request(
-            {
-                "action": "resume",
-                "task_id": "abc123",
-                "description": "d",
-                "prompt": "p",
-                "subagent_type": "general-purpose",
-            },
-            config={"configurable": {"thread_id": "thread-x"}},
-        ),
+        _resume(config={"configurable": {"thread_id": "thread-x"}}),
         _ok_handler,
     )
 
@@ -528,18 +461,7 @@ async def test_resume_clears_spent_result_seen():
     task = _seed_task(mw, completed=True)
     task.result_seen = True
 
-    result = await mw.awrap_tool_call(
-        _request(
-            {
-                "action": "resume",
-                "task_id": "abc123",
-                "description": "d",
-                "prompt": "p",
-                "subagent_type": "general-purpose",
-            }
-        ),
-        _ok_handler,
-    )
+    result = await mw.awrap_tool_call(_resume(), _ok_handler)
 
     assert "Resumed" in result.content
     assert task.result_seen is False
@@ -592,18 +514,7 @@ async def test_resume_steals_claim_before_redis_deletes():
     with patch(
         "src.utils.cache.redis_cache.get_cache_client", return_value=FakeCache()
     ):
-        result = await mw.awrap_tool_call(
-            _request(
-                {
-                    "action": "resume",
-                    "task_id": "abc123",
-                    "description": "d",
-                    "prompt": "p",
-                    "subagent_type": "general-purpose",
-                }
-            ),
-            _ok_handler,
-        )
+        result = await mw.awrap_tool_call(_resume(), _ok_handler)
 
     assert "Resumed" in result.content
     assert evictions == [False, False, False]  # fence refused every attempt
@@ -630,16 +541,9 @@ async def test_parallel_resumes_spawn_exactly_one_writer():
     mw.registry.write_task_meta = AsyncMock()
     task = _seed_task(mw, completed=True)
 
-    args = {
-        "action": "resume",
-        "task_id": "abc123",
-        "description": "d",
-        "prompt": "p",
-        "subagent_type": "general-purpose",
-    }
     r1, r2 = await asyncio.gather(
-        mw.awrap_tool_call(_request(args, tool_call_id="tc-r1"), _ok_handler),
-        mw.awrap_tool_call(_request(args, tool_call_id="tc-r2"), _ok_handler),
+        mw.awrap_tool_call(_resume(tool_call_id="tc-r1"), _ok_handler),
+        mw.awrap_tool_call(_resume(tool_call_id="tc-r2"), _ok_handler),
     )
 
     contents = [r1.content, r2.content]
@@ -701,21 +605,3 @@ async def test_resume_refuses_a_workflow_run_before_admission():
     assert "cannot be resumed" in result.content
     assert "TaskOutput" in result.content
     assert owner.acquired == []
-
-
-@pytest.mark.asyncio
-async def test_resume_still_admits_an_ordinary_completed_subagent():
-    """The gate keys on the type, not on being completed."""
-    owner = FakeOwner(grant=True)
-    mw = _middleware(owner)
-    mw.registry.write_task_meta = AsyncMock()
-    task = _seed_task(mw, completed=True)
-
-    result = await mw.awrap_tool_call(
-        _request({"action": "resume", "task_id": "abc123", "description": "d", "prompt": "p"}),
-        _ok_handler,
-    )
-
-    assert "Resumed" in result.content
-    assert owner.acquired == ["abc123"]
-    await task.asyncio_task

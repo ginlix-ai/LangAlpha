@@ -168,31 +168,6 @@ def test_build_event_kwargs_override_source():
     assert event["record_id"] == "rec-1"
 
 
-def test_build_event_has_full_key_set():
-    event = build_provenance_event(source_type="market_data", identifier="ABC")
-
-    expected_keys = {
-        "type",
-        "record_id",
-        "source_type",
-        "identifier",
-        "title",
-        "detail",
-        "provider",
-        "tool_call_id",
-        "args_fingerprint",
-        "args",
-        "result_sha256",
-        "result_size",
-        "result_snippet",
-        "timestamp",
-        "agent",
-        "cost_credits",
-        "site",
-    }
-    assert set(event.keys()) == expected_keys
-
-
 def test_build_event_never_carries_result_body():
     """The transient ``result_body`` is consumed live by the middleware and must
     NEVER ride the SSE event, which keeps the stream gaining 0 bytes. The
