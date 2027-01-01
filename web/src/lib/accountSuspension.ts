@@ -10,6 +10,7 @@
  */
 import { useSyncExternalStore } from 'react';
 import { registerAuthReset } from '@/lib/authResets';
+import { createEmitter } from '@/lib/emitter';
 
 /** The `type` of the refusal every route gives a suspended account. */
 export const ACCOUNT_SUSPENDED = 'account_suspended';
@@ -20,18 +21,14 @@ export interface SuspensionNotice {
 }
 
 let current: SuspensionNotice | null = null;
-const listeners = new Set<() => void>();
-
-function emit(): void {
-  for (const fn of listeners) fn();
-}
+const changes = createEmitter();
 
 /** Record a suspension the server reported. The first name it gives is kept:
  *  a later refusal that names none does not erase it. */
 export function noteAccountSuspended(organization: string | null): void {
   if (current && (current.organization || !organization)) return;
   current = { organization: current?.organization ?? organization };
-  emit();
+  changes.emit();
 }
 
 /** The suspension `detail`, a refusal's structured body or a stream frame,
@@ -50,23 +47,18 @@ export function noteIfSuspended(detail: unknown): boolean {
   return suspension !== null;
 }
 
-function subscribe(fn: () => void): () => void {
-  listeners.add(fn);
-  return () => listeners.delete(fn);
-}
-
 export function accountSuspendedNotice(): SuspensionNotice | null {
   return current;
 }
 
 export function useAccountSuspendedNotice(): SuspensionNotice | null {
-  return useSyncExternalStore(subscribe, accountSuspendedNotice, accountSuspendedNotice);
+  return useSyncExternalStore(changes.subscribe, accountSuspendedNotice, accountSuspendedNotice);
 }
 
 export function resetAccountSuspended(): void {
   if (current === null) return;
   current = null;
-  emit();
+  changes.emit();
 }
 
 registerAuthReset(resetAccountSuspended);

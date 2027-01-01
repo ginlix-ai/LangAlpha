@@ -14,6 +14,7 @@
  */
 
 import { useSyncExternalStore } from 'react';
+import { createEmitter } from '@/lib/emitter';
 import { safeLocalStorage } from './utils';
 
 export const CARD_STYLES = ['soft', 'balanced', 'terminal'] as const;
@@ -49,12 +50,12 @@ function readStored(): CardStyle | null {
 // `stored` mirrors what this browser holds under KEY, `current` what is shown.
 let stored: CardStyle | null | undefined;
 let current: CardStyle = 'balanced';
-const listeners = new Set<() => void>();
+const changes = createEmitter();
 
 function show(style: CardStyle): void {
   current = style;
   applyCardStyle(style);
-  listeners.forEach((listener) => listener());
+  changes.emit();
 }
 
 // Another tab of this browser picked or followed a style: shown here too, and
@@ -107,13 +108,8 @@ export function restoreCardStyle(shown: CardStyle, storedStyle: CardStyle | null
   show(shown);
 }
 
-function subscribe(listener: () => void): () => void {
-  listeners.add(listener);
-  return () => listeners.delete(listener);
-}
-
 export function useCardStyle(): CardStyle {
-  return useSyncExternalStore(subscribe, getCardStyle);
+  return useSyncExternalStore(changes.subscribe, getCardStyle);
 }
 
 /**

@@ -10,7 +10,7 @@ import { authSessionCheck } from '@/lib/authResets';
 import { queryKeys } from '@/lib/queryKeys';
 import { isValidUuid } from '@/pages/ChatAgent/utils/uuid';
 import type { CommandRun } from '@/types/commands';
-import { cleanSnapshotRecord } from './records';
+import { cleanSnapshotRecord, isRecord } from './records';
 import { FORGET_AFTER_MS, syncThreadProgress, type ReadJob } from './store';
 
 /**
@@ -19,13 +19,9 @@ import { FORGET_AFTER_MS, syncThreadProgress, type ReadJob } from './store';
  */
 const READ_AGAIN_MS = FORGET_AFTER_MS / 3;
 
-function isObject(value: unknown): value is Readonly<Record<string, unknown>> {
-  return !!value && typeof value === 'object' && !Array.isArray(value);
-}
-
 /** A job of the read, or null for one malformed. */
 function readJob(raw: unknown): ReadJob | null {
-  if (!isObject(raw) || typeof raw.command_id !== 'string' || !raw.command_id || !Array.isArray(raw.records)) return null;
+  if (!isRecord(raw) || typeof raw.command_id !== 'string' || !raw.command_id || !Array.isArray(raw.records)) return null;
   const { tool_call_id: toolCallId, agent } = raw;
   if (toolCallId !== null && toolCallId !== undefined && typeof toolCallId !== 'string') return null;
   if (agent !== null && agent !== undefined && typeof agent !== 'string') return null;
@@ -47,7 +43,7 @@ function readJob(raw: unknown): ReadJob | null {
  */
 export async function fetchThreadProgress(threadId: string): Promise<ReadJob[]> {
   const { data } = await api.get<unknown>(`/api/v1/threads/${encodeURIComponent(threadId)}/progress`);
-  const raw = isObject(data) && Array.isArray(data.jobs) ? data.jobs : null;
+  const raw = isRecord(data) && Array.isArray(data.jobs) ? data.jobs : null;
   const jobs = raw?.map(readJob);
   if (!jobs || jobs.some((job) => job === null)) throw new Error('Malformed progress read');
   return jobs.flatMap((job) => job ?? []);

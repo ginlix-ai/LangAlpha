@@ -1,5 +1,6 @@
 import { noteIfSuspended } from '@/lib/accountSuspension';
 import { edgeBlockKind, noteEdgeBlock } from '@/lib/edgeBlock';
+import { createEmitter } from '@/lib/emitter';
 
 /**
  * A thread's long-lived streams (the thread stream, a run's stream and the watch) refused on
@@ -10,20 +11,16 @@ import { edgeBlockKind, noteEdgeBlock } from '@/lib/edgeBlock';
  * The run stream a turn is followed on ends the same way, as a dropped one.
  * A suspended account's refusal goes to the app-wide notice instead.
  */
-type Listener = (threadId: string) => void;
-const listeners = new Set<Listener>();
+const refusals = createEmitter<string>();
 
-export function onThreadRefused(listener: Listener): () => void {
-  listeners.add(listener);
-  return () => listeners.delete(listener);
-}
+export const onThreadRefused = refusals.subscribe;
 
 /** Reports a refusal (`status`, and the body's `detail`) of one of the
  *  thread's streams. */
 export function noteThreadRefused(threadId: string, status: number | undefined, detail: unknown): void {
   if (status !== 403 && status !== 404) return;
   if (status === 403 && noteIfSuspended(detail)) return;
-  listeners.forEach((listener) => listener(threadId));
+  refusals.emit(threadId);
 }
 
 /** The same for a stream's raw response, whose body it reads. `sameSession`

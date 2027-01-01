@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import { registerAuthReset } from '@/lib/authResets';
+import { createEmitter } from '@/lib/emitter';
 
 /**
  * Threads deleted in this tab. A history entry and a cached chat view both
@@ -7,21 +8,12 @@ import { registerAuthReset } from '@/lib/authResets';
  * so the chat route drops their views and leaves their routes.
  */
 let deleted: ReadonlySet<string> = new Set();
-const listeners = new Set<() => void>();
-
-function notify(): void {
-  listeners.forEach((listener) => listener());
-}
-
-function subscribe(listener: () => void): () => void {
-  listeners.add(listener);
-  return () => listeners.delete(listener);
-}
+const changes = createEmitter();
 
 export function markThreadDeleted(threadId: string): void {
   if (deleted.has(threadId)) return;
   deleted = new Set(deleted).add(threadId);
-  notify();
+  changes.emit();
 }
 
 // Threads known archived: archived in this tab, or by another one as the
@@ -36,7 +28,7 @@ export function markThreadArchived(threadId: string, isArchived: boolean): void 
 registerAuthReset(() => {
   deleted = new Set();
   archived.clear();
-  notify();
+  changes.emit();
 });
 
 /** Outside React: whether this tab deleted the thread. */
@@ -55,5 +47,5 @@ export function isThreadRemoved(threadId: string): boolean {
 }
 
 export function useDeletedThreads(): ReadonlySet<string> {
-  return useSyncExternalStore(subscribe, () => deleted);
+  return useSyncExternalStore(changes.subscribe, () => deleted);
 }
