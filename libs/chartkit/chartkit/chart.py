@@ -63,6 +63,8 @@ class Chart:
 
     def __init__(self, df, symbol=None, timeframe=None, title=None, *, id=None, summary=None, tz=None):
         call = "Chart"
+        if df is None:
+            _fail(call, "df", "is required: the bars DataFrame, e.g. chartkit.bars(symbol, '1day').")
         basis = chart_bars(df, symbol, timeframe, tz, call)
         self.symbol, self.timeframe, self.tz, self._idx = basis.symbol, basis.timeframe, basis.tz, basis.index
         if title is None:
