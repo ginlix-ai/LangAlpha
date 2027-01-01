@@ -4,14 +4,13 @@
  * goes. The main window asks the question itself; this only reaches a user
  * who is not looking at it.
  */
-import { useEffect, useRef } from 'react';
 import type { TFunction } from 'i18next';
-import { useTranslation } from 'react-i18next';
 import type { CliApproval } from '@/api/cliApprovals';
 import { approvalTitle, requestSentenceText } from '@/lib/cliApprovals/copy';
 import { usePendingCliApprovals } from '@/hooks/useCliApprovals';
-import { clearDesktopNotifications, desktopNotify, type DesktopNotification } from '@/lib/desktop';
+import type { DesktopNotification } from '@/lib/desktop';
 import { threadPath } from './notifications';
+import { usePostedNotifications } from './usePostedNotifications';
 
 /** Apart from the thread notices, which are keyed by thread id. */
 const approvalNotificationId = (approvalId: string): string => `cli-approval:${approvalId}`;
@@ -32,30 +31,6 @@ function toApprovalNotification(t: TFunction, a: CliApproval): DesktopNotificati
 }
 
 export function ApprovalNotifier(): null {
-  const { t } = useTranslation();
-  const pending = usePendingCliApprovals();
-  const posted = useRef(new Set<string>());
-
-  useEffect(() => {
-    const shown = posted.current;
-    const waiting = new Set<string>();
-    for (const approval of pending) {
-      const id = approvalNotificationId(approval.approval_id);
-      waiting.add(id);
-      if (shown.has(id)) continue;
-      shown.add(id);
-      void desktopNotify(toApprovalNotification(t, approval));
-    }
-    const gone = [...shown].filter((id) => !waiting.has(id));
-    for (const id of gone) shown.delete(id);
-    clearDesktopNotifications(gone);
-  }, [pending, t]);
-
-  // Signed out, or the page is going: a click on one would answer for nobody.
-  useEffect(() => {
-    const shown = posted.current;
-    return () => clearDesktopNotifications([...shown]);
-  }, []);
-
+  usePostedNotifications(usePendingCliApprovals(), toApprovalNotification);
   return null;
 }

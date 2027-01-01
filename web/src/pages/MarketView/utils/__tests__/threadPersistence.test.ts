@@ -74,36 +74,14 @@ describe('threadPersistence', () => {
   });
 
   describe('setMarketThreadId with edge values', () => {
-    it('removes the entry when threadId is __default__', () => {
+    it.each(['__default__', null, ''])('removes the entry when threadId is %j', (threadId) => {
       setMarketThreadId(WS, 'NVDA', 'thread-real');
-      setMarketThreadId(WS, 'NVDA', '__default__');
+      setMarketThreadId(WS, 'NVDA', threadId);
       expect(getMarketThreadId(WS, 'NVDA')).toBeNull();
     });
 
-    it('removes the entry when threadId is null', () => {
-      setMarketThreadId(WS, 'NVDA', 'thread-real');
-      setMarketThreadId(WS, 'NVDA', null);
-      expect(getMarketThreadId(WS, 'NVDA')).toBeNull();
-    });
-
-    it('removes the entry when threadId is empty string', () => {
-      setMarketThreadId(WS, 'NVDA', 'thread-real');
-      setMarketThreadId(WS, 'NVDA', '');
-      expect(getMarketThreadId(WS, 'NVDA')).toBeNull();
-    });
-
-    it('ignores empty workspace', () => {
-      setMarketThreadId('', 'NVDA', 'thread-real');
-      expect(localStorage.length).toBe(0);
-    });
-
-    it('ignores null workspace', () => {
-      setMarketThreadId(null, 'NVDA', 'thread-real');
-      expect(localStorage.length).toBe(0);
-    });
-
-    it('ignores empty symbol', () => {
-      setMarketThreadId(WS, '', 'thread-real');
+    it.each([['', 'NVDA'], [null, 'NVDA'], [WS, '']])('ignores workspace %j with symbol %j', (workspace, symbol) => {
+      setMarketThreadId(workspace, symbol, 'thread-real');
       expect(localStorage.length).toBe(0);
     });
   });
@@ -116,16 +94,8 @@ describe('threadPersistence', () => {
       expect(localStorage.length).toBe(0);
     });
 
-    it('returns null for empty workspace', () => {
-      expect(getMarketThreadId('', 'NVDA')).toBeNull();
-    });
-
-    it('returns null for null workspace', () => {
-      expect(getMarketThreadId(null, 'NVDA')).toBeNull();
-    });
-
-    it('returns null for empty symbol', () => {
-      expect(getMarketThreadId(WS, '')).toBeNull();
+    it.each([['', 'NVDA'], [null, 'NVDA'], [WS, '']])('returns null for workspace %j with symbol %j', (workspace, symbol) => {
+      expect(getMarketThreadId(workspace, symbol)).toBeNull();
     });
   });
 

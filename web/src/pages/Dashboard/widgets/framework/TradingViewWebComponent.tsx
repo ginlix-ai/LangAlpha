@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
-import { cn } from '@/lib/utils';
 import { useTheme } from '@/contexts/ThemeContext';
 import { useLocale } from '@/hooks/useLocale';
 import { EmbedFallback } from './EmbedFallback';
@@ -48,7 +47,7 @@ let customSettingsInstalled = false;
 // documented at the top of this file: full reload is required to pick up a
 // different locale for already-registered TV elements.
 function ensureCustomSettings(locale: string): void {
-  if (customSettingsInstalled || typeof window === 'undefined') return;
+  if (customSettingsInstalled) return;
   customSettingsInstalled = true;
   ensureLoaded('tv-custom-settings', locale).then(
     () => {
@@ -71,9 +70,6 @@ function ensureLoaded(elementName: string, locale: string): Promise<void> {
   const src = `${TV_WC_HOST}${locale}/${elementName}.js`;
 
   const promise = (async () => {
-    if (typeof window === 'undefined') {
-      throw new Error('[TradingViewWebComponent] no window');
-    }
     if (window.customElements?.get(elementName)) {
       return;
     }
@@ -123,7 +119,6 @@ interface Props {
   element: string;
   /** Per-widget config; keys converted to kebab-case attributes. */
   config: Record<string, unknown>;
-  className?: string;
 }
 
 /**
@@ -142,7 +137,6 @@ interface Props {
 export function TradingViewWebComponent({
   element,
   config,
-  className,
 }: Props) {
   const { theme } = useTheme();
   const locale = useLocale();
@@ -279,7 +273,7 @@ export function TradingViewWebComponent({
   }, [element]);
 
   return (
-    <div className={cn('tv-embed-host flex flex-col h-full', className)}>
+    <div className="tv-embed-host flex flex-col h-full">
       <div className="relative flex-1 min-h-0">
         {/* `tv-wc-container` carries the color-scheme reset from tvEmbed.css —
             see TradingViewEmbed.tsx. The custom element mounts inside it so

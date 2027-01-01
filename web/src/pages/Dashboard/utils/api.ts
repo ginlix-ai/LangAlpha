@@ -7,17 +7,10 @@ import i18n from '@/i18n';
 import type { Profile } from '@/packs/finance/appBridge/protocol';
 import { INDEX_SYMBOLS as US_INDEX_SYMBOLS } from '@/lib/indices';
 import { normalizeIndexKey } from '@/lib/marketUtils';
-import { getSnapshotIndexes } from '@/lib/quotes/snapshotApi';
-import type { SnapshotEntry, SnapshotResponse } from '@/lib/quotes/snapshotApi';
-import type { IndexData, SparklinePoint } from '@/types/market';
+import type { IndexData, SnapshotData, SparklinePoint } from '@/types/market';
 import * as portfolioApi from './portfolio';
 import * as watchlistApi from './watchlist';
 import * as watchlistItemsApi from './watchlistItems';
-
-// Snapshot batch primitives moved to lib/quotes (breaking the lib→page cycle);
-// re-exported here for back-compat with existing Dashboard callers/tests.
-export { getSnapshotIndexes };
-export type { SnapshotEntry, SnapshotResponse };
 
 // --- Interfaces ---
 
@@ -75,7 +68,7 @@ function fallbackIndex(norm: string): IndexData {
  */
 export function buildIndexData(
   norm: string,
-  snap: SnapshotEntry | undefined,
+  snap: SnapshotData | undefined,
   sparklineData: SparklinePoint[] = [],
   asOfDate?: string,
 ): IndexData {
@@ -100,7 +93,7 @@ export function buildIndexData(
 
 export { INDEX_NAMES, INDEX_SYMBOLS, fallbackIndex, normalizeIndexSymbol };
 
-// --- Watchlist & Watchlist Items (CRUD) ---
+// --- Watchlist & Watchlist Items ---
 
 /**
  * List all watchlists for a user
@@ -108,10 +101,6 @@ export { INDEX_NAMES, INDEX_SYMBOLS, fallbackIndex, normalizeIndexSymbol };
  * Returns: { watchlists: [...], total: number }
  */
 export const listWatchlists = watchlistApi.listWatchlists;
-
-export const createWatchlist = watchlistApi.createWatchlist;
-export const updateWatchlist = watchlistApi.updateWatchlist;
-export const deleteWatchlist = watchlistApi.deleteWatchlist;
 
 /**
  * List items in a specific watchlist
@@ -121,22 +110,7 @@ export const deleteWatchlist = watchlistApi.deleteWatchlist;
  */
 export const listWatchlistItems = watchlistItemsApi.listWatchlistItems;
 
-export const updateWatchlistItem = watchlistItemsApi.updateWatchlistItem;
-
-/**
- * @deprecated Use listWatchlists() and listWatchlistItems() instead
- * This function is kept for backward compatibility but should not be used
- */
-export async function getWatchlistItems(): Promise<unknown> {
-  return watchlistItemsApi.listWatchlistItems('default');
-}
-
-// --- Watchlist defaults and company profiles ---
-
-const DEFAULT_WATCHLIST_SYMBOLS: string[] = ['AAPL', 'MSFT', 'NVDA', 'AMZN', 'TSLA'];
-const DEFAULT_WATCHLIST_NAMES: Record<string, string> = { AAPL: 'Apple', MSFT: 'Microsoft', NVDA: 'NVIDIA', AMZN: 'Amazon', TSLA: 'Tesla' };
-
-export { DEFAULT_WATCHLIST_SYMBOLS, DEFAULT_WATCHLIST_NAMES };
+// --- Company profiles ---
 
 /** One listing's profile as `POST /market-data/profiles` sends it: the shape a framed app reads, field for field. */
 export type CompanyProfileRow = Profile;
@@ -163,10 +137,6 @@ export const getPortfolio = portfolioApi.listPortfolio;
 
 /** Add portfolio holding. Payload: symbol, instrument_type, quantity, average_cost?, ... */
 export const addPortfolioHolding = portfolioApi.addPortfolioHolding;
-
-// --- Models & BYOK API Keys (moved to shared api/model.ts) ---
-
-export { getAvailableModels, getUserApiKeys, updateUserApiKeys, deleteUserApiKey } from '@/api/model';
 
 // --- News feed ---
 

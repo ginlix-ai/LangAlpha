@@ -10,7 +10,7 @@
 
 import { basisOf, fillBasis, isRebuilt, type SeriesBasis } from './seriesBasis';
 import { chartSecToDateStr, dateStrInTz, utcMsToChartSec } from '@/lib/utils';
-import { BarsNotAvailableError, dailyCalendar, fetchBarsSeries, headerToMeta, toChartBars } from './barsClient';
+import { BarsNotAvailableError, dailyCalendar, fetchBarsSeries, headerToMeta, rowsToChartBars } from './barsClient';
 import { isIndexFamilySpelling, timezoneForSymbol, US_MARKET_TZ } from './exchanges';
 import { intervalToSchema } from './marketProtocol';
 import { onUSTradeCalendar, onUTCTradeCalendar, symbolTradeDate, symbolTradeDateOfChartSec, venueTradeDate, venueTradeDateOfChartSec } from './marketSession';
@@ -26,19 +26,6 @@ import { fetchStockData } from './legacyBars';
 
 export interface TimedBar {
   time: number;
-}
-
-/**
- * Format a Date as YYYY-MM-DD in America/New_York wall-clock. Date-only
- * request bounds are venue trading dates, so using UTC (`toISOString`)
- * produces off-by-one errors in the ~4h window between ET evening and UTC
- * midnight — the caller asks for "tomorrow" and gets empty intraday data.
- * For foreign symbols use `dateStrInTz(d, timezoneForSymbol(sym))` instead —
- * an ET "today" is already tomorrow in Asia while those venues trade.
- */
-export function etDateStr(d: Date = new Date()): string {
-  // 'en-CA' gives ISO-8601 style YYYY-MM-DD.
-  return dateStrInTz(d, US_MARKET_TZ);
 }
 
 /**
@@ -369,7 +356,7 @@ export async function fetchBarsDelta(
     const key = res.series.header.instrument_key;
     const utcPair = key && onUTCTradeCalendar(key);
     return {
-      bars: toChartBars(res.series.records, chartTz ?? tz, calendar && utcPair ? dailyCalendar(key) : calendar),
+      bars: rowsToChartBars(res.series.records, chartTz ?? tz, calendar && utcPair ? dailyCalendar(key) : calendar),
       meta: headerToMeta(res.series.header, res.cache),
       source: 'protocol',
     };

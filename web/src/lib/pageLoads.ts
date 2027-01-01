@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import { registerAuthReset } from '@/lib/authResets';
+import { createEmitter } from '@/lib/emitter';
 
 /**
  * What a file's page loaded, as the publish review sends it: `now` from the
@@ -35,7 +36,7 @@ const open = new Map<string, Map<object, Frame>>();
 /** What documents of a file since closed loaded in this tab. */
 const closed = new Map<string, readonly string[]>();
 const views = new Map<string, PageLoads>();
-const listeners = new Set<() => void>();
+const changes = createEmitter();
 
 const keyOf = (workspaceId: string, filePath: string) => `${workspaceId}:${filePath}`;
 const fit = (paths: Iterable<string>): readonly string[] =>
@@ -47,7 +48,7 @@ const othersLoaded = (frames: Map<object, Frame>) => [...frames.values()].some((
 
 function changed(key: string): void {
   views.delete(key);
-  listeners.forEach((listener) => listener());
+  changes.emit();
 }
 
 function close(key: string, loads: readonly string[]): void {
@@ -124,18 +125,13 @@ export function pageLoadsOf(workspaceId: string, filePath: string): PageLoads {
   return view;
 }
 
-function subscribe(listener: () => void): () => void {
-  listeners.add(listener);
-  return () => listeners.delete(listener);
-}
-
 export function usePageLoads(workspaceId: string, filePath: string): PageLoads {
-  return useSyncExternalStore(subscribe, () => pageLoadsOf(workspaceId, filePath));
+  return useSyncExternalStore(changes.subscribe, () => pageLoadsOf(workspaceId, filePath));
 }
 
 registerAuthReset(() => {
   closed.clear();
   views.clear();
   for (const frames of open.values()) for (const frame of frames.values()) frame.loads = [];
-  listeners.forEach((listener) => listener());
+  changes.emit();
 });

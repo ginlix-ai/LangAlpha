@@ -12,10 +12,11 @@ import { useQuotes, snapshotToStockPrice, type UseQuotesOptions } from '@/lib/qu
 import { quotePlaces } from '@/lib/bars/currencyDisplay';
 import type { PortfolioHoldingPayload, PortfolioHoldingUpdatePayload } from '../utils/portfolio';
 import { costBasis } from '../utils/portfolioSummary';
+import type { ApiError } from './useWatchlistData';
 import type { ExtendedSessionFields, StockPrice } from '@/types/market';
 
 export interface PortfolioRow {
-  user_portfolio_id?: string | number;
+  user_portfolio_id?: string;
   symbol: string;
   quantity?: number | null;
   average_cost?: number | null;
@@ -59,18 +60,6 @@ export interface DeleteConfirmConfig {
   title: string;
   message: string;
   onConfirm: () => Promise<void>;
-}
-
-interface ApiError {
-  response?: {
-    status?: number;
-    data?: {
-      detail?: string;
-      message?: string;
-      [key: string]: unknown;
-    };
-  };
-  message?: string;
 }
 
 /**
@@ -256,7 +245,7 @@ export function usePortfolioData({ followTicks }: Pick<UseQuotesOptions, 'follow
         ...(!costBlank && editForm.averageCost !== opened.averageCost && { average_cost: ac }),
         ...(notes !== opened.notes.trim() && { notes }),
       };
-      if (Object.keys(edits).length > 0) await updatePortfolioHolding(String(editRow.user_portfolio_id), edits);
+      if (Object.keys(edits).length > 0) await updatePortfolioHolding(editRow.user_portfolio_id, edits);
       setEditRow(null);
       queryClient.invalidateQueries({ queryKey: ['portfolioData'] });
     } catch (e: unknown) {

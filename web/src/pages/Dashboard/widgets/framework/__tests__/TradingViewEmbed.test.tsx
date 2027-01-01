@@ -30,17 +30,10 @@ describe('TradingViewEmbed', () => {
     expect(payload.symbols).toBeTruthy();
   });
 
-  // The two halves of the color-scheme fix that jsdom can see: the class
-  // tvEmbed.css keys its reset on, and the iframe living inside the node that
-  // carries it. jsdom has no cascade for color-scheme, so the rule itself is
-  // checked in tvEmbedColorScheme.test.ts and its effect in real Chromium in
-  // e2e/tv-embed-color-scheme.spec.js.
-  it('keeps the tv-embed-container class the color-scheme reset is keyed on', () => {
-    const { container } = render(<TradingViewEmbed scriptKey="ticker-tape" config={{}} />);
-    expect(container.querySelector('.tv-embed-container')).toBeTruthy();
-  });
-
-  // Inheritance is the whole delivery mechanism — we can't style TV's
+  // The half of the color-scheme fix jsdom can see: the iframe lives inside the
+  // node tvEmbed.css resets. The rule is checked in tvEmbedColorScheme.test.ts
+  // and its effect in real Chromium in e2e/tv-embed-color-scheme.spec.js.
+  // Inheritance is the whole delivery mechanism: we can't style TV's
   // cross-origin iframe, only the node it grows inside. A refactor that built
   // the TV subtree as a sibling would silently bring the white sheet back.
   it('grows the TV subtree inside the reset node, not beside it', () => {

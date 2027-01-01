@@ -123,10 +123,6 @@ export function sessionQuote(
 }
 
 /**
- * Search for stocks by keyword (symbol or company name).
- * GET /api/v1/market-data/search/stocks
- */
-/**
  * A ticker typed straight in, when the search has nothing better to offer.
  * Wide enough for the instrument forms the data providers take besides
  * equities: `EURUSD=X`, `ES=F`, `X:BTCUSD`, `I:SPX`.
@@ -163,6 +159,10 @@ export function readMarkedTicker(raw: string): string | null {
   return sym && (venueLabelForSymbol(sym) || MARKED_TICKER_RE.test(sym)) ? sym : null;
 }
 
+/**
+ * Search for stocks by keyword (symbol or company name).
+ * GET /api/v1/market-data/search/stocks
+ */
 export async function searchStocks(
   query: string,
   limit = 50,

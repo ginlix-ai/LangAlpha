@@ -100,15 +100,14 @@ describe('ChatInputRegistry', () => {
   it('register / unregister tracks elements', () => {
     const a = document.createElement('div');
     const b = document.createElement('div');
-    expect(ChatInputRegistry.size()).toBe(0);
+    expect(ChatInputRegistry.list()).toEqual([]);
     const offA = ChatInputRegistry.register(a);
     const offB = ChatInputRegistry.register(b);
-    expect(ChatInputRegistry.size()).toBe(2);
+    expect(ChatInputRegistry.list()).toEqual([a, b]);
     offA();
-    expect(ChatInputRegistry.size()).toBe(1);
     expect(ChatInputRegistry.list()).toEqual([b]);
     offB();
-    expect(ChatInputRegistry.size()).toBe(0);
+    expect(ChatInputRegistry.list()).toEqual([]);
   });
 
   it('listeners fire on register and unregister', () => {

@@ -94,16 +94,12 @@ export function lastChartStorageKey(workspaceId: string): string {
  */
 export function lastChartSymbol(workspaceId: string, { persist = true }: { persist?: boolean } = {}): string {
   if (!persist || !workspaceId) return DEFAULT_CHART_SYMBOL;
-  try {
-    return readTypedTicker(userLocalStorage.getItem(lastChartStorageKey(workspaceId)) ?? '') ?? DEFAULT_CHART_SYMBOL;
-  } catch {
-    return DEFAULT_CHART_SYMBOL;
-  }
+  return readTypedTicker(userLocalStorage.getItem(lastChartStorageKey(workspaceId)) ?? '') ?? DEFAULT_CHART_SYMBOL;
 }
 
 function rememberChartSymbol(workspaceId: string, symbol: string): void {
   if (!workspaceId) return;
-  try { userLocalStorage.setItem(lastChartStorageKey(workspaceId), symbol); } catch { /* not worth failing over */ }
+  userLocalStorage.setItem(lastChartStorageKey(workspaceId), symbol);
 }
 
 /** The symbol an ask opens on: its replay's, when it names one. */

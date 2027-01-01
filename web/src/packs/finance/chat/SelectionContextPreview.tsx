@@ -189,5 +189,3 @@ export function SelectionContextPreview({
     </Dialog>
   );
 }
-
-export default SelectionContextPreview;

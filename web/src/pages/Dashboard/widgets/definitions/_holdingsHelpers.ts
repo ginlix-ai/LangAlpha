@@ -5,8 +5,8 @@
  * a clean components-only boundary to do precise HMR updates.
  *
  * Single source of truth for NAV math: the visual NAV card AND the snapshot
- * exporter both call `portfolioSummary()`, so the agent can never see
- * different numbers than the user.
+ * exporter both call `summarizePortfolioByCurrency()`, so the agent can never
+ * see different numbers than the user.
  */
 
 import { grouped2 } from '@/lib/format';
@@ -15,11 +15,8 @@ import type { PortfolioRow } from '../../hooks/usePortfolioData';
 import {
   formatPortfolioMoneyCode,
   normalizePortfolioCurrency,
-  summarizePortfolioByCurrency,
   type CurrencyPortfolioSummary,
 } from '../../utils/portfolioSummary';
-
-export type PortfolioSummary = CurrencyPortfolioSummary;
 
 /** Places an average cost prints up to. */
 const COST_PLACES = 10;
@@ -31,13 +28,9 @@ function upToOrSignificant(n: number, places: number): string {
   return n === 0 || Math.abs(n) >= 0.01 ? fixedUpTo(n, places, 'en-US') : SUB_CENT.format(n);
 }
 
-export function portfolioSummary(rows: PortfolioRow[]): PortfolioSummary[] {
-  return summarizePortfolioByCurrency(rows);
-}
-
 /** Render the portfolio summary as the leading markdown line for snapshot
  *  exporters. Multi-currency portfolios get one NAV line per currency. */
-export function formatPortfolioNavMarkdownLine(summaries: PortfolioSummary[], locale: string): string {
+export function formatPortfolioNavMarkdownLine(summaries: CurrencyPortfolioSummary[], locale: string): string {
   return summaries
     .filter((summary) => summary.totalValue !== 0)
     .map((summary) => {

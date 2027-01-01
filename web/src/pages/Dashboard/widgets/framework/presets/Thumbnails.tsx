@@ -18,10 +18,6 @@ const C = {
   inkSoft: 'var(--color-term-text-tertiary)',
   inkMute: 'var(--color-term-text-tertiary)',
   accent: 'var(--color-term-text-secondary)',
-  accentSoft: 'var(--color-term-rule)',
-  highlight: 'var(--color-term-rule)',
-  tape: 'var(--color-bg-page)',
-  watchBg: 'var(--color-bg-page)',
   luxGold: 'var(--color-term-text-tertiary)',
 };
 
@@ -270,84 +266,6 @@ function WidgetGlyph({ type, config, x, y, w, h }: GlyphProps) {
                   y={cy + 12 + r * 16}
                   width={tileW * 0.6}
                   height={3}
-                  fill={up ? C.gainStrong : C.loss}
-                  opacity={0.3}
-                />
-              </g>
-            );
-          })}
-        </>
-      );
-    }
-    case 'portfolio.holdings': {
-      const steps = 12;
-      const points: string[] = [];
-      for (let i = 0; i <= steps; i++) {
-        const px = cx + (i / steps) * cw;
-        const py =
-          cy +
-          ch * 0.65 -
-          (i / steps) * ch * 0.45 -
-          Math.sin(i * 0.6) * ch * 0.04;
-        points.push(`${px.toFixed(1)},${py.toFixed(1)}`);
-      }
-      const line = `M ${points.join(' L ')}`;
-      const fill = `${line} L ${cx + cw},${cy + ch - 8} L ${cx},${cy + ch - 8} Z`;
-      const allocs = [0.4, 0.25, 0.15, 0.12, 0.08];
-      const allocFills = [C.accent, '#1F6B48', C.gain, C.luxGold, '#E8D7BA'];
-      let offset = 0;
-      return (
-        <>
-          <path d={fill} fill={C.accent} opacity={0.1} />
-          <path d={line} stroke={C.accent} strokeWidth={1} fill="none" />
-          {allocs.map((frac, i) => {
-            const ax = cx + offset * cw;
-            const aw = frac * cw;
-            offset += frac;
-            return (
-              <rect
-                key={i}
-                x={ax}
-                y={cy + ch - 4}
-                width={aw}
-                height={4}
-                fill={allocFills[i]}
-              />
-            );
-          })}
-        </>
-      );
-    }
-    case 'watchlist.list': {
-      const rowH = 7;
-      const headerH = 8;
-      const n = Math.max(1, Math.min(9, Math.floor((ch - headerH) / rowH)));
-      return (
-        <>
-          <rect
-            x={cx}
-            y={cy}
-            width={Math.min(30, cw * 0.42)}
-            height={3}
-            fill={C.ink}
-          />
-          {Array.from({ length: n }).map((_, i) => {
-            const up = i % 2 === 0;
-            return (
-              <g key={i}>
-                <rect
-                  x={cx}
-                  y={cy + headerH + i * rowH}
-                  width={Math.min(16, cw * 0.28)}
-                  height={2.5}
-                  fill={C.ink}
-                  opacity={0.7}
-                />
-                <rect
-                  x={cx + cw - Math.min(24, cw * 0.38)}
-                  y={cy + headerH + i * rowH}
-                  width={Math.min(24, cw * 0.38)}
-                  height={2.5}
                   fill={up ? C.gainStrong : C.loss}
                   opacity={0.3}
                 />

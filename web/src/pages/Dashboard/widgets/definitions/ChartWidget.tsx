@@ -36,7 +36,7 @@ import {
 } from '@/pages/MarketView/utils/chartConstants';
 import { ExtendedHoursBgPrimitive } from '@/pages/MarketView/utils/extendedHoursBg';
 import {
-  INTERVALS as MARKET_INTERVALS,
+  INTERVAL_LABEL,
   INTERVAL_SECONDS,
   WS_FOLD_INTERVALS,
   isUSEquity,
@@ -63,6 +63,7 @@ import { useTheme } from '@/contexts/ThemeContext';
 import { createDateFormatter, grouped2 } from '@/lib/format';
 import { useLocale } from '@/hooks/useLocale';
 import type { WidgetRenderProps, WidgetSettingsProps } from '../types';
+import { CHART_DEFAULTS, CHART_INTERVALS, type ChartConfig } from '../framework/configSchemas';
 import { useWidgetContextExport } from '@/lib/chatContext/contextSnapshot';
 import {
   serializeOhlcvToMarkdown,
@@ -76,34 +77,6 @@ import { wrapWidgetContext } from '@/lib/chatContext/wrapWidgetContext';
 // shift while month/day names still respect the user's locale.
 const fmtHoverDay = createDateFormatter({ month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
 const fmtHoverIntraday = createDateFormatter({ month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'UTC' });
-
-// Widget intervals mirror MarketView's bar-interval keys (not the old
-// visible-range labels). The interval IS the backend interval; we share
-// INITIAL_LOAD_DAYS / SCROLL_CHUNK_DAYS / etc. with MarketView so history
-// loading behaves identically.
-//   • 4hour excluded — not supported on the yfinance tier, and we don't plumb
-//     provider-tier gating into the widget today.
-type ChartInterval = '1min' | '5min' | '15min' | '30min' | '1hour' | '1day';
-type ChartType = 'candle' | 'area' | 'line';
-
-type ChartConfig = {
-  symbol: string;
-  interval: ChartInterval;
-  chartType: ChartType;
-};
-
-const EXCLUDED_INTERVALS = new Set<string>(['4hour']);
-
-// Ordered for the toolbar; labels mirror MarketView's INTERVALS table.
-const WIDGET_INTERVALS: { key: ChartInterval; label: string }[] = MARKET_INTERVALS
-  .filter(({ key }) => !EXCLUDED_INTERVALS.has(key))
-  .map(({ key, label }) => ({ key: key as ChartInterval, label }));
-
-const VALID_INTERVALS: ReadonlySet<ChartInterval> = new Set(
-  WIDGET_INTERVALS.map((i) => i.key),
-);
-
-const DEFAULT_CONFIG: ChartConfig = { symbol: 'NVDA', interval: '1day', chartType: 'candle' };
 
 // Live-tick handling mirrors MarketView: 1min aggregates WS second-ticks into
 // its own bucket natively (the bar's `open` is anchored to the true bucket
@@ -186,12 +159,12 @@ function ChartWidget({ instance, updateConfig }: WidgetRenderProps<ChartConfig>)
   // persisted dashboard pref has a legacy visible-range key (e.g. '3M') from
   // before the bar-interval refactor, silently fall back to the default so
   // downstream backend calls never see an unrecognized key.
-  const merged = { ...DEFAULT_CONFIG, ...instance.config };
+  const merged = { ...CHART_DEFAULTS, ...instance.config };
   const config: ChartConfig = {
     ...merged,
-    interval: VALID_INTERVALS.has(merged.interval as ChartInterval)
-      ? (merged.interval as ChartInterval)
-      : DEFAULT_CONFIG.interval,
+    interval: CHART_INTERVALS.includes(merged.interval)
+      ? merged.interval
+      : CHART_DEFAULTS.interval,
   };
   const navigate = useNavigate();
   const { theme } = useTheme();
@@ -208,7 +181,7 @@ function ChartWidget({ instance, updateConfig }: WidgetRenderProps<ChartConfig>)
   const chartRef = useRef<IChartApi | null>(null);
   const seriesRef = useRef<ISeriesApi<'Candlestick'> | ISeriesApi<'Area'> | ISeriesApi<'Line'> | null>(null);
   const volumeRef = useRef<ISeriesApi<'Histogram'> | null>(null);
-  const seriesTypeRef = useRef<ChartType>(config.chartType);
+  const seriesTypeRef = useRef<ChartConfig['chartType']>(config.chartType);
 
   const allDataRef = useRef<Bar[]>([]);
   const oldestDateRef = useRef<number | null>(null); // unix seconds (lightweight-charts time)
@@ -219,7 +192,7 @@ function ChartWidget({ instance, updateConfig }: WidgetRenderProps<ChartConfig>)
   // series swap works regardless of series type.
   const extHoursAttachedToRef = useRef<ISeriesApi<'Candlestick' | 'Area' | 'Line'> | null>(null);
   const symbolRef = useRef(config.symbol);
-  const intervalRef = useRef<ChartInterval>(config.interval);
+  const intervalRef = useRef<ChartConfig['interval']>(config.interval);
   symbolRef.current = config.symbol;
   intervalRef.current = config.interval;
 
@@ -933,6 +906,35 @@ function ChartWidget({ instance, updateConfig }: WidgetRenderProps<ChartConfig>)
     lastLiveTickTimeRef.current = Date.now();
     setLiveLast(liveTick.price);
 
+    const paintBar = (bar: Bar) => {
+      const up = bar.close >= bar.open;
+      const theme = ctRef.current;
+      const ext = isUSEquity(symbolRef.current) &&
+        EXTENDED_HOURS_INTERVALS.has(iv) &&
+        getExtendedHoursType(bar.time);
+      if (seriesTypeRef.current === 'candle') {
+        (series as ISeriesApi<'Candlestick'>).update({
+          time: bar.time as UTCTimestamp,
+          open: bar.open,
+          high: bar.high,
+          low: bar.low,
+          close: bar.close,
+        });
+      } else {
+        (series as ISeriesApi<'Area'> | ISeriesApi<'Line'>).update({
+          time: bar.time as UTCTimestamp,
+          value: bar.close,
+        });
+      }
+      vol.update({
+        time: bar.time as UTCTimestamp,
+        value: bar.volume ?? 0,
+        color: ext
+          ? up ? theme.extVolumeUp : theme.extVolumeDown
+          : up ? theme.volumeUp : theme.volumeDown,
+      });
+    };
+
     const data = allDataRef.current;
 
     if (isFold) {
@@ -949,33 +951,7 @@ function ChartWidget({ instance, updateConfig }: WidgetRenderProps<ChartConfig>)
         updateSeriesData(folded);
         return;
       }
-      const head = folded[folded.length - 1];
-      const headUp = head.close >= head.open;
-      const theme = ctRef.current;
-      const headExt = isUSEquity(symbolRef.current) &&
-        EXTENDED_HOURS_INTERVALS.has(iv) &&
-        getExtendedHoursType(head.time);
-      if (seriesTypeRef.current === 'candle') {
-        (series as ISeriesApi<'Candlestick'>).update({
-          time: head.time as UTCTimestamp,
-          open: head.open,
-          high: head.high,
-          low: head.low,
-          close: head.close,
-        });
-      } else {
-        (series as ISeriesApi<'Area'> | ISeriesApi<'Line'>).update({
-          time: head.time as UTCTimestamp,
-          value: head.close,
-        });
-      }
-      vol.update({
-        time: head.time as UTCTimestamp,
-        value: head.volume ?? 0,
-        color: headExt
-          ? headUp ? theme.extVolumeUp : theme.extVolumeDown
-          : headUp ? theme.volumeUp : theme.volumeDown,
-      });
+      paintBar(folded[folded.length - 1]);
       return;
     }
 
@@ -1052,32 +1028,7 @@ function ChartWidget({ instance, updateConfig }: WidgetRenderProps<ChartConfig>)
       data.push(bar);
     }
 
-    const up = bar.close >= bar.open;
-    const theme = ctRef.current;
-    const ext = isUSEquity(symbolRef.current) &&
-      EXTENDED_HOURS_INTERVALS.has(intervalRef.current) &&
-      getExtendedHoursType(bar.time);
-    if (seriesTypeRef.current === 'candle') {
-      (series as ISeriesApi<'Candlestick'>).update({
-        time: bar.time as UTCTimestamp,
-        open: bar.open,
-        high: bar.high,
-        low: bar.low,
-        close: bar.close,
-      });
-    } else {
-      (series as ISeriesApi<'Area'> | ISeriesApi<'Line'>).update({
-        time: bar.time as UTCTimestamp,
-        value: bar.close,
-      });
-    }
-    vol.update({
-      time: bar.time as UTCTimestamp,
-      value: bar.volume ?? 0,
-      color: ext
-        ? up ? theme.extVolumeUp : theme.extVolumeDown
-        : up ? theme.volumeUp : theme.volumeDown,
-    });
+    paintBar(bar);
   }, [liveTick, updateSeriesData]);
 
   // --- Toolbar handlers ---
@@ -1098,10 +1049,6 @@ function ChartWidget({ instance, updateConfig }: WidgetRenderProps<ChartConfig>)
   const handleFitAll = useCallback(() => {
     chartRef.current?.timeScale().fitContent();
   }, []);
-
-  const handleResetView = useCallback(() => {
-    applyDefaultView();
-  }, [applyDefaultView]);
 
   const hasData = allDataRef.current.length > 0 || summary !== null;
 
@@ -1259,7 +1206,7 @@ function ChartWidget({ instance, updateConfig }: WidgetRenderProps<ChartConfig>)
         </div>
         <div className="flex items-center gap-2">
           <div className="flex items-center gap-0.5">
-            {WIDGET_INTERVALS.map(({ key, label }) => (
+            {CHART_INTERVALS.map((key) => (
               <button
                 key={key}
                 type="button"
@@ -1271,7 +1218,7 @@ function ChartWidget({ instance, updateConfig }: WidgetRenderProps<ChartConfig>)
                   fontWeight: config.interval === key ? 600 : 400,
                 }}
               >
-                {label}
+                {INTERVAL_LABEL[key]}
               </button>
             ))}
           </div>
@@ -1288,7 +1235,7 @@ function ChartWidget({ instance, updateConfig }: WidgetRenderProps<ChartConfig>)
             <ToolbarIconBtn title={t('dashboard:widgets.chart.fitAll')} onClick={handleFitAll}>
               <Maximize2 size={12} />
             </ToolbarIconBtn>
-            <ToolbarIconBtn title={t('dashboard:widgets.chart.resetView')} onClick={handleResetView}>
+            <ToolbarIconBtn title={t('dashboard:widgets.chart.resetView')} onClick={applyDefaultView}>
               <RotateCcw size={12} />
             </ToolbarIconBtn>
             <ToolbarIconBtn
@@ -1349,15 +1296,15 @@ function ToolbarIconBtn({
 
 export function ChartSettings({ config, onChange, onClose }: WidgetSettingsProps<ChartConfig>) {
   const { t } = useTranslation();
-  const [draft, setDraft] = useState<ChartConfig>({ ...DEFAULT_CONFIG, ...config });
-  useEffect(() => setDraft({ ...DEFAULT_CONFIG, ...config }), [config]);
+  const [draft, setDraft] = useState<ChartConfig>({ ...CHART_DEFAULTS, ...config });
+  useEffect(() => setDraft({ ...CHART_DEFAULTS, ...config }), [config]);
 
   const save = () => {
     onChange(draft);
     onClose();
   };
 
-  const types: { key: ChartType; label: string }[] = [
+  const types: { key: ChartConfig['chartType']; label: string }[] = [
     { key: 'candle', label: t('dashboard:widgets.chart.chartType_candle') },
     { key: 'area', label: t('dashboard:widgets.chart.chartType_area') },
     { key: 'line', label: t('dashboard:widgets.chart.chartType_line') },

@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react';
 import { isPlatformMode } from '../config/hostMode';
 import { LOCAL_USER_ID, hasAuthEnv } from '../config/localUser';
+import { createEmitter } from './emitter';
 
 /**
  * Browser storage keyed by the signed-in user, for state that names a workspace
@@ -24,7 +25,7 @@ export interface UserStorage {
 }
 
 let platformUser: string | null = null;
-const userListeners = new Set<() => void>();
+const userChanges = createEmitter();
 
 /**
  * The signed-in platform user, set by `authToken` whenever its session changes
@@ -34,13 +35,10 @@ const userListeners = new Set<() => void>();
 export function setStorageUser(userId: string | null): void {
   if (userId === platformUser) return;
   platformUser = userId;
-  userListeners.forEach((listener) => listener());
+  userChanges.emit();
 }
 
-export function subscribeStorageUser(listener: () => void): () => void {
-  userListeners.add(listener);
-  return () => userListeners.delete(listener);
-}
+export const subscribeStorageUser = userChanges.subscribe;
 
 /**
  * As AuthProvider presents the user: the local one wherever there is no auth

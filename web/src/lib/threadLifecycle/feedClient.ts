@@ -381,7 +381,6 @@ function onFeedEvent(raw: Record<string, unknown>): void {
       client.resyncOnSnapshot = false;
       client.pendingFullInvalidate = true;
       scheduleInvalidate();
-      const qc = getLifecycleQueryClient();
       if (qc) {
         void resyncSharedWorkspaces(qc);
         // A `thread_post` missed while detached.

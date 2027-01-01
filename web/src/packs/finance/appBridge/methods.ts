@@ -12,6 +12,7 @@ import {
   resolveFreshnessBadge,
   type FreshnessSpec,
 } from '@/lib/freshness';
+import { inTurns } from '@/lib/inTurns';
 import { providerLabel } from '@/lib/providerLabels';
 import { queryKeys } from '@/lib/queryKeys';
 import { overdueSince, quoteKey, quoteQueryOptions, type QuoteRow } from '@/lib/quotes';
@@ -217,22 +218,14 @@ const seriesFreshness = (freshness: WireFreshness | null): Freshness | null =>
  */
 export const readBarsBatch: BridgeRead = async (params, queryClient) => {
   const all = symbols(params.symbols, 50).map((s) => ({ symbol: s, args: parseBars({ ...params, symbol: s }) }));
-  const out: BarSeries[] = new Array(all.length);
-  let next = 0;
-  const worker = async () => {
-    while (next < all.length) {
-      const i = next++;
-      const { symbol: s, args } = all[i];
-      try {
-        const { bars, freshness } = await readSeries(args, queryClient);
-        out[i] = { symbol: s, bars, freshness: seriesFreshness(freshness), error: null };
-      } catch (e) {
-        out[i] = { symbol: s, bars: [], freshness: null, error: (e as Error).message || 'Request failed' };
-      }
+  return inTurns(all, BARS_BATCH_POOL, async ({ symbol: s, args }): Promise<BarSeries> => {
+    try {
+      const { bars, freshness } = await readSeries(args, queryClient);
+      return { symbol: s, bars, freshness: seriesFreshness(freshness), error: null };
+    } catch (e) {
+      return { symbol: s, bars: [], freshness: null, error: (e as Error).message || 'Request failed' };
     }
-  };
-  await Promise.all(Array.from({ length: Math.min(BARS_BATCH_POOL, all.length) }, worker));
-  return out;
+  });
 };
 
 const PROFILES_STALE_MS = 3_600_000;

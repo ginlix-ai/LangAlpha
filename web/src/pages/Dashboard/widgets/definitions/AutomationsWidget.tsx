@@ -34,6 +34,7 @@ import { serializeRowsToMarkdown } from '../framework/snapshotSerializers';
 import { wrapWidgetContext } from '@/lib/chatContext/wrapWidgetContext';
 import { AutomationsConfigSchema } from '../framework/configSchemas';
 import type { WidgetRenderProps } from '../types';
+import { GroupHeader } from './_GroupHeader';
 
 type AutomationsConfig = { limit?: number };
 
@@ -186,27 +187,7 @@ function BucketSection({
   if (items.length === 0) return null;
   return (
     <div className="flex flex-col">
-      <div
-        className="flex items-baseline gap-2 px-3 mb-0.5 sticky top-0 z-10 py-1 -mx-1"
-        style={{ backgroundColor: 'var(--color-bg-card)' }}
-      >
-        <span
-          className="text-[0.5938rem] font-semibold uppercase tracking-[0.16em]"
-          style={{ color: 'var(--color-text-tertiary)' }}
-        >
-          {t(GROUP_LABEL_KEY[group])}
-        </span>
-        <span
-          className="flex-1 h-px"
-          style={{ backgroundColor: 'var(--color-border-muted)' }}
-        />
-        <span
-          className="text-[0.625rem] dashboard-mono tabular-nums"
-          style={{ color: 'var(--color-text-tertiary)', opacity: 0.7 }}
-        >
-          {String(items.length).padStart(2, '0')}
-        </span>
-      </div>
+      <GroupHeader label={t(GROUP_LABEL_KEY[group])} count={items.length} />
       <div className="flex flex-col">
         {items.map((a) => (
           <AutomationRow
@@ -383,5 +364,3 @@ registerWidget<AutomationsConfig>({
   defaultSize: { w: 4, h: 22 },
   minSize: { w: 3, h: 14 },
 });
-
-export default AutomationsWidget;

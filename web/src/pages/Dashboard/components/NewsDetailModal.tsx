@@ -12,8 +12,9 @@ import { Loader } from '@/components/ui/loader';
 import { TickerLabel } from '@/components/TickerLogo';
 import { useToast } from '@/components/ui/use-toast';
 import { ContextBus } from '@/lib/contextBus';
-import { createDateFormatter } from '@/lib/format';
+import { formatTimestamp, fullMonthDayClockTime } from '@/lib/format';
 import { isUnclaimedEscape } from '@/lib/ime';
+import { webHref } from '@/lib/webHref';
 import { TermCard, TermStatus, TermTag, type TermTone } from '@/pages/ChatAgent/components/charts/TermCard';
 import { TermPanelContext } from '@/pages/ChatAgent/components/charts/termContext';
 import '@/pages/ChatAgent/components/charts/termPanel.css';
@@ -96,37 +97,6 @@ function sentimentTone(sentiment: string): TermTone {
   return 'muted';
 }
 
-const dateTime = createDateFormatter({
-  month: 'short',
-  day: 'numeric',
-  year: 'numeric',
-  hour: 'numeric',
-  minute: '2-digit',
-});
-
-function formatDate(dateString: string | undefined, locale: string): string {
-  if (!dateString) return '';
-  try {
-    const d = new Date(dateString);
-    return dateTime(d, locale);
-  } catch {
-    return dateString;
-  }
-}
-
-/** Only allow http(s) URLs into an <a href>. Article/fallback URLs come from
- *  external news feeds, and React does NOT block javascript:/data: schemes,
- *  which would execute on click. Returns undefined for anything non-http(s). */
-function safeHttpUrl(url: string | null | undefined): string | undefined {
-  if (!url) return undefined;
-  try {
-    const protocol = new URL(url, window.location.origin).protocol;
-    return protocol === 'http:' || protocol === 'https:' ? url : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
 /** The article's picture, beside the reading column. A feed's image link is
  *  often dead, and a broken picture says less than none, so one that fails
  *  takes its frame with it. */
@@ -159,7 +129,7 @@ function NewsBody({
 }) {
   const { t } = useTranslation();
   const locale = useLocale();
-  const safeArticleUrl = safeHttpUrl(article?.article_url);
+  const safeArticleUrl = webHref(article?.article_url);
   const closeButton = onClose ? (
     <button type="button" className="dash-window-x" onClick={onClose} aria-label={t('dashboard:newsDetail.close')}>
       <X size={16} />
@@ -186,7 +156,7 @@ function NewsBody({
 
   const { rows: impact, scored: aiScored } = tickerImpactRows(article.sentiments, article.tickers);
   const keywords = article.keywords ?? [];
-  const image = safeHttpUrl(article.image_url);
+  const image = webHref(article.image_url);
   const hasSide = !!image || keywords.length > 0;
 
   return (
@@ -195,7 +165,7 @@ function NewsBody({
         <div className="term-line dash-window-meta">
           {article.source?.name && <TermTag tone="neutral">{article.source.name}</TermTag>}
           {article.author && <span className="term-t3">{article.author}</span>}
-          {article.published_at && <span className="term-t3">{formatDate(article.published_at, locale)}</span>}
+          {article.published_at && <span className="term-t3">{formatTimestamp(article.published_at, locale, fullMonthDayClockTime)}</span>}
           <span className="term-push dash-window-acts">
             {onAttach && (
               <button

@@ -1,12 +1,8 @@
-import { describe, it, expect, beforeAll } from 'vitest';
+import { describe, it, expect } from 'vitest';
 import { reconcileLayouts, placeAtBottom } from '../reconcile';
 import '../../index'; // Register all widgets so getWidget() returns definitions.
 
 describe('reconcileLayouts', () => {
-  beforeAll(() => {
-    // registrations happen on import; this is a no-op marker.
-  });
-
   it('drops layout entries whose widgets no longer exist', () => {
     const widgets = [{ id: 'w1', type: 'news.feed', config: {} }];
     const layouts = {

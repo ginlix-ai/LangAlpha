@@ -63,9 +63,7 @@ function IndexCardBody({ index, date }: { index: IndexData; date: string }) {
   const hasQuote = index.quoteAvailable !== false;
   const ch = Number(index.change);
   const pct = Number(index.changePercent);
-  const chartData: SparklineDataPoint[] = (index.sparklineData || []).map((pt, i) =>
-    typeof pt === 'object' ? { ...pt, i } : { val: pt as unknown as number, i },
-  );
+  const chartData: SparklineDataPoint[] = (index.sparklineData || []).map((pt, i) => ({ ...pt, i }));
   const tone = hasQuote
     ? index.isPositive ? 'var(--color-profit)' : 'var(--color-loss)'
     : 'var(--color-term-text-tertiary)';

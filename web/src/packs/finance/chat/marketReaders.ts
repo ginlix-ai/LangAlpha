@@ -209,8 +209,6 @@ export interface StockPrices {
   currency: string | null;
   /** Places its prices print up to (lib/bars `quotePlaces`), so a sub-dollar close keeps its digits. */
   places: number;
-  /** The venue's zone, the clock every bar's time is written in. */
-  tz: string;
   /** What `chartBars` are drawn at, as the bars API names it: `1day`, `1hour`. */
   interval: string;
   /** The daily bars that have a time and a close: the card's line. */
@@ -255,7 +253,6 @@ export function readStockPrices(artifact: Record<string, unknown>): StockPrices 
     // The tool stamps its currency; an older artifact falls back to the suffix.
     currency: quoteCurrency(text(artifact.price_currency), symbol),
     places: quotePlaces(symbol, { currency: text(artifact.price_currency), assetClass: text(artifact.asset_class), price: lastClose }),
-    tz,
     // The tool says `daily` where the bars API says `1day`.
     interval: interval === 'daily' ? '1day' : interval,
     days,

@@ -8,15 +8,9 @@ import { Wallet } from 'lucide-react';
 import { useDashboardContext } from '../framework/DashboardDataContext';
 import { registerWidget } from '../framework/WidgetRegistry';
 import { useWidgetContextExport } from '@/lib/chatContext/contextSnapshot';
-import {
-  serializeQuoteRowsToMarkdown,
-  serializeQuoteRowToMarkdown,
-} from '../framework/snapshotSerializers';
-import { wrapWidgetContext } from '@/lib/chatContext/wrapWidgetContext';
 import { PortfolioWatchlistConfigSchema } from '../framework/configSchemas';
 import { RowAttachButton } from '../../components/RowAttachButton';
 import type { WidgetRenderProps } from '../types';
-import { watchlistQuoteRow } from '../../hooks/useWatchlistData';
 import { WidgetCardMeta } from '../framework/widgetCardSlots';
 import {
   HoldingsAddButton,
@@ -28,13 +22,7 @@ import {
   WatchlistRowItem,
   WatchlistTable,
 } from './_holdingsPrimitives';
-import {
-  formatPortfolioNavMarkdownLine,
-  portfolioRowData,
-  portfolioSummary,
-  serializePortfolioRowsToMarkdown,
-  serializePortfolioRowToMarkdown,
-} from './_holdingsHelpers';
+import { portfolioExporters, watchlistExporters } from './_holdingsExport';
 
 type PWTabKey = 'watchlist' | 'portfolio';
 
@@ -67,95 +55,13 @@ function PortfolioWatchlistWidget({
   // Snapshot exporter — full payload reflects whichever tab the user is viewing
   // (the agent should see what the user sees). Per-row attach delegates to the
   // active tab's row collection.
-  useWidgetContextExport(instance.id, {
-    full: () => {
-      if (activeTab === 'watchlist') {
-        const rows = watchlist.rows.map(watchlistQuoteRow);
-        const body = serializeQuoteRowsToMarkdown(rows);
-        const text = wrapWidgetContext(
-          'personal.portfolioWatchlist',
-          { tab: 'watchlist', count: rows.length },
-          body,
-        );
-        return {
-          widget_type: 'personal.portfolioWatchlist',
-          widget_id: instance.id,
-          label: `${t('dashboard:widgets.portfolioWatchlist.headerWatchlist')} · ${rows.length}`,
-          description: rows.length ? t('dashboard:widgets.context.symbols', { count: rows.length }) : t('dashboard:widgets.context.empty'),
-          captured_at: new Date().toISOString(),
-          text,
-          data: { tab: 'watchlist', rows },
-        };
-      }
-      const rows = portfolio.rows.map(portfolioRowData);
-      const summary = portfolioSummary(portfolio.rows);
-      const navLine = formatPortfolioNavMarkdownLine(summary, locale);
-      const lines: string[] = [];
-      if (navLine) lines.push(navLine, '');
-      lines.push(serializePortfolioRowsToMarkdown(rows));
-      const text = wrapWidgetContext(
-        'personal.portfolioWatchlist',
-        { tab: 'portfolio', count: rows.length },
-        lines.join('\n'),
-      );
-      return {
-        widget_type: 'personal.portfolioWatchlist',
-        widget_id: instance.id,
-        label: `${t('dashboard:widgets.portfolioWatchlist.headerHoldings')} · ${rows.length}`,
-        description: rows.length ? t('dashboard:widgets.context.holdings', { count: rows.length }) : t('dashboard:widgets.context.empty'),
-        captured_at: new Date().toISOString(),
-        text,
-        data: { tab: 'portfolio', rows, summary },
-      };
-    },
-    rows: (rowId: string) => {
-      if (activeTab === 'watchlist') {
-        const row = watchlist.rows.find((r) => (r.watchlist_item_id ?? r.symbol) === rowId);
-        if (!row) return null;
-        const quote = watchlistQuoteRow(row);
-        const body = serializeQuoteRowToMarkdown(quote);
-        const text = wrapWidgetContext(
-          'personal.portfolioWatchlist/row',
-          { tab: 'watchlist', symbol: row.symbol },
-          body,
-        );
-        return {
-          widget_type: 'personal.portfolioWatchlist/row',
-          widget_id: `${instance.id}/${rowId}`,
-          label:
-            row.symbol +
-            (row.quoteAvailable !== false && row.changePercent !== undefined
-              ? ` · ${row.changePercent >= 0 ? '+' : ''}${row.changePercent.toFixed(2)}%`
-              : ''),
-          description: t('dashboard:widgets.portfolioWatchlist.headerWatchlist'),
-          captured_at: new Date().toISOString(),
-          text,
-          data: { row: quote, tab: 'watchlist' },
-        };
-      }
-      const row = portfolio.rows.find((r) => (r.user_portfolio_id ?? r.symbol) === rowId);
-      if (!row) return null;
-      const body = serializePortfolioRowToMarkdown(row);
-      const text = wrapWidgetContext(
-        'personal.portfolioWatchlist/row',
-        { tab: 'portfolio', symbol: row.symbol },
-        body,
-      );
-      return {
-        widget_type: 'personal.portfolioWatchlist/row',
-        widget_id: `${instance.id}/${rowId}`,
-        label:
-          row.symbol +
-          (row.quoteAvailable !== false && row.unrealizedPlPercent != null
-            ? ` · ${row.unrealizedPlPercent >= 0 ? '+' : ''}${row.unrealizedPlPercent.toFixed(2)}%`
-            : ''),
-        description: t('dashboard:widgets.portfolioWatchlist.headerHoldings'),
-        captured_at: new Date().toISOString(),
-        text,
-        data: { row: portfolioRowData(row), tab: 'portfolio' },
-      };
-    },
-  });
+  const exportSource = { widgetType: 'personal.portfolioWatchlist', instanceId: instance.id, tab: activeTab, t };
+  useWidgetContextExport(
+    instance.id,
+    activeTab === 'watchlist'
+      ? watchlistExporters(watchlist.rows, { ...exportSource, title: t('dashboard:widgets.portfolioWatchlist.headerWatchlist') })
+      : portfolioExporters(portfolio.rows, { ...exportSource, title: t('dashboard:widgets.portfolioWatchlist.headerHoldings') }, locale),
+  );
 
   // The tabs dissolve in one cell at the same scroll offset, so a tab opens at
   // its top rather than out of view below a short list. The list scrolls in
@@ -263,7 +169,7 @@ function PortfolioWatchlistWidget({
                         attach={
                           <RowAttachButton
                             instanceId={instance.id}
-                            rowId={String(row.user_portfolio_id ?? row.symbol)}
+                            rowId={row.user_portfolio_id ?? row.symbol}
                           />
                         }
                       />

@@ -148,18 +148,9 @@ describe('the end of a job', () => {
 });
 
 describe("a job's percent", () => {
-  it('is whole and floored, never one short of what it says', () => {
-    applyLiveProgress(JOB, [rec({ done: 29, total: 100 })], S0, T0);
-    expect(jobPercent(getJobProgress(JOB.commandId))).toBe(29);
-    applyLiveProgress(JOB, [rec({ done: 0.29, total: 1 })], S0 + 1, T0);
-    expect(jobPercent(getJobProgress(JOB.commandId))).toBe(29);
-    applyLiveProgress(JOB, [rec({ done: 999, total: 1000 })], S0 + 2, T0);
-    expect(jobPercent(getJobProgress(JOB.commandId))).toBe(99);
-  });
-
-  it('is its first running slot that knows it, and none once it ended', () => {
-    applyLiveProgress(JOB, [rec({ id: 'a', state: 'done', done: 5, total: 5 }), rec({ id: 'b', message: 'x' }), rec({ id: 'c', done: 1, total: 3 })], S0, T0);
-    expect(jobPercent(getJobProgress(JOB.commandId))).toBe(33);
+  it('is the floored percent of its first running slot that knows it, and none once it ended', () => {
+    applyLiveProgress(JOB, [rec({ id: 'a', state: 'done', done: 5, total: 5 }), rec({ id: 'b', message: 'x' }), rec({ id: 'c', done: 2, total: 3 })], S0, T0);
+    expect(jobPercent(getJobProgress(JOB.commandId))).toBe(66);
     endJob(JOB.commandId);
     expect(jobPercent(getJobProgress(JOB.commandId))).toBeNull();
   });

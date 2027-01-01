@@ -99,11 +99,4 @@ describe("the thread's readings", () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     await expect(readings(['finance'])).rejects.toThrow('thread readings: crm supplies "quotes", which it does not declare');
   });
-
-  it('refuse a key the pack did not declare', async () => {
-    const { threadReadingsProvider } = await import('@/pages/ChatAgent/components/chatView/threadReadings');
-    const Crm = threadReadingsProvider('crm', ['crmScore']);
-    vi.spyOn(console, 'error').mockImplementation(() => {});
-    expect(() => render(<Crm value={{ quotes: {} }}>{null}</Crm>)).toThrow('thread readings: crm supplies "quotes", which it does not declare');
-  });
 });

@@ -10,13 +10,14 @@ import { MobileBottomSheet } from '@/components/ui/mobile-bottom-sheet';
 import { Loader } from '@/components/ui/loader';
 import { useToast } from '@/components/ui/use-toast';
 import { ContextBus } from '@/lib/contextBus';
-import { createDateFormatter } from '@/lib/format';
+import { formatTimestamp, fullMonthDayClockTime } from '@/lib/format';
 import { isUnclaimedEscape } from '@/lib/ime';
 import { buildInsightWidgetSnapshot, normalizeInsight } from '../utils/insightFetch';
 import { useLocale } from '@/hooks/useLocale';
 import { TermCard, TermTag } from '@/pages/ChatAgent/components/charts/TermCard';
 import { TermChange } from '@/packs/finance/chat/TermMarks';
 import { TermLink } from '@/pages/ChatAgent/components/charts/TermPanel';
+import { hostOf } from '@/pages/ChatAgent/components/charts/cardReaders';
 import { TermPanelContext } from '@/pages/ChatAgent/components/charts/termContext';
 import './dashWindow.css';
 
@@ -52,32 +53,6 @@ interface InsightDetail {
 interface InsightDetailModalProps {
   marketInsightId: string | null;
   onClose: () => void;
-}
-
-const dateTime = createDateFormatter({
-  month: 'short',
-  day: 'numeric',
-  year: 'numeric',
-  hour: 'numeric',
-  minute: '2-digit',
-});
-
-function formatDate(dateString: string | undefined, locale: string): string {
-  if (!dateString) return '';
-  try {
-    const d = new Date(dateString);
-    return dateTime(d, locale);
-  } catch {
-    return dateString;
-  }
-}
-
-function hostOf(url: string): string {
-  try {
-    return new URL(url).hostname.replace('www.', '');
-  } catch {
-    return url;
-  }
 }
 
 /** How many sources show before the list is asked to open. */
@@ -141,7 +116,7 @@ function InsightBody({
         <div className="term-line dash-window-meta">
           <TermTag tone="neutral">{t('dashboard:insightDetail.eyebrow')}</TermTag>
           {detail.model && <span className="term-t3">{detail.model}</span>}
-          {detail.completed_at && <span className="term-t3">{formatDate(detail.completed_at, locale)}</span>}
+          {detail.completed_at && <span className="term-t3">{formatTimestamp(detail.completed_at, locale, fullMonthDayClockTime)}</span>}
           <span className="term-push dash-window-acts">
             {onAttach && (
               <button
@@ -177,7 +152,7 @@ function InsightBody({
                       <div className="term-line">
                         <span className="term-t3">{String(i + 1).padStart(2, '0')}</span>
                         <span className="dash-window-story-title">{item.title}</span>
-                        {url && <span className="term-push"><TermLink href={url}>{hostOf(url)}</TermLink></span>}
+                        {url && <span className="term-push"><TermLink href={url}>{hostOf(url) || url}</TermLink></span>}
                       </div>
                       <p className="dash-window-prose dash-window-prose--sub">{item.body}</p>
                     </li>
@@ -204,14 +179,17 @@ function InsightBody({
             {sources.length > 0 && (
               <TermCard title={t('dashboard:insightDetail.sources')} meta={sources.length}>
                 <ul className="dash-window-sources">
-                  {shownSources.map((source, i) => (
-                    <li key={i}>
-                      <a href={source.url} target="_blank" rel="noopener noreferrer" title={source.title || source.url}>
-                        <span className="term-fill">{source.title || hostOf(source.url)}</span>
-                        <span className="term-t3">{hostOf(source.url)}</span>
-                      </a>
-                    </li>
-                  ))}
+                  {shownSources.map((source, i) => {
+                    const host = hostOf(source.url) || source.url;
+                    return (
+                      <li key={i}>
+                        <a href={source.url} target="_blank" rel="noopener noreferrer" title={source.title || source.url}>
+                          <span className="term-fill">{source.title || host}</span>
+                          <span className="term-t3">{host}</span>
+                        </a>
+                      </li>
+                    );
+                  })}
                 </ul>
                 {sources.length > SOURCES_SHOWN && (
                   <button

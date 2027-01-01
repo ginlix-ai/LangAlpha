@@ -16,7 +16,7 @@ export interface PackCommandReport {}
 
 /**
  * The same fields as a report row's provenance keeps them, written by the
- * pack's message block kind (`MessageBlockKind.reports.read`).
+ * pack's report reader (`CommandReportsPart.fields`).
  */
 export interface PackCommandReportProvenance {}
 

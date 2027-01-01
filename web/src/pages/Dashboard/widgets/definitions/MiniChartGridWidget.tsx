@@ -64,6 +64,12 @@ interface SparkState {
 
 const BAR_CAP = SPARK_DAYS + 5;
 
+/** What the grid shows until symbols are picked: the watchlist, else blue chips. */
+function defaultSymbols(rows: { symbol: string }[]): string[] {
+  const fromWatchlist = rows.map((r) => r.symbol).filter(Boolean);
+  return fromWatchlist.length > 0 ? fromWatchlist.slice(0, 12) : DEFAULT_BLUE_CHIPS;
+}
+
 function barsToCell(symbol: string, bars: ChartBar[], currency: string | null): CellData | null {
   const tail = bars.slice(-SPARK_DAYS);
   const closes = tail.map((b) => b.close);
@@ -125,9 +131,7 @@ function MiniChartGridWidget({ instance }: WidgetRenderProps<MiniChartGridConfig
   const effectiveSymbols = useMemo(() => {
     const configured = (instance.config.symbols ?? []).filter(Boolean);
     if (configured.length > 0) return configured.slice(0, MAX_SYMBOLS);
-    const fromWatchlist = watchlist.rows.map((r) => r.symbol).filter(Boolean);
-    if (fromWatchlist.length > 0) return fromWatchlist.slice(0, 12);
-    return DEFAULT_BLUE_CHIPS;
+    return defaultSymbols(watchlist.rows);
   }, [instance.config.symbols, watchlist.rows]);
 
   // Per-symbol delta-poll state, carried across the 120s refetches so each
@@ -189,10 +193,7 @@ function MiniChartGridWidget({ instance }: WidgetRenderProps<MiniChartGridConfig
     return cells.map((cell) => {
       const price = quotes[quoteKey(cell.symbol)]?.price;
       if (price == null) return cell;
-      const closes = cell.closes.length
-        ? [...cell.closes.slice(0, -1), price]
-        : cell.closes;
-      return { ...cell, closes, last: price };
+      return { ...cell, closes: [...cell.closes.slice(0, -1), price], last: price };
     });
   }, [data, quotes]);
 
@@ -323,12 +324,7 @@ function MiniChartGridSettings({
   // defaults. Opening settings is side-effect-free — prefs only commit
   // on the user's first add/remove, which captures the full displayed
   // list as the starting edit state.
-  const displayedSymbols = (() => {
-    if (config.symbols?.length) return config.symbols;
-    const fromWatchlist = watchlist.rows.map((r) => r.symbol).filter(Boolean);
-    if (fromWatchlist.length > 0) return fromWatchlist.slice(0, 12);
-    return DEFAULT_BLUE_CHIPS;
-  })();
+  const displayedSymbols = config.symbols?.length ? config.symbols : defaultSymbols(watchlist.rows);
   return (
     <div className="space-y-4">
       <SymbolListField
@@ -356,9 +352,5 @@ registerWidget<MiniChartGridConfig>({
   configSchema: MiniChartGridConfigSchema,
   defaultSize: { w: 12, h: 16 },
   minSize: { w: 6, h: 10 },
-  initConfig: (ctx) => {
-    const fromWatchlist = ctx.watchlist.rows.map((r) => r.symbol).filter(Boolean);
-    if (fromWatchlist.length > 0) return { symbols: fromWatchlist.slice(0, 12) };
-    return { symbols: DEFAULT_BLUE_CHIPS };
-  },
+  initConfig: (ctx) => ({ symbols: defaultSymbols(ctx.watchlist.rows) }),
 });

@@ -21,6 +21,7 @@
  */
 import { useSyncExternalStore } from 'react';
 import { registerAuthReset } from '@/lib/authResets';
+import { createEmitter } from '@/lib/emitter';
 import type { CommandRun } from '@/types/commands';
 import {
   isStale,
@@ -174,7 +175,7 @@ let settledUnseen = new Map<string, number>();
  * re-renders nothing.
  */
 let heardAgain = new WeakMap<JobSlot, { at: number; heardAt: number }>();
-const listeners = new Set<() => void>();
+const changes = createEmitter();
 let sweepTimer: ReturnType<typeof setInterval> | null = null;
 
 /**
@@ -193,14 +194,7 @@ function scheduleSweep(): void {
 
 function changed(): void {
   scheduleSweep();
-  for (const listener of [...listeners]) listener();
-}
-
-function subscribe(listener: () => void): () => void {
-  listeners.add(listener);
-  return () => {
-    listeners.delete(listener);
-  };
+  changes.emit();
 }
 
 function callKey(threadId: string, toolCallId: string): string {
@@ -667,15 +661,15 @@ export function jobPercent(job: JobProgress | undefined): number | null {
 
 /** A job's progress by its command id: what a pack's panel tab reads. */
 export function useJobProgress(commandId: string | null | undefined): JobProgress | undefined {
-  return useSyncExternalStore(subscribe, () => getJobProgress(commandId));
+  return useSyncExternalStore(changes.subscribe, () => getJobProgress(commandId));
 }
 
 /** The progress of the job a tool call started, before and after it is handed off. */
 export function useToolCallProgress(call: ToolCallRef): JobProgress | undefined {
-  return useSyncExternalStore(subscribe, () => getToolCallProgress(call));
+  return useSyncExternalStore(changes.subscribe, () => getToolCallProgress(call));
 }
 
 /** `jobPercent` of one command, which re-renders only when the whole percent moves. */
 export function useJobPercent(commandId: string | null | undefined): number | null {
-  return useSyncExternalStore(subscribe, () => jobPercent(getJobProgress(commandId)));
+  return useSyncExternalStore(changes.subscribe, () => jobPercent(getJobProgress(commandId)));
 }

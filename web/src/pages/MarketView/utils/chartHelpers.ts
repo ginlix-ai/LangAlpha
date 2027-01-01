@@ -76,25 +76,17 @@ export function calculateRSI(data: OHLCDataPoint[], period: number = 14): RSIRes
 
   let beforeLast: RSIState | undefined;
   // Wilder's exponential smoothing for subsequent values
+  let state: RSIState = { avgGain, avgLoss, lastClose: data[period].close, period };
   for (let i = period + 1; i < data.length; i++) {
-    if (i === data.length - 1) beforeLast = { avgGain, avgLoss, lastClose: data[i - 1].close, period };
-    const change = data[i].close - data[i - 1].close;
-    const currentGain = change > 0 ? change : 0;
-    const currentLoss = change < 0 ? -change : 0;
-    avgGain = (avgGain * (period - 1) + currentGain) / period;
-    avgLoss = (avgLoss * (period - 1) + currentLoss) / period;
-    const rs = avgLoss === 0 ? 100 : avgGain / avgLoss;
-    const rsi = avgLoss === 0 ? 100 : 100 - 100 / (1 + rs);
-    if (!isNaN(rsi) && isFinite(rsi)) {
-      result.push({ time: data[i].time, value: rsi });
+    if (i === data.length - 1) beforeLast = state;
+    const next = updateRSIIncremental(state, data[i].close);
+    state = next.state;
+    if (!isNaN(next.value) && isFinite(next.value)) {
+      result.push({ time: data[i].time, value: next.value });
     }
   }
 
-  return {
-    data: result,
-    beforeLast,
-    state: { avgGain, avgLoss, lastClose: data[data.length - 1].close, period },
-  };
+  return { data: result, beforeLast, state };
 }
 
 /**

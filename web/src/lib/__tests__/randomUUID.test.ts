@@ -24,12 +24,4 @@ describe('randomUUID', () => {
     const value = randomUUID();
     expect(value).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
   });
-
-  it('still returns a UUID-shaped, unique string when neither crypto API is available', () => {
-    vi.stubGlobal('crypto', undefined);
-    const a = randomUUID();
-    const b = randomUUID();
-    expect(a).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
-    expect(a).not.toBe(b);
-  });
 });

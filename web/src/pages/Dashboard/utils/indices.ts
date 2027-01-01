@@ -59,9 +59,7 @@ export async function getIndex(symbol: string): Promise<IndexData> {
 
     return result;
   } catch (e: unknown) {
-    const err = e as { response?: { status?: number; data?: { detail?: unknown } }; message?: string };
-    console.error(`[API] getIndex - ${norm}: Error:`, err?.message);
-    const msg = err.response?.data?.detail ?? err.message;
-    throw new Error(typeof msg === 'string' ? msg : String(msg));
+    console.error(`[API] getIndex - ${norm}: Error:`, (e as { message?: string })?.message);
+    throw e;
   }
 }

@@ -1,12 +1,10 @@
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useUpdatePreferences } from '@/hooks/useUpdatePreferences';
-import { PREFERENCES_CHANNEL } from '@/lib/preferencesChannel';
+import { announcePreferencesChanged } from '@/lib/preferencesChannel';
 import { queryKeys } from '@/lib/queryKeys';
 import type { UserPreferences } from '@/types/api';
 import type { DashboardPrefs } from '../types';
-
-export const BROADCAST_CHANNEL = PREFERENCES_CHANNEL;
 
 /**
  * Single writer for `other_preference.dashboard`. Centralizes three concerns
@@ -19,9 +17,9 @@ export const BROADCAST_CHANNEL = PREFERENCES_CHANNEL;
  *    sibling over a newer write from another tab or an in-flight settings
  *    change.
  *
- * 2. **Cross-tab broadcast.** Post `{type:'updated'}` to the dashboard-prefs
- *    BroadcastChannel on success so other tabs invalidate their cache and
- *    refetch — covers cross-tab consistency without relying on alt-tab focus.
+ * 2. **Cross-tab broadcast.** Announce the write on success so other tabs
+ *    invalidate their cache and refetch. That covers cross-tab consistency
+ *    without relying on alt-tab focus.
  *
  * 3. **Cold-cache safety.** Refuse the write when the cache is cold AND no
  *    fallback snapshot was supplied. The server replaces the `dashboard` key
@@ -33,19 +31,6 @@ export const BROADCAST_CHANNEL = PREFERENCES_CHANNEL;
 export function useDashboardPrefsWriter() {
   const updatePrefs = useUpdatePreferences();
   const queryClient = useQueryClient();
-
-  // One channel per hook instance so postMessage doesn't pay the
-  // construction cost on every write. Reset on unmount.
-  const bcRef = useRef<BroadcastChannel | null>(null);
-  useEffect(() => {
-    if (typeof BroadcastChannel === 'undefined') return;
-    const chan = new BroadcastChannel(BROADCAST_CHANNEL);
-    bcRef.current = chan;
-    return () => {
-      chan.close();
-      bcRef.current = null;
-    };
-  }, []);
 
   const writeDashboardPrefs = useCallback(
     (
@@ -85,15 +70,7 @@ export function useDashboardPrefsWriter() {
         // those stop once the page unmounts, and the page saves an edit still
         // waiting as it is left. Another tab not told would keep the older
         // layout and save it over this one at its next edit.
-        .then(() => {
-          if (bcRef.current) {
-            bcRef.current.postMessage({ type: 'updated' });
-          } else if (typeof BroadcastChannel !== 'undefined') {
-            const chan = new BroadcastChannel(BROADCAST_CHANNEL);
-            chan.postMessage({ type: 'updated' });
-            chan.close();
-          }
-        }, () => {});
+        .then(announcePreferencesChanged, () => {});
       return true;
     },
     [updatePrefs, queryClient]

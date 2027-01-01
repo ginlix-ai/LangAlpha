@@ -1,4 +1,4 @@
-import { useEffect, useRef, type RefObject } from 'react';
+import { useEffect, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 import { LineStyle, type ISeriesApi, type IPriceLine } from 'lightweight-charts';
 
@@ -24,25 +24,15 @@ interface PriceTargets {
  */
 export function useChartAnnotations(
   candlestickSeriesRef: RefObject<ISeriesApi<'Candlestick'> | null>,
-  _stockMeta: unknown,
   quoteData: QuoteData | null,
   priceTargets: PriceTargets | null,
   annotationsVisible: boolean,
   symbol: string | null
 ): void {
   const { t } = useTranslation();
-  const priceLinesRef = useRef<IPriceLine[]>([]);
 
   useEffect(() => {
-    // Clear all existing price lines
     const series = candlestickSeriesRef.current;
-    if (series) {
-      priceLinesRef.current.forEach((line) => {
-        try { series.removePriceLine(line); } catch (_) { /* already removed */ }
-      });
-    }
-    priceLinesRef.current = [];
-
     if (!annotationsVisible || !series) return;
 
     const lines: IPriceLine[] = [];
@@ -80,8 +70,6 @@ export function useChartAnnotations(
       addLine(priceTargets.targetLow, t('marketView:priceLine.targetLow'), 'rgba(251,191,36,0.4)', LineStyle.Dotted);
       addLine(priceTargets.targetConsensus, t('marketView:priceLine.targetConsensus'), 'rgba(168,85,247,0.5)', LineStyle.Dashed);
     }
-
-    priceLinesRef.current = lines;
 
     return () => {
       if (series) {

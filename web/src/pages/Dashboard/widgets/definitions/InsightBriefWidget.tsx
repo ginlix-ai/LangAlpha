@@ -16,7 +16,7 @@ import { buildInsightSnapshot, normalizeInsight } from '../../utils/insightFetch
 import { InsightBriefConfigSchema } from '../framework/configSchemas';
 import type { WidgetRenderProps } from '../types';
 
-type InsightBriefConfig = { variant?: 'latest' | 'personalized' };
+type InsightBriefConfig = Record<string, never>;
 
 function InsightBriefWidget({ instance }: WidgetRenderProps<InsightBriefConfig>) {
   const { t } = useTranslation();
@@ -91,7 +91,7 @@ registerWidget<InsightBriefConfig>({
   category: 'intel',
   icon: Sparkles,
   component: InsightBriefWidget,
-  defaultConfig: { variant: 'latest' },
+  defaultConfig: {},
   configSchema: InsightBriefConfigSchema,
   defaultSize: { w: 8, h: 12 },
   minSize: { w: 4, h: 6 },

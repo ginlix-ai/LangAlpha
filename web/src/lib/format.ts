@@ -66,11 +66,11 @@ const dateTime = createDateFormatter({
 
 /** A timestamp string as a date and time in `locale`. An unparseable one comes
  *  back as written, since Intl throws a RangeError on an invalid Date. */
-export function formatTimestamp(ts: string | null | undefined, locale: string): string {
+export function formatTimestamp(ts: string | null | undefined, locale: string, format = dateTime): string {
   if (!ts) return '';
   const d = new Date(ts);
   if (Number.isNaN(d.getTime())) return ts;
-  return dateTime(d, locale);
+  return format(d, locale);
 }
 
 const listFormat = perLocale((locale) => new Intl.ListFormat(locale, { type: 'conjunction' }));
@@ -276,7 +276,7 @@ export function relativeTime(
 const weekdayClockTime = createDateFormatter({ weekday: 'long', hour: 'numeric', minute: '2-digit' });
 export const monthDay = createDateFormatter({ month: 'short', day: 'numeric' });
 export const monthDayClockTime = createDateFormatter({ month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
-const fullMonthDayClockTime = createDateFormatter({ year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+export const fullMonthDayClockTime = createDateFormatter({ year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 export const fullDateTime = createDateFormatter({ dateStyle: 'full', timeStyle: 'long' });
 
 /** Midnight of the local day `ms` falls on, or of the one `days` after it: two

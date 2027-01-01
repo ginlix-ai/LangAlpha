@@ -3,16 +3,9 @@
  * All backend endpoints used by the MarketView page
  */
 import { api } from '@/api/client';
-import { normalizeIndexKey } from '@/lib/marketUtils';
-import { isIndexFamilySpelling } from '@/lib/bars/exchanges';
 import type { RealTimePrice, SnapshotData, StockInfo, StockQuoteResult } from '@/types/market';
 import type { CompanyOverviewArtifact } from '@/lib/quotes/overview';
 import type { StoredChartLayer } from '../types/chartLayer';
-
-// Legacy full-window bar loader now lives in lib/bars (so lib/ never imports a
-// page); re-exported for page-internal callers that still import it from here.
-export { fetchStockData } from '@/lib/bars/legacyBars';
-export type { StockDataResult } from '@/lib/bars/legacyBars';
 
 const baseURL = api.defaults.baseURL;
 
@@ -31,39 +24,8 @@ export function getMarketDataWSUrl(market: string = 'stock', interval: string = 
 }
 
 /**
- * GET /api/v1/market-data/snapshots/stocks/{symbol} — single stock snapshot
- * Returns snapshot data with name, price, change, previous_close, open, high, low, volume, etc.
- */
-export async function fetchSnapshot(symbol: string, { signal }: { signal?: AbortSignal } = {}): Promise<SnapshotData | null> {
-  if (!symbol || !symbol.trim()) throw new Error('Symbol is required');
-  const symbolUpper = symbol.trim().toUpperCase();
-  const isIndex = isIndexFamilySpelling(symbolUpper);
-  const norm = normalizeIndexKey(symbolUpper);
-  const endpoint = isIndex
-    ? `/api/v1/market-data/snapshots/indexes?symbols=${encodeURIComponent(norm)}`
-    : `/api/v1/market-data/snapshots/stocks/${encodeURIComponent(symbolUpper)}`;
-  try {
-    const { data } = await api.get(endpoint, { signal });
-    // Single stock endpoint returns SnapshotData directly;
-    // index batch returns { snapshots: [...], count } — extract first match
-    if (isIndex) {
-      const results: SnapshotData[] = data?.snapshots || [];
-      if (Array.isArray(results)) return results.find((s: SnapshotData) => normalizeIndexKey(s.symbol) === norm) || results[0] || null;
-      return null;
-    }
-    return data || null;
-  } catch (error: unknown) {
-    if (error instanceof Error && (error.name === 'CanceledError' || error.name === 'AbortError')) throw error;
-    console.error('Error fetching snapshot:', error);
-    return null;
-  }
-}
-
-/**
  * Pure transform: raw snapshot row → { stockInfo, realTimePrice, snapshot }.
- * A null/price-less snapshot yields the fallback shape (no realTimePrice). Kept
- * side-effect-free so both `fetchStockQuote` and the quote-layer-driven
- * `useStockData` derive an identical result from the same snapshot.
+ * A null/price-less snapshot yields the fallback shape (no realTimePrice).
  *
  * A row rolled to the coming trade date has no price of its own until its
  * regular session trades (overnight, pre-market, and the closed hour before
@@ -135,28 +97,6 @@ export function mapSnapshotToStockQuote(symbol: string, snap: SnapshotData | nul
 
   return { stockInfo, realTimePrice, snapshot: snap };
 }
-
-/**
- * Consolidated stock quote — uses snapshot endpoint for accurate price/change data.
- * Returns { stockInfo, realTimePrice, snapshot } where snapshot is the raw snapshot data.
- */
-export async function fetchStockQuote(symbol: string, { signal }: { signal?: AbortSignal } = {}): Promise<StockQuoteResult> {
-  if (!symbol || !symbol.trim()) {
-    throw new Error('Symbol is required');
-  }
-
-  try {
-    const snap = await fetchSnapshot(symbol, { signal });
-    return mapSnapshotToStockQuote(symbol, snap);
-  } catch (error: unknown) {
-    if (error instanceof Error && (error.name === 'CanceledError' || error.name === 'AbortError')) {
-      throw error;
-    }
-    console.error('Error fetching stock quote:', error);
-    return mapSnapshotToStockQuote(symbol, null);
-  }
-}
-
 
 /**
  * Fetch company overview data (fundamentals, analyst ratings, earnings, revenue breakdown).

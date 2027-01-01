@@ -41,8 +41,7 @@ import {
 } from './nvdaSeries';
 import { PanelTab } from '@/pages/Onboarding/engine/introScenes/panelParts';
 import { PANEL_W, ThreadPage } from '@/pages/Onboarding/engine/introScenes/threadParts';
-import { HEADER_H } from '@/pages/Onboarding/engine/introScenes/transcriptParts';
-import { Reply, Transcript } from '@/pages/Onboarding/engine/introScenes/transcriptParts';
+import { HEADER_H, Reply, Transcript } from '@/pages/Onboarding/engine/introScenes/transcriptParts';
 import type { IntroScene } from '@/pages/Onboarding/engine/introScenes/types';
 
 /* The thread intro's chart step: a chart tab in the file panel

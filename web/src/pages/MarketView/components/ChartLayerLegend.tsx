@@ -201,12 +201,11 @@ function ListRow({ entry, actions }: { entry: ChartLayerEntry; actions: LayerAct
  * no hover, so a tap is the click.
  */
 function ChipPopover({
-  chipClassName, chipContent, children, contentClassName, layerId,
+  chipClassName, chipContent, children, layerId,
 }: {
   chipClassName: string;
   chipContent: React.ReactNode;
   children: React.ReactNode;
-  contentClassName?: string;
   /** The layer whose title the chip shows; marks the chip for the snapshot's render report. */
   layerId?: string;
 }): React.ReactElement {
@@ -271,7 +270,7 @@ function ChipPopover({
         onInteractOutside={(e) => { if (chip.current?.contains(e.target as Node)) e.preventDefault(); }}
         onPointerEnter={stopTimer}
         onPointerLeave={() => { if (!pinned) later(false, HOVER_CLOSE_MS); }}
-        className={cn('w-80 border-[var(--color-shell-edge,var(--color-border-muted))] p-3', contentClassName)}
+        className="w-80 border-[var(--color-shell-edge,var(--color-border-muted))] p-3"
       >
         {children}
       </PopoverContent>
@@ -326,7 +325,6 @@ export function ChartLayerLegend({ chartKey, className }: ChartLayerLegendProps)
     >
       {folded ? (
         <ChipPopover
-          contentClassName="w-80"
           chipClassName={CHIP_CLASS}
           chipContent={(
             <>
@@ -366,5 +364,3 @@ export function ChartLayerLegend({ chartKey, className }: ChartLayerLegendProps)
     </div>
   );
 }
-
-export default ChartLayerLegend;

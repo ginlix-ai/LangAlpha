@@ -21,10 +21,10 @@ import { TermChange } from '@/packs/finance/chat/TermMarks';
 import { TermKV } from '@/pages/ChatAgent/components/charts/TermCard';
 import type { WatchlistRow } from '../../hooks/useWatchlistData';
 import type { PortfolioRow } from '../../hooks/usePortfolioData';
-import { portfolioSummary } from './_holdingsHelpers';
 import {
   formatPortfolioMoney,
   normalizePortfolioCurrency,
+  summarizePortfolioByCurrency,
 } from '../../utils/portfolioSummary';
 
 /** The pre- or after-hours move under a row's change: `AH 199.10 ▲ 0.34%`. */
@@ -178,7 +178,7 @@ export function PortfolioRowItem({
   const navigate = useNavigate();
   const hasQuote = item.quoteAvailable !== false;
   const currency = normalizePortfolioCurrency(item.currency);
-  const hasId = !!item.user_portfolio_id;
+  const id = item.user_portfolio_id;
 
   const { ext } = sessionQuote(marketStatus, item, { shortLabels: true });
   const displayMarketValue =
@@ -226,7 +226,7 @@ export function PortfolioRowItem({
     </motion.tr>
   );
 
-  if (hasId) {
+  if (id) {
     return (
       <ContextMenu>
         <ContextMenuTrigger asChild>{row}</ContextMenuTrigger>
@@ -235,7 +235,7 @@ export function PortfolioRowItem({
             <Pencil className="h-3.5 w-3.5" />
             {t('dashboard:widgets.holdings.edit')}
           </ContextMenuItem>
-          <ContextMenuItem variant="destructive" onSelect={() => onDelete?.(String(item.user_portfolio_id))}>
+          <ContextMenuItem variant="destructive" onSelect={() => onDelete?.(id)}>
             <Trash2 className="h-3.5 w-3.5" />
             {t('dashboard:widgets.holdings.delete')}
           </ContextMenuItem>
@@ -276,7 +276,7 @@ interface PortfolioNavSummaryProps {
 export function PortfolioNavSummary({ rows, valuesHidden, onToggleHidden }: PortfolioNavSummaryProps) {
   const { t } = useTranslation();
   const locale = useLocale();
-  const summaries = useMemo(() => portfolioSummary(rows), [rows]);
+  const summaries = useMemo(() => summarizePortfolioByCurrency(rows), [rows]);
   const visibleSummaries = useMemo(
     () => summaries.filter((summary) => summary.totalValue !== 0),
     [summaries],

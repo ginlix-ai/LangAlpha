@@ -2,10 +2,8 @@
  * Shared TradingView embed plumbing — iframe-script variant.
  *
  * Strategy: every TV widget injects an iframe-script tag with a JSON config
- * blob. We dedupe loader fetches per scriptSrc so a dashboard with multiple
- * TV widgets of the same kind only hits the network once. Theme + config
- * changes rebuild the iframe (TV's embed scripts don't expose attribute
- * APIs for the legacy widget catalog).
+ * blob. Theme + config changes rebuild the iframe (TV's embed scripts don't
+ * expose attribute APIs for the legacy widget catalog).
  *
  * Locale: `getTVCommonConfig(locale)` maps the reader's locale (from
  * `useLocale()`) into TV's locale grammar via `mapLocaleForTV()`. Embed
@@ -24,7 +22,7 @@
  *     profile, tv-financials, tv-forex-cross-rates, tv-hotlists, tv-events,
  *     tv-crypto-coins-heatmap, tv-technical-analysis, tv-stock-heatmap,
  *     tv-symbol-overview, tv-advanced-chart.
- *   In use: only `tv-economic-map` (EconomicMapWidget). Our other 9 TV
+ *   In use: only `tv-economic-map` (EconomicMapWidget). Our other TV
  *     widgets stay on iframes until TV ships their WC equivalents. Symbol
  *     clicks inside iframes bounce to tradingview.com — only WCs honor
  *     `<tv-custom-settings symbol-url>` redirection.
@@ -56,7 +54,6 @@ const SCRIPT_KEYS: Record<string, string> = {
   'symbol-profile': 'embed-widget-symbol-profile.js',
   'financials': 'embed-widget-financials.js',
   'advanced-chart': 'embed-widget-advanced-chart.js',
-  'mini-symbol-overview': 'embed-widget-mini-symbol-overview.js',
   'screener': 'embed-widget-screener.js',
   'etf-heatmap': 'embed-widget-etf-heatmap.js',
   'timeline': 'embed-widget-timeline.js',
@@ -83,19 +80,9 @@ export function largeChartUrl(): string {
  * iframe rebuild.
  */
 const TV_LOCALE_MAP: Record<string, string> = {
-  'en-US': 'en',
-  'en-GB': 'en',
-  'zh-CN': 'zh_CN',
   'zh-TW': 'zh_TW',
-  'ja-JP': 'ja',
-  'ko-KR': 'ko',
-  'es-ES': 'es',
-  'fr-FR': 'fr',
-  'de-DE': 'de',
-  'pt-BR': 'pt',
-  'ru-RU': 'ru',
-  // Prefix-only fallbacks for unknown regions (e.g. `en-AU`, `zh-HK`).
-  // Defaults pick the most common region per language.
+  // Every other region reads its language's row (`en-US`, `zh-CN`, `zh-HK`),
+  // which picks the most common region.
   en: 'en',
   zh: 'zh_CN',
   ja: 'ja',

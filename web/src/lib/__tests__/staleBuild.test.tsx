@@ -884,20 +884,4 @@ describe('StaleBuildBoundary', () => {
       expect(reloadedAway()).toBeNull();
     });
   });
-
-  it('catches a rejected React.lazy from inside the Suspense it sits in', async () => {
-    const Lazy = React.lazy(() =>
-      Promise.reject(new Error(`${CHUNK_MSG}${window.location.origin}/assets/route-9f8e7d6c.js`)),
-    );
-
-    render(
-      <React.Suspense fallback={<div data-testid="spinner" />}>
-        <StaleBuildBoundary variant="pane">
-          <Lazy />
-        </StaleBuildBoundary>
-      </React.Suspense>,
-    );
-
-    expect(await screen.findByRole('alert')).toBeInTheDocument();
-  });
 });

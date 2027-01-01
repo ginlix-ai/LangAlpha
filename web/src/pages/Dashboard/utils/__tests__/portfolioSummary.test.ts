@@ -5,10 +5,7 @@ import {
   normalizePortfolioCurrency,
   summarizePortfolioByCurrency,
 } from '../portfolioSummary';
-import {
-  formatPortfolioNavMarkdownLine,
-  portfolioSummary,
-} from '../../widgets/definitions/_holdingsHelpers';
+import { formatPortfolioNavMarkdownLine } from '../../widgets/definitions/_holdingsHelpers';
 import { serializeQuoteRowsToMarkdown } from '../../widgets/framework/snapshotSerializers';
 import type { PortfolioRow } from '../../hooks/usePortfolioData';
 
@@ -24,7 +21,7 @@ const createPortfolioRow = (overrides: Partial<PortfolioRow>): PortfolioRow => (
   ...overrides,
 });
 
-describe('portfolioSummary', () => {
+describe('summarizePortfolioByCurrency', () => {
   it('keeps portfolio NAV and P/L separated by holding currency', () => {
     const summaries = summarizePortfolioByCurrency([
       createPortfolioRow({ currency: 'USD', marketValue: 120, average_cost: 10, quantity: 10 }),
@@ -72,7 +69,7 @@ describe('portfolioSummary', () => {
   });
 
   it('formats widget NAV markdown as one line per currency', () => {
-    const summaries = portfolioSummary([
+    const summaries = summarizePortfolioByCurrency([
       createPortfolioRow({ symbol: 'AAPL', price: 12, currency: 'USD', marketValue: 120, average_cost: 10, quantity: 10 }),
       createPortfolioRow({ symbol: '0700.HK', price: 80, currency: 'HKD', marketValue: 800, average_cost: 70, quantity: 10 }),
     ]);
@@ -86,7 +83,7 @@ describe('portfolioSummary', () => {
   });
 
   it('keeps zero-cost holdings visible in NAV markdown', () => {
-    const summaries = portfolioSummary([
+    const summaries = summarizePortfolioByCurrency([
       createPortfolioRow({ symbol: 'BONUS', price: 15, currency: 'USD', marketValue: 150, average_cost: 0, quantity: 10 }),
     ]);
 
@@ -94,7 +91,7 @@ describe('portfolioSummary', () => {
   });
 
   it('formats negative P/L in NAV markdown with negative signs', () => {
-    const summaries = portfolioSummary([
+    const summaries = summarizePortfolioByCurrency([
       createPortfolioRow({ symbol: 'LOSS', price: 8, currency: 'USD', marketValue: 80, average_cost: 10, quantity: 10 }),
     ]);
 
@@ -104,7 +101,7 @@ describe('portfolioSummary', () => {
   });
 
   it('omits zero-value summaries from NAV markdown', () => {
-    const summaries = portfolioSummary([
+    const summaries = summarizePortfolioByCurrency([
       createPortfolioRow({ symbol: 'EMPTY', price: 0, currency: 'USD', marketValue: 0, average_cost: 0, quantity: 0 }),
     ]);
 
@@ -159,7 +156,7 @@ describe('portfolioSummary', () => {
   });
 
   it('names the holdings a NAV line leaves out of its P/L', () => {
-    const summaries = portfolioSummary([
+    const summaries = summarizePortfolioByCurrency([
       createPortfolioRow({ symbol: 'AAPL', marketValue: 3319, average_cost: 150, quantity: 10 }),
       createPortfolioRow({ symbol: 'NVDA', marketValue: 1033.45, average_cost: null, quantity: 5 }),
     ]);

@@ -55,20 +55,23 @@ async function mountHook() {
 }
 const push = (frame: unknown) => act(() => { FakeWebSocket.last!.push(frame); });
 
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.setSystemTime(et(12, 0));
+  vi.stubGlobal('WebSocket', FakeWebSocket);
+  vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ enabled: true }) })));
+  qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  vi.spyOn(console, 'info').mockImplementation(() => {});
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
 describe('useMarketDataWS day figures', () => {
   beforeEach(() => {
-    vi.useFakeTimers();
-    vi.setSystemTime(et(12, 0));
-    vi.stubGlobal('WebSocket', FakeWebSocket);
-    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ enabled: true }) })));
-    qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     qc.setQueryData(queryKeys.quote.detail('AAPL'), ROW);
-    vi.spyOn(console, 'info').mockImplementation(() => {});
-  });
-  afterEach(() => {
-    vi.useRealTimers();
-    vi.unstubAllGlobals();
-    vi.restoreAllMocks();
   });
 
   it('measures the change against the quote row previous close and writes it through', async () => {
@@ -206,20 +209,6 @@ describe('useMarketDataWS day figures', () => {
 });
 
 describe('useMarketDataWS class shares', () => {
-  beforeEach(() => {
-    vi.useFakeTimers();
-    vi.setSystemTime(et(12, 0));
-    vi.stubGlobal('WebSocket', FakeWebSocket);
-    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ enabled: true }) })));
-    qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    vi.spyOn(console, 'info').mockImplementation(() => {});
-  });
-  afterEach(() => {
-    vi.useRealTimers();
-    vi.unstubAllGlobals();
-    vi.restoreAllMocks();
-  });
-
   it('files a print the feed spells BRK.B under each spelling that subscribed', async () => {
     qc.setQueryData(queryKeys.quote.detail('BRK-B'), { ...ROW, symbol: 'BRK-B', previous_close: 490 });
     const { result } = await mountHook();
@@ -252,18 +241,7 @@ describe('useMarketDataWS list subscriptions', () => {
   const wait = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 
   beforeEach(() => {
-    vi.useFakeTimers();
-    vi.setSystemTime(et(12, 0));
-    vi.stubGlobal('WebSocket', FakeWebSocket);
-    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ enabled: true }) })));
-    qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     for (const symbol of LIST) qc.setQueryData(queryKeys.quote.detail(symbol), { ...ROW, symbol });
-    vi.spyOn(console, 'info').mockImplementation(() => {});
-  });
-  afterEach(() => {
-    vi.useRealTimers();
-    vi.unstubAllGlobals();
-    vi.restoreAllMocks();
   });
 
   it("publishes a list's prints together, in one render, with the quote rows ahead of it", async () => {

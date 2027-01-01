@@ -15,11 +15,8 @@ import {
   setActiveThread,
   type SnapshotEntry,
   type SnapshotFrame,
-  useThreadNeedsInput,
-  useThreadRunning,
+  useThreadFlags,
   useThreadRunStates,
-  useThreadRunStatus,
-  useThreadUnseen,
 } from '../store';
 
 interface Flags {
@@ -29,17 +26,12 @@ interface Flags {
   status: string;
 }
 
-/** Read the derived flags for one thread through the public hooks. */
+/** Read the derived flags for one thread through the public hook. */
 function read(threadId: string): Flags {
-  const { result, unmount } = renderHook(() => ({
-    running: useThreadRunning(threadId),
-    needsInput: useThreadNeedsInput(threadId),
-    unseen: useThreadUnseen(threadId),
-    status: useThreadRunStatus(threadId),
-  }));
-  const flags = { ...result.current };
+  const { result, unmount } = renderHook(() => useThreadFlags(threadId));
+  const { isRunning, needsInput, isUnseen, status } = result.current;
   unmount();
-  return flags;
+  return { running: isRunning, needsInput, unseen: isUnseen, status };
 }
 
 function entry(over: Partial<SnapshotEntry> & { thread_id: string }): SnapshotEntry {

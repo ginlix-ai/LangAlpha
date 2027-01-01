@@ -4,7 +4,6 @@ import {
   serializeInsightDayToMarkdown,
   serializeInsightToMarkdown,
   serializeNewsArticleToMarkdown,
-  serializeNewsItemToMarkdown,
   serializeNewsItemsToMarkdown,
   serializeOhlcvToMarkdown,
   serializeQuoteRowToMarkdown,
@@ -96,21 +95,6 @@ describe('summarizeOhlcv', () => {
 });
 
 describe('news serializers', () => {
-  it('renders one item with meta and url', () => {
-    const out = serializeNewsItemToMarkdown({
-      title: 'NVDA earnings beat',
-      source: 'Reuters',
-      publishedAt: '2026-04-26',
-      url: 'https://x.test',
-      tickers: ['NVDA', 'AMD'],
-      summary: 'Earnings up.',
-    });
-    expect(out).toContain('**NVDA earnings beat**');
-    expect(out).toContain('Reuters · 2026-04-26 · NVDA, AMD');
-    expect(out).toContain('URL: https://x.test');
-    expect(out).toContain('Earnings up.');
-  });
-
   it('attributes ticker sentiment to the vendor AI and marks unscored tickers', () => {
     const out = serializeNewsArticleToMarkdown({
       title: 'Sector roundup',
@@ -162,27 +146,18 @@ describe('quote row serializers', () => {
       price: 182.31,
       change: 0.76,
       changePercent: 0.42,
-      preMarket: 182.1,
-      volume: 38000000,
     });
     expect(out).toContain('**AAPL**');
     expect(out).toContain('$182.31');
     expect(out).toContain('+0.76 (+0.42%)');
-    expect(out).toContain('pre-market $182.10');
-    expect(out).toContain('vol 38000000');
   });
 
   it('renders rows as a markdown table', () => {
     const out = serializeQuoteRowsToMarkdown([
       { symbol: 'AAPL', price: 1, change: 0, changePercent: 0 },
-      { symbol: 'MSFT', price: 2, change: 0, changePercent: 0, volume: 100 },
+      { symbol: 'MSFT', price: 2, change: 0, changePercent: 0 },
     ]);
-    expect(out).toContain('| symbol | price | change | change% | volume |');
-  });
-
-  it('skips volume column when no row has volume', () => {
-    const out = serializeQuoteRowsToMarkdown([{ symbol: 'A', price: 1, change: 0, changePercent: 0 }]);
-    expect(out).not.toContain('volume');
+    expect(out).toContain('| symbol | price | change | change% |');
   });
 
   it('handles empty rows', () => {

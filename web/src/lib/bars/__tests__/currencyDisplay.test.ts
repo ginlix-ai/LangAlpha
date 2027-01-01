@@ -3,7 +3,6 @@ import { describe, it, expect } from 'vitest';
 import type { BarPrice } from 'lightweight-charts';
 import {
   chartPriceFormat,
-  currencyForSymbol,
   currencyMark,
   currencySymbol,
   formatMoney,
@@ -36,27 +35,6 @@ describe('currencySymbol', () => {
     expect(currencySymbol()).toBe('');
     expect(currencySymbol('')).toBe('');
     expect(currencySymbol(null)).toBe('');
-  });
-});
-
-describe('currencyForSymbol', () => {
-  it('maps exchange suffixes to their listing currency', () => {
-    expect(currencyForSymbol('VOD.L')).toBe('GBP');
-    expect(currencyForSymbol('0700.HK')).toBe('HKD');
-    expect(currencyForSymbol('7203.T')).toBe('JPY');
-    expect(currencyForSymbol('MC.PA')).toBe('EUR');
-    expect(currencyForSymbol('SAP.DE')).toBe('EUR');
-    expect(currencyForSymbol('ASML.AS')).toBe('EUR');
-  });
-
-  it('is case-insensitive on the suffix', () => {
-    expect(currencyForSymbol('vod.l')).toBe('GBP');
-  });
-
-  it('defaults to USD for plain and empty symbols', () => {
-    expect(currencyForSymbol('AAPL')).toBe('USD');
-    expect(currencyForSymbol('')).toBe('USD');
-    expect(currencyForSymbol(null)).toBe('USD');
   });
 });
 

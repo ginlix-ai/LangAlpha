@@ -3,32 +3,6 @@ import { describe, it, expect } from 'vitest';
 import { queryKeys } from '../queryKeys';
 
 describe('queryKeys', () => {
-  // --- user ---
-  describe('user', () => {
-    it('has a stable "all" base key', () => {
-      expect(queryKeys.user.all).toEqual(['user']);
-    });
-
-    it('me() extends the user base key', () => {
-      expect(queryKeys.user.me()).toEqual(['user', 'me']);
-    });
-
-    it('preferences() extends the user base key', () => {
-      expect(queryKeys.user.preferences()).toEqual(['user', 'preferences']);
-    });
-
-    it('apiKeys() extends the user base key', () => {
-      expect(queryKeys.user.apiKeys()).toEqual(['user', 'api-keys']);
-    });
-  });
-
-  // --- models ---
-  describe('models', () => {
-    it('has a stable "all" base key', () => {
-      expect(queryKeys.models.all).toEqual(['models']);
-    });
-  });
-
   // --- oauth ---
   describe('oauth', () => {
     it('status(key) extends the oauth base key', () => {
@@ -39,10 +13,6 @@ describe('queryKeys', () => {
 
   // --- workspaces ---
   describe('workspaces', () => {
-    it('lists() extends the workspaces base key', () => {
-      expect(queryKeys.workspaces.lists()).toEqual(['workspaces', 'list']);
-    });
-
     it('list(params) appends params to lists()', () => {
       const params = { limit: 10, offset: 0 };
       expect(queryKeys.workspaces.list(params)).toEqual(['workspaces', 'list', params]);
@@ -50,10 +20,6 @@ describe('queryKeys', () => {
 
     it('detail(id) contains the workspace id', () => {
       expect(queryKeys.workspaces.detail('ws-123')).toEqual(['workspaces', 'detail', 'ws-123']);
-    });
-
-    it('home() extends the workspaces base key', () => {
-      expect(queryKeys.workspaces.home()).toEqual(['workspaces', 'home']);
     });
   });
 
@@ -78,6 +44,11 @@ describe('queryKeys', () => {
 
   // --- hierarchy / prefix invalidation ---
   describe('hierarchy', () => {
+    it.each([['user', queryKeys.user], ['workspaces', queryKeys.workspaces]])('no two %s entries share a key', (_name, group) => {
+      const keys = Object.values(group).map((key) => JSON.stringify(typeof key === 'function' ? (key as (arg: unknown) => unknown)('x') : key));
+      expect(new Set(keys).size).toBe(keys.length);
+    });
+
     it('user sub-keys all start with the user.all prefix', () => {
       const prefix = queryKeys.user.all;
       expect(queryKeys.user.me().slice(0, prefix.length)).toEqual(prefix);

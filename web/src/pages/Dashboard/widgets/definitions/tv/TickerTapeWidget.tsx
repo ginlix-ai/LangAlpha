@@ -80,6 +80,22 @@ export function buildSeedSymbols(watchlistSyms: string[], portfolioSyms: string[
   return out;
 }
 
+/**
+ * Reactive seed: when the user hasn't customized the chip list, the tape stays
+ * in sync with their watchlist and portfolio. The moment they edit chips in
+ * settings, the stored list takes over and the tape stops reacting to
+ * watchlist/portfolio adds.
+ */
+function useTapeSymbols(symbols: string[] | undefined): string[] {
+  const { watchlist, portfolio } = useDashboardContext();
+  return useMemo(() => {
+    if (symbols?.length) return symbols;
+    const w = watchlist.rows.map((r) => r.symbol).filter(Boolean);
+    const p = portfolio.rows.map((r) => r.symbol).filter(Boolean);
+    return buildSeedSymbols(w, p);
+  }, [symbols, watchlist.rows, portfolio.rows]);
+}
+
 // Natural iframe heights for each displayMode (measured from TV's default
 // `embed-widget-ticker-tape.js` renders). Paired with `fitToContent` so the
 // RGL cell adapts to chrome between edit/view modes without clipping the
@@ -97,17 +113,7 @@ const TICKER_CONTENT_HEIGHT: Record<TickerTapeConfig['displayMode'], number> = {
 // the UX users expect. Tracked in tvConfig.ts under "iframe-only widgets".
 function TickerTapeWidget({ instance }: WidgetRenderProps<TickerTapeConfig>) {
   const { symbols, displayMode } = instance.config;
-  const { watchlist, portfolio } = useDashboardContext();
-  // Reactive seed: when the user hasn't customized the chip list, the
-  // tape stays in sync with their watchlist and portfolio. The moment
-  // they edit chips in settings, the stored list takes over and the
-  // tape stops reacting to watchlist/portfolio adds.
-  const list = useMemo(() => {
-    if (symbols?.length) return symbols;
-    const w = watchlist.rows.map((r) => r.symbol).filter(Boolean);
-    const p = portfolio.rows.map((r) => r.symbol).filter(Boolean);
-    return buildSeedSymbols(w, p);
-  }, [symbols, watchlist.rows, portfolio.rows]);
+  const list = useTapeSymbols(symbols);
   return (
     <TradingViewEmbed
       scriptKey="ticker-tape"
@@ -123,17 +129,11 @@ function TickerTapeWidget({ instance }: WidgetRenderProps<TickerTapeConfig>) {
 
 function TickerTapeSettings({ config, onChange, onClose }: WidgetSettingsProps<TickerTapeConfig>) {
   const { t } = useTranslation();
-  const { watchlist, portfolio } = useDashboardContext();
-  // Mirror the render-time live seed so the chip list shows what the tape
-  // is actually rendering. Opening settings stays side-effect-free — the
-  // displayed list only commits when the user adds or removes a chip
-  // (their first edit captures the full effective list as the start state).
-  const displayedSymbols = useMemo(() => {
-    if (config.symbols?.length) return config.symbols;
-    const w = watchlist.rows.map((r) => r.symbol).filter(Boolean);
-    const p = portfolio.rows.map((r) => r.symbol).filter(Boolean);
-    return buildSeedSymbols(w, p);
-  }, [config.symbols, watchlist.rows, portfolio.rows]);
+  // The chip list shows what the tape is actually rendering. Opening settings
+  // stays side-effect-free: the displayed list only commits when the user adds
+  // or removes a chip (their first edit captures the full effective list as
+  // the start state).
+  const displayedSymbols = useTapeSymbols(config.symbols);
   return (
     <div className="space-y-4">
       <SymbolListField
@@ -179,8 +179,4 @@ registerWidget<TickerTapeConfig>({
   minSize: { w: 6, h: 3 },
   maxSize: { w: 12, h: 12 },
   source: 'tradingview',
-  // Empty `symbols` triggers the render-time live seed (defaults +
-  // watchlist + portfolio, deduped). The tape stays reactive to watchlist
-  // and portfolio adds until the user explicitly customizes via settings.
-  initConfig: () => ({ symbols: [], displayMode: 'adaptive' }),
 });

@@ -10,13 +10,12 @@ import * as z from 'zod/mini';
 import type { PriceStyle } from '@/packs/finance/marketLayouts/model.mjs';
 import { removeChartAfterCleanups } from '@/packs/finance/chartTeardown';
 import type { CandlestickData, HistogramData, IChartApi, IPaneApi, ITextWatermarkPluginApi, LogicalRange, MouseEventParams, Time, UTCTimestamp } from 'lightweight-charts';
-import html2canvas from 'html2canvas';
 import './MarketChart.css';
 import {
   defaultBarsView,
   type DefaultBarsView,
   fetchInitialBars,
-} from '../utils/chartDataLoaders';
+} from '@/lib/bars/chartDataLoaders';
 import { dailyCandle, dailySource, type DailySource } from '@/lib/bars/dailyCandle';
 import { chartPriceFormat, deriveMarketSession, onUTCTradeCalendar, useChartLocalization, useCurrencyDisplay, useLiveBars } from '@/lib/bars';
 import { isIndexFamilySpelling, timezoneForSymbol } from '@/lib/bars/exchanges';
@@ -94,8 +93,6 @@ interface MarketChartProps {
   /** Active workspace — scopes which agent-drawn chart instance is shown. */
   workspaceId?: string | null;
   onIntervalChange?: (interval: string) => void;
-  onCapture?: () => void;
-  onStockMeta?: (meta: unknown) => void;
   /** Venue market phase (`pre|open|post|closed`) from the bars responses; null until known. */
   onMarketPhase?: (phase: string | null) => void;
   /** Measured freshness of the chart's own bars — which provider filled them
@@ -104,9 +101,7 @@ interface MarketChartProps {
   quoteData: Record<string, unknown> | null;
   earningsData: unknown;
   overlayData: Record<string, unknown> | null;
-  stockMeta: Record<string, unknown> | null;
   liveTick: BarData | null;
-  wsStatus: string;
   marketStatus?: Record<string, unknown> | null;
   snapshot: SnapshotData | null;
   /**
@@ -188,7 +183,6 @@ export interface ChartSnapshot extends ChartCapture {
 }
 
 export interface MarketChartHandle {
-  captureChart: () => Promise<Blob | null>;
   /**
    * The chart as it is on screen, with what the page draws over it. `also` adds
    * lines to its report, read at the instant of the picture as the rest is.
@@ -215,6 +209,11 @@ export interface MarketChartHandle {
 }
 
 const NO_MAS: number[] = [];
+
+function clearCloseLine(series: any, line: { current: any }): void {
+  if (line.current) try { series?.removePriceLine(line.current); } catch (_) { /* ok */ }
+  line.current = null;
+}
 
 // Whitespace keeps the candle on the time scale without inventing a zero
 // for the crosshair. The same rule applies on refresh and theme changes.
@@ -269,16 +268,12 @@ const MarketChart = React.memo(function MarketChart({
   interval = '1day',
   workspaceId,
   onIntervalChange,
-  onCapture: _onCapture,
-  onStockMeta,
   onMarketPhase,
   onChartFreshness,
   quoteData,
   earningsData,
   overlayData,
-  stockMeta,
   liveTick,
-  wsStatus: _wsStatus,
   marketStatus,
   snapshot,
   comments = null,
@@ -303,7 +298,6 @@ const MarketChart = React.memo(function MarketChart({
   const supports4hInterval = marketStatus == null || providers.some(p => p !== 'yfinance');
   const rootRef = useRef<HTMLDivElement>(null);
   const chartContainerRef = useRef<HTMLDivElement>(null);
-  const lightWrapperRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
   // The same chart as state, for what subscribes to it from a child.
   const [chart, setChart] = useState<IChartApi | null>(null);
@@ -533,7 +527,7 @@ const MarketChart = React.memo(function MarketChart({
   // --- Price lines via hook ---
   const priceTargetsForAnnotations = overlayVisibility.priceTargets ? (overlayData?.priceTargets as any) : null;
   // Today's range, the previous close and the analysts' targets are live figures, which a replay is not at.
-  useChartAnnotations(candlestickSeriesRef, stockMeta, quoteData, priceTargetsForAnnotations, annotationsVisible && !replay.active, symbol);
+  useChartAnnotations(candlestickSeriesRef, quoteData, priceTargetsForAnnotations, annotationsVisible && !replay.active, symbol);
 
   // Mount the RSI pane before layers reconcile. A layer may already occupy
   // index 1, so append a new pane and move it ahead of the layer panes.
@@ -614,10 +608,7 @@ const MarketChart = React.memo(function MarketChart({
       if (appliedSessionRef.current === 'replay') return;
       appliedSessionRef.current = 'replay';
       series.applyOptions(visible(PRICE_LINE_RESET));
-      if (extCloseLineRef.current) {
-        try { series.removePriceLine(extCloseLineRef.current); } catch (_) { /* ok */ }
-        extCloseLineRef.current = null;
-      }
+      clearCloseLine(series, extCloseLineRef);
       return;
     }
 
@@ -632,10 +623,7 @@ const MarketChart = React.memo(function MarketChart({
     appliedSessionRef.current = signature;
     series.applyOptions(visible(line));
 
-    if (extCloseLineRef.current) {
-      try { series.removePriceLine(extCloseLineRef.current); } catch (_) { /* ok */ }
-      extCloseLineRef.current = null;
-    }
+    clearCloseLine(series, extCloseLineRef);
     if (closeLine) {
       extCloseLineRef.current = series.createPriceLine({
         ...closeLine,
@@ -725,19 +713,6 @@ const MarketChart = React.memo(function MarketChart({
     allDataRef.current = folded;
     updateHead(folded, prev[prev.length - 1]);
   }, [dayQuote, interval, marketPhase, effectiveChartMode, updateHead, replay.active]);
-
-  // Temporarily reveal our hidden chart for capture, then restore.
-  // Since it's behind the TV widget (z-index: -1), no visual flash occurs.
-  const revealForCapture = useCallback(async <T,>(fn: () => Promise<T>): Promise<T> => {
-    const wrapper = lightWrapperRef.current;
-    const needsReveal = wrapper && wrapper.classList.contains('light-chart-hidden');
-    if (needsReveal) wrapper.style.visibility = 'visible';
-    try {
-      return await fn();
-    } finally {
-      if (needsReveal) wrapper.style.visibility = '';
-    }
-  }, []);
 
   // Re-apply when the snapshot's official-close inputs or the language move —
   // the signature carries the close-line price and the words, so an unchanged
@@ -1121,20 +1096,11 @@ const MarketChart = React.memo(function MarketChart({
     const chart = chartRef.current;
     if (!chart) return;
 
-    if (showBaseline) {
-      // Hide candlestick + volume, show baseline
-      if (candlestickSeriesRef.current) {
-        candlestickSeriesRef.current.applyOptions({ visible: false });
-      }
-      if (volumeSeriesRef.current) {
-        volumeSeriesRef.current.applyOptions({ visible: false });
-      }
-      // Hide MAs too
-      MA_CONFIGS.forEach(({ period }) => {
-        const s = indicators.averages.get(period);
-        if (s) s.applyOptions({ visible: false });
-      });
+    candlestickSeriesRef.current?.applyOptions({ visible: !showBaseline });
+    volumeSeriesRef.current?.applyOptions({ visible: !showBaseline && showVolume });
+    MA_CONFIGS.forEach(({ period }) => indicators.averages.get(period)?.applyOptions({ visible: !showBaseline }));
 
+    if (showBaseline) {
       // Under a replay, the session's previous close, as the replayed header
       // measures its change (the effect below follows it), never the live quote's.
       const prevClose = replaySession.active
@@ -1164,23 +1130,9 @@ const MarketChart = React.memo(function MarketChart({
       if (data.length > 0) {
         baselineSeriesRef.current.setData(data.map((d) => ({ time: d.time, value: d.close })));
       }
-    } else {
-      // Show candlestick + volume + MAs, remove baseline
-      if (candlestickSeriesRef.current) {
-        candlestickSeriesRef.current.applyOptions({ visible: true });
-      }
-      if (volumeSeriesRef.current) {
-        volumeSeriesRef.current.applyOptions({ visible: showVolume });
-      }
-      MA_CONFIGS.forEach(({ period }) => {
-        const s = indicators.averages.get(period);
-        if (s) s.applyOptions({ visible: true });
-      });
-
-      if (baselineSeriesRef.current) {
-        try { chart.removeSeries(baselineSeriesRef.current); } catch (_) { /* ok */ }
-        baselineSeriesRef.current = null;
-      }
+    } else if (baselineSeriesRef.current) {
+      try { chart.removeSeries(baselineSeriesRef.current); } catch (_) { /* ok */ }
+      baselineSeriesRef.current = null;
     }
   }, [showBaseline, quoteData, showVolume, ct, indicators, shownBars, replay.active, replaySession]);
 
@@ -1228,10 +1180,7 @@ const MarketChart = React.memo(function MarketChart({
     setShowBaseline(false);
 
     // Reset the session presentation on symbol/interval change
-    if (extCloseLineRef.current && candlestickSeriesRef.current) {
-      try { candlestickSeriesRef.current.removePriceLine(extCloseLineRef.current); } catch (_) { /* ok */ }
-    }
-    extCloseLineRef.current = null;
+    clearCloseLine(candlestickSeriesRef.current, extCloseLineRef);
     appliedSessionRef.current = null;
     if (candlestickSeriesRef.current) {
       // Apply the reset inline (not via the applier): until the new symbol's
@@ -1303,7 +1252,6 @@ const MarketChart = React.memo(function MarketChart({
           replaySession.liveLoaded(result?.meta?.priceTreatment);
           replaySession.redraw();
           setError(result?.error ? 'load' : interval !== '1day' ? 'intraday' : 'notFound');
-          if (typeof onStockMeta === 'function') onStockMeta(null);
         }
       } catch (err: unknown) {
         if (abortController.signal.aborted) return;
@@ -1328,7 +1276,7 @@ const MarketChart = React.memo(function MarketChart({
       history.current?.dispose();
       history.current = null;
     };
-  }, [symbol, interval, chartTz, historyEpoch, historyPosition, onStockMeta, drawTape, replaySession, seedMeta, loadFailed, beginLoad, indicators]);
+  }, [symbol, interval, chartTz, historyEpoch, historyPosition, drawTape, replaySession, seedMeta, loadFailed, beginLoad, indicators]);
 
   // Fold each second into the current REST-seeded bucket, including 1min.
   useEffect(() => {
@@ -1435,38 +1383,6 @@ const MarketChart = React.memo(function MarketChart({
   }, [isCustom, viewId, captureOnScreen]);
 
   useImperativeHandle(ref, () => ({
-    captureChart: async () => {
-      // Use native takeScreenshot for main chart download
-      if (chartRef.current) {
-        try {
-          const canvas = chartRef.current.takeScreenshot();
-          if (canvas) {
-            return new Promise((resolve) => {
-              canvas.toBlob((blob) => resolve(blob), 'image/png');
-            });
-          }
-        } catch (err) {
-          console.warn('Native takeScreenshot failed, falling back to html2canvas:', err);
-        }
-      }
-      // Fallback to html2canvas (temporarily reveal if hidden)
-      if (!chartContainerRef.current) return null;
-      return revealForCapture(async () => {
-        try {
-          const canvas = await html2canvas(chartContainerRef.current!, {
-            backgroundColor: ct.bg,
-            scale: 2,
-            logging: false,
-          });
-          return new Promise((resolve) => {
-            canvas.toBlob((blob) => resolve(blob), 'image/png');
-          });
-        } catch (err) {
-          console.error('Chart capture failed:', err);
-          return null;
-        }
-      });
-    },
     snapshot: captureOnScreen,
     getViewForContext: chartLayers.handle.getView,
     frameLayer: chartLayers.handle.frameLayer,
@@ -2017,7 +1933,6 @@ const MarketChart = React.memo(function MarketChart({
         {/* Our chart: always in DOM with layout preserved for screenshot capture.
             In TradingView mode, positioned absolutely behind the TV widget (invisible). */}
         <div
-          ref={lightWrapperRef}
           className={isTV ? 'light-chart-hidden' : 'light-chart-visible'}
         >
           <div

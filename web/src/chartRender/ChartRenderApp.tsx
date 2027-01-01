@@ -72,11 +72,6 @@ function SingleChartRender({ payload }: { payload: ChartRenderPayload }): React.
   // the driver echoes back as the chart's id.
   const symbol = displaySpelling(payload.symbol);
 
-  const [stockMeta, setStockMeta] = useState<Record<string, unknown> | null>(null);
-  const handleStockMeta = React.useCallback((meta: unknown) => {
-    setStockMeta(meta as Record<string, unknown> | null);
-  }, []);
-
   // The driver frames the chart once its bars and layer are drawn.
   const chartRef = useRef<MarketChartHandle>(null);
   useEffect(() => {
@@ -111,13 +106,10 @@ function SingleChartRender({ payload }: { payload: ChartRenderPayload }): React.
         symbol={symbol}
         interval={timeframe}
         workspaceId={workspaceId}
-        onStockMeta={handleStockMeta}
         quoteData={null}
         earningsData={null}
         overlayData={null}
-        stockMeta={stockMeta}
         liveTick={null}
-        wsStatus="disconnected"
         marketStatus={null}
         snapshot={null}
         defaultView="centered"

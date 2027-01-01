@@ -33,10 +33,6 @@
   justify-content: center;
   gap: 8px;
   padding-bottom: 12px;
-  pointer-events: none;
-}
-.dashboard-suggestion-bubbles.visible {
-  pointer-events: auto;
 }
 .dashboard-suggestion-bubble {
   white-space: nowrap;
@@ -47,18 +43,12 @@
   color: var(--color-text-secondary);
   font-size: 0.75rem;
   cursor: pointer;
-  opacity: 0;
-  transform: translateY(6px);
-  transition: opacity var(--motion-enter) var(--ease-out), transform var(--motion-enter) var(--ease-out), background-color var(--motion-quick) var(--ease-out), border-color var(--motion-quick) var(--ease-out), color var(--motion-quick) var(--ease-out);
+  animation: dashboard-chip-enter var(--motion-enter) var(--ease-out) both;
+  transition: background-color var(--motion-quick) var(--ease-out), border-color var(--motion-quick) var(--ease-out), color var(--motion-quick) var(--ease-out);
 }
 @keyframes dashboard-chip-enter {
   from { opacity: 0; transform: translateY(6px); }
   to   { opacity: 1; transform: translateY(0); }
-}
-.dashboard-suggestion-bubbles.visible .dashboard-suggestion-bubble {
-  opacity: 1;
-  transform: translateY(0);
-  animation: dashboard-chip-enter var(--motion-enter) var(--ease-out) both;
 }
 .dashboard-suggestion-bubble:hover,
 .dashboard-suggestion-bubble:active {

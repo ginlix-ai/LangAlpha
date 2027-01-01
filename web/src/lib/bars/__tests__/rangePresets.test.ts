@@ -14,10 +14,8 @@ describe('RANGE_PRESETS', () => {
     }
   });
 
-  it('covers the TradingView range set in order', () => {
-    expect(RANGE_PRESETS.map((p) => p.key)).toEqual(
-      ['1D', '5D', '1M', '3M', '6M', 'YTD', '1Y', '5Y', 'All'],
-    );
+  it('offers every range of the toolbar, in order', () => {
+    expect(RANGE_PRESETS.map((p) => p.key)).toEqual(['1D', '5D', '1M', '3M', '6M', 'YTD', '1Y', '5Y', 'All']);
   });
 });
 

@@ -1,7 +1,6 @@
 import { useEffect, useState, type RefObject } from 'react';
 import type { ChatInputHandle } from '@/components/ui/chat-input';
 import { createChartComposer } from '@/components/chart/chartComposer';
-import type { ChartView } from '@/pages/MarketView/types/chartView';
 import { layerAskContext } from '@/pages/MarketView/utils/layerAsk';
 
 /**
@@ -19,8 +18,5 @@ export function usePanelChart(chatInputRef: RefObject<ChatInputHandle | null>) {
     [composer, chatInputRef],
   );
 
-  /** What each chart beside the composer shows, so the agent's snapshot matches it. */
-  const viewsForSend = (): ChartView[] => composer.collectViews();
-
-  return { composer, viewsForSend };
+  return { composer };
 }

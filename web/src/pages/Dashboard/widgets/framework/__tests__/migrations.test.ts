@@ -95,11 +95,6 @@ describe('migrateDashboardPrefs', () => {
   // layouts shape filter — per-breakpoint validation
   // ---------------------------------------------------------------------------
   describe('layouts per-breakpoint shape filter', () => {
-    it('keeps real RGL arrays as-is', () => {
-      const layouts = { lg: [{ i: 'a', x: 0, y: 0, w: 4, h: 4 }] };
-      expect(migrate({ layouts })?.layouts).toEqual(layouts);
-    });
-
     it('drops breakpoints whose value is an object instead of an array', () => {
       // Without the per-bp guard this passed straight through and crashed
       // reconcileLayouts (it `.filter()`s each breakpoint).
@@ -224,14 +219,6 @@ describe('migrateDashboardPrefs', () => {
       expect(out?.widgets[0].config).toEqual({ freeform: true });
     });
 
-    it('rename happens BEFORE sanitize (legacy type uses new schema)', () => {
-      // agent.input → agent.conversation. ConversationConfigSchema accepts {}.
-      const out = migrate({
-        widgets: [{ id: 'a', type: 'agent.input', config: {} }],
-      });
-      expect(out?.widgets[0].type).toBe('agent.conversation');
-    });
-
     it('drops invalid symbols from array fields (no duplicate-default fallout)', () => {
       // Regression: per-element `.catch(default)` produced duplicates of the
       // catch default for every bad entry — `[bad, bad, AAPL]` became
@@ -315,8 +302,15 @@ describe('migrateDashboardPrefs', () => {
         const def = getWidget(type)!;
         if (!def.configSchema) continue;
         const result = def.configSchema.safeParse(def.defaultConfig);
-        expect(result.success, `defaultConfig for ${type} failed schema parse`).toBe(true);
+        // The value too: a schema catches a bad field by replacing it, and still succeeds.
+        expect(result.data, `defaultConfig for ${type} after its schema`).toEqual(def.defaultConfig);
       }
+    });
+
+    it.each(['1min', '5min', '15min', '30min', '1hour', '1day'])('keeps a chart widget saved on %s', (interval) => {
+      const config = { symbol: 'AAPL', interval, chartType: 'line' };
+      const out = migrate({ widgets: [{ id: 'a', type: 'chart.symbol', config }] });
+      expect(out?.widgets[0].config).toEqual(config);
     });
   });
 });

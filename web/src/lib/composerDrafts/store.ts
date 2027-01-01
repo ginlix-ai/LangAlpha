@@ -3,6 +3,7 @@ import { TOKEN_LEAD } from '@/components/ui/chat-input.tokens';
 import type { MentionedFile, SlashCommand } from '@/components/ui/chat-input.types';
 import { registerAuthReset } from '../authResets';
 import { getAuthHeaders } from '../authToken';
+import { createEmitter } from '../emitter';
 import { removeUserLocalItem, storageUser, subscribeStorageUser, userLocalStorage } from '../userStorage';
 import type { DraftContent, DraftFileMeta, DraftPostQuote } from './types';
 
@@ -390,11 +391,8 @@ export async function composerDraftsClearer(): Promise<() => void> {
 // own words. Keep that reference until the last composer closes.
 type ComposerSnapshot = { editing: DraftContent | null };
 const open = new Map<string, { user: string; count: number; snapshot: ComposerSnapshot }>();
-const listeners = new Set<() => void>();
-
-function changed(): void {
-  listeners.forEach((listener) => listener());
-}
+const { subscribe: subscribeDrafts, emit: changed } = createEmitter();
+export { subscribeDrafts };
 
 /** A composer on screen shows the draft under `key` until the returned close. */
 export function openDraft(key: string): () => void {
@@ -411,11 +409,6 @@ export function openDraft(key: string): () => void {
     open.delete(key);
     changed();
   };
-}
-
-export function subscribeDrafts(listener: () => void): () => void {
-  listeners.add(listener);
-  return () => listeners.delete(listener);
 }
 
 /** The first line, else the files' names, else empty for a pills-only draft. */

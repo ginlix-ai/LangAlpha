@@ -5,6 +5,7 @@ import type { CanvasRenderingTarget2D } from 'fancy-canvas';
 import i18n from '@/i18n';
 import { formatCalendarDayRange } from '@/lib/format';
 
+import { weekdayBarsFrom } from '../../../stores/__tests__/layerFixture';
 import type { ChartLayer, LayerDrawing, StoredChartLayer } from '../../../types/chartLayer';
 import { ChartLayerPrimitive } from '../ChartLayerPrimitive';
 import { compileLayers } from '../compileLayers';
@@ -43,17 +44,6 @@ function fakeContext(texts: FilledText[] = []): CanvasRenderingContext2D {
   }) as unknown as CanvasRenderingContext2D;
 }
 
-function weekdayBars(start: string, n: number): number[] {
-  const out: number[] = [];
-  let t = layerTimeToSeconds(start)!;
-  while (out.length < n) {
-    const d = new Date(t * 1000).getUTCDay();
-    if (d !== 0 && d !== 6) out.push(t);
-    t += DAY;
-  }
-  return out;
-}
-
 function stored(partial: Partial<ChartLayer>): StoredChartLayer {
   return {
     workspace_id: 'ws',
@@ -83,7 +73,7 @@ function stored(partial: Partial<ChartLayer>): StoredChartLayer {
 
 describe('render report', () => {
   it('names the view, the labels the layout hid and the elements out of view', () => {
-    const bars = weekdayBars('2026-10-01', 20);
+    const bars = weekdayBarsFrom('2026-10-01', 20);
     const grid = buildTimeGrid(bars, DAY, layerTimeToSeconds('2026-11-06'));
     const fib = { type: 'fib' as const, p1: { time: '2026-10-01', price: 100 }, p2: { time: '2026-10-10', price: 200 } };
     const layers = [
@@ -98,16 +88,8 @@ describe('render report', () => {
     ];
     const { scene, elements } = compile(layers, grid);
 
-    const timeScale = {
-      timeToCoordinate: (t: number) => bars.indexOf(t) * BAR_PX,
-      coordinateToLogical: (x: number) => x / BAR_PX,
-      logicalToCoordinate: (l: number) => l * BAR_PX,
-      getVisibleLogicalRange: () => ({ from: 0, to: 24 }),
-      options: () => ({ barSpacing: BAR_PX }),
-    };
-    const chart = { timeScale: () => timeScale } as unknown as IChartApiBase<Time>;
     const prim = new ChartLayerPrimitive();
-    prim.attached({ chart, series: { priceToCoordinate: (p: number) => 3 * (230 - p) }, requestUpdate: () => {} });
+    prim.attached({ chart: chartOn(bars, 0, 24), series: { priceToCoordinate: (p: number) => 3 * (230 - p) }, requestUpdate: () => {} });
     prim.setScene(scene, { lastBarTime: bars[bars.length - 1], lastIndex: bars.length - 1 });
     const ctx: ReportContext = {
       grid,
@@ -122,12 +104,7 @@ describe('render report', () => {
     const reports: (LayerFrameStats | null)[] = [];
     prim.setReporter((stats) => reports.push(stats), ctx);
 
-    const target = {
-      useMediaCoordinateSpace: (fn: (s: { context: CanvasRenderingContext2D; mediaSize: { width: number; height: number } }) => void) =>
-        fn({ context: fakeContext(), mediaSize: { width: 400, height: 400 } }),
-    } as unknown as CanvasRenderingTarget2D;
-    const over = prim.paneViews()[1].renderer()!;
-    over.draw(target);
+    paintOver(prim);
 
     expect(reports).toHaveLength(1);
     const report = reports[0]!;
@@ -150,12 +127,12 @@ describe('render report', () => {
     expect(report.forecasts).toEqual([]);
     expect(report.notes).toEqual(ctx.notes);
 
-    over.draw(target);
+    paintOver(prim);
     expect(reports).toHaveLength(2);
   });
 
   it('names text cut short, labels under the chart text, captions over candles and forecast verdicts', () => {
-    const bars = weekdayBars('2026-10-01', 20); // 2026-10-01 .. 2026-10-28
+    const bars = weekdayBarsFrom('2026-10-01', 20); // 2026-10-01 .. 2026-10-28
     const grid = buildTimeGrid(bars, DAY, layerTimeToSeconds('2026-11-06'));
     const layers = [
       stored({
@@ -176,16 +153,8 @@ describe('render report', () => {
     highs[8] = 125; // 2026-10-13: reaches the first forecast's 120, and stands up into the marker's caption
     const lows = new Float64Array(20).fill(95);
 
-    const timeScale = {
-      timeToCoordinate: (t: number) => bars.indexOf(t) * BAR_PX,
-      coordinateToLogical: (x: number) => x / BAR_PX,
-      logicalToCoordinate: (l: number) => l * BAR_PX,
-      getVisibleLogicalRange: () => ({ from: 0, to: 24 }),
-      options: () => ({ barSpacing: BAR_PX }),
-    };
-    const chart = { timeScale: () => timeScale } as unknown as IChartApiBase<Time>;
     const prim = new ChartLayerPrimitive();
-    prim.attached({ chart, series: { priceToCoordinate: (p: number) => 3 * (230 - p) }, requestUpdate: () => {} });
+    prim.attached({ chart: chartOn(bars, 0, 24), series: { priceToCoordinate: (p: number) => 3 * (230 - p) }, requestUpdate: () => {} });
     prim.setScene(scene, { lastBarTime: bars[bars.length - 1], lastIndex: bars.length - 1 });
     prim.setPaintContext({
       highs,
@@ -206,11 +175,7 @@ describe('render report', () => {
       paneChips: () => [{ left: 8, top: 8, width: 200, height: 24, layer: 'setup', title, shown: 'Forward setup for the Nov…' }],
     });
 
-    const target = {
-      useMediaCoordinateSpace: (fn: (s: { context: CanvasRenderingContext2D; mediaSize: { width: number; height: number } }) => void) =>
-        fn({ context: fakeContext(), mediaSize: { width: 400, height: 400 } }),
-    } as unknown as CanvasRenderingTarget2D;
-    prim.paneViews()[1].renderer()!.draw(target);
+    paintOver(prim);
     const report = reports[0]!;
 
     expect(report.cutText).toEqual([
@@ -234,13 +199,9 @@ describe('render report', () => {
     const timeScale = { getVisibleLogicalRange: () => ({ from: 0, to: 10 }) };
     const chart = { timeScale: () => timeScale } as unknown as IChartApiBase<Time>;
     prim.attached({ chart, series: { priceToCoordinate: () => 0 }, requestUpdate: () => {} });
-    const target = {
-      useMediaCoordinateSpace: (fn: (s: { context: CanvasRenderingContext2D; mediaSize: { width: number; height: number } }) => void) =>
-        fn({ context: fakeContext(), mediaSize: { width: 400, height: 400 } }),
-    } as unknown as CanvasRenderingTarget2D;
     const reports: (LayerFrameStats | null)[] = [];
     prim.setReporter((stats) => reports.push(stats), null);
-    prim.paneViews()[1].renderer()!.draw(target);
+    paintOver(prim);
     expect(reports).toEqual([null]);
   });
 });
@@ -268,7 +229,7 @@ function paintOver(prim: ChartLayerPrimitive, height = 400): FilledText[] {
 }
 
 describe('price axis', () => {
-  const bars = weekdayBars('2026-10-01', 20);
+  const bars = weekdayBarsFrom('2026-10-01', 20);
   const last = bars.length - 1;
   const grid = buildTimeGrid(bars, DAY, layerTimeToSeconds('2026-11-13'));
   const lastDay = new Date(bars[last] * 1000).toISOString().slice(0, 10);
@@ -296,7 +257,7 @@ describe('price axis', () => {
 });
 
 describe('canvas text', () => {
-  const bars = weekdayBars('2026-10-01', 20);
+  const bars = weekdayBarsFrom('2026-10-01', 20);
   const last = bars.length - 1;
   const grid = buildTimeGrid(bars, DAY, layerTimeToSeconds('2026-11-13'));
   const day = (k: number) => new Date(bars[k] * 1000).toISOString().slice(0, 10);

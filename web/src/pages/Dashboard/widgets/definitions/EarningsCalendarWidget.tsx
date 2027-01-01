@@ -21,7 +21,7 @@ import { RowAttachButton } from '../../components/RowAttachButton';
 import { WidgetCardMeta } from '../framework/widgetCardSlots';
 import type { WidgetRenderProps } from '../types';
 
-type EarningsConfig = { window?: '1w' | '2w' | '1m'; tickers?: 'all' | 'portfolio' };
+type EarningsConfig = { window?: '1w' | '2w' | '1m' };
 
 interface EarningsEntry {
   symbol: string;
@@ -70,10 +70,9 @@ function bucketFor(dateStr: string, now: number): BucketKey {
 }
 
 
-function formatDateRight(dateStr: string, bucket: BucketKey, locale: string): string {
+/** A row's date as the list says it; today and tomorrow go by their group's name. */
+function formatDateRight(dateStr: string, bucket: 'week' | 'next' | 'later', locale: string): string {
   const d = toDate(dateStr);
-  if (bucket === 'today') return 'Today';
-  if (bucket === 'tomorrow') return 'Tomorrow';
   if (Number.isNaN(d.getTime())) return '';
   if (bucket === 'week') return shortWeekday(d, locale);
   return shortMonthDay(d, locale);
@@ -92,7 +91,6 @@ function epsOf(item: EarningsEntry): number | null {
 
 // What the card shows, so an attached calendar or row tells the agent the same.
 function serializeEarningsToMarkdown(items: EarningsEntry[]): string {
-  if (!items.length) return '_no upcoming earnings in window_';
   return serializeRowsToMarkdown(
     items.map((item) => ({ ...item, session: sessionOf(item) ?? '', eps: epsOf(item) })),
     [
@@ -116,15 +114,9 @@ function EarningsRow({
 }) {
   const { t } = useTranslation();
   const locale = useLocale();
-  // formatDateRight returns 'Today'/'Tomorrow' fallthrough or the locale's
-  // weekday/short-month string. Translate the today/tomorrow shortcuts so
-  // they swap with locale; the others come from native Intl.DateTimeFormat.
-  const raw = formatDateRight(item.date, bucket, locale);
-  const label = raw === 'Today'
-    ? t('dashboard:widgets.earningsCalendar.bucket_today')
-    : raw === 'Tomorrow'
-      ? t('dashboard:widgets.earningsCalendar.bucket_tomorrow')
-      : raw;
+  const label = bucket === 'today' || bucket === 'tomorrow'
+    ? t(BUCKET_KEY[bucket])
+    : formatDateRight(item.date, bucket, locale);
   const session = sessionOf(item);
   const eps = epsOf(item);
   return (
@@ -230,13 +222,7 @@ function EarningsCalendarWidget({ instance }: WidgetRenderProps<EarningsConfig>)
   useWidgetContextExport(instance.id, {
     full: () => {
       const sections: string[] = [];
-      const counts: Record<BucketKey, number> = {
-        today: grouped.today.length,
-        tomorrow: grouped.tomorrow.length,
-        week: grouped.week.length,
-        next: grouped.next.length,
-        later: grouped.later.length,
-      };
+      const counts = Object.fromEntries(Object.entries(grouped).map(([bucket, items]) => [bucket, items.length]));
       (Object.keys(grouped) as BucketKey[]).forEach((b) => {
         if (grouped[b].length === 0) return;
         sections.push(`### ${t(BUCKET_KEY[b])} (${grouped[b].length})`, '', serializeEarningsToMarkdown(grouped[b]), '');
@@ -353,7 +339,7 @@ registerWidget<EarningsConfig>({
   category: 'intel',
   icon: CalendarDays,
   component: EarningsCalendarWidget,
-  defaultConfig: { window: '2w', tickers: 'all' },
+  defaultConfig: { window: '2w' },
   configSchema: EarningsConfigSchema,
   defaultSize: { w: 4, h: 16 },
   minSize: { w: 3, h: 6 },

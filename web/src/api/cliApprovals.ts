@@ -143,8 +143,6 @@ export type CatalogChangeOf<K extends CatalogKind> = { kind: K } & CatalogChange
 
 export type CatalogChange = { [K in CatalogKind]: CatalogChangeOf<K> }[CatalogKind];
 
-export type CliApprovalAction = ApprovalRequest['action'];
-
 export type CliApproval = ApprovalRequest & {
   approval_id: string;
   /** The list holds only requests still waiting. */

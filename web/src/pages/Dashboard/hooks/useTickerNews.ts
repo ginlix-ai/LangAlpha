@@ -9,13 +9,10 @@ import {
 } from '../utils/newsItem';
 import { useCnNewsEligibility } from './useCnNewsEligibility';
 
-// Back-compat alias — the news-item shape is shared across all dashboard feeds.
-export type TickerNewsItem = DashboardNewsItem;
-
 const MAX_NEWS_TICKERS = 50;
 
 interface TickerNewsFeed {
-  items: TickerNewsItem[];
+  items: DashboardNewsItem[];
   loading: boolean;
   /** The feed could not be read and no earlier stories stand in for it. */
   failed: boolean;
@@ -46,7 +43,7 @@ export function useTickerNews(rows: TickerRow[], cacheKey: string, provider: str
   const tickerKey = [...tickers].sort().join(',');
   const hasTickers = tickers.length > 0;
 
-  const query = useQuery<TickerNewsItem[]>({
+  const query = useQuery<DashboardNewsItem[]>({
     queryKey: ['dashboard', 'tickerNews', cacheKey, provider, tickerKey],
     queryFn: async () => {
       const data = await getNews({ tickers, limit: 50, provider });
@@ -65,7 +62,7 @@ export function useTickerNews(rows: TickerRow[], cacheKey: string, provider: str
   };
 }
 
-const publishedMs = (item: TickerNewsItem) => Date.parse(item.publishedAt ?? '') || 0;
+const publishedMs = (item: DashboardNewsItem) => Date.parse(item.publishedAt ?? '') || 0;
 
 /**
  * News on the symbols a user holds or watches. An eligible CN user's list also

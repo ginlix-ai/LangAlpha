@@ -33,5 +33,3 @@ import './definitions/tv/CompanyFinancialsWidget';
 import './definitions/tv/StockScreenerWidget';
 import './definitions/tv/CryptoScreenerWidget';
 import './definitions/tv/TopStoriesWidget';
-
-export { listWidgets, listWidgetsByCategory, getWidget } from './framework/WidgetRegistry';

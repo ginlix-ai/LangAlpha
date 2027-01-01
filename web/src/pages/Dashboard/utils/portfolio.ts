@@ -2,7 +2,7 @@
  * Portfolio CRUD API.
  * GET /api/v1/users/me/portfolio, POST, PUT /:id, DELETE /:id
  */
-import { api, type ApiError } from '@/api/client';
+import { api } from '@/api/client';
 
 export interface PortfolioHoldingPayload {
   symbol: string;
@@ -32,19 +32,8 @@ export async function listPortfolio(): Promise<unknown> {
 }
 
 export async function addPortfolioHolding(payload: PortfolioHoldingPayload): Promise<unknown> {
-  try {
-    const { data } = await api.post('/api/v1/users/me/portfolio', payload);
-    return data;
-  } catch (e) {
-    const err = e as ApiError;
-    console.error(
-      '[api] addPortfolioHolding failed:',
-      err.response?.status,
-      err.response?.data,
-      err.message
-    );
-    throw e;
-  }
+  const { data } = await api.post('/api/v1/users/me/portfolio', payload);
+  return data;
 }
 
 export async function updatePortfolioHolding(id: string, payload: PortfolioHoldingUpdatePayload): Promise<unknown> {

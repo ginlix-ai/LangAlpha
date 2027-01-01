@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { useQueryClient } from '@tanstack/react-query';
 import { useToast } from '../../../components/ui/use-toast';
-import type { ComposerScope, ReadyAttachment } from '../../../components/ui/chat-input.types';
+import type { ComposerScope, ReadyAttachment, SlashCommand } from '../../../components/ui/chat-input.types';
 import type { Speed, Workspace } from '@/types/api';
 import { attachmentSendParts } from '../../ChatAgent/utils/fileUpload';
 import { snapshotRouteParts } from '../../ChatAgent/utils/widgetPrompt';
@@ -12,14 +12,6 @@ import { useWorkspaces } from '../../../hooks/useWorkspaces';
 import { resolveChatWorkspace } from '@/hooks/useHomeWorkspace';
 import { ContextBus } from '@/lib/contextBus';
 import type { WidgetContextSnapshot } from '@/lib/chatContext/contextSnapshot';
-
-interface SlashCommand {
-  type: string;
-  name: string;
-  skillName?: string;
-  description?: string;
-  aliases?: string[];
-}
 
 interface SendOptions {
   model?: string | null;

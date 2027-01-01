@@ -1,19 +1,11 @@
 import type { ChartKey } from '@/lib/bars/chartId';
+import { sameFields } from '@/lib/sameFields';
 import { blockKind } from '@/packs/slots/chat';
 import { planChartLayerCards, planReportChartCards, type ChartLayersCard } from './chartLayerGrouping';
 import { InlineChartLayerCard } from './InlineChartLayerCard';
 
 /** The block kind's name, which nothing stores: a transcript draws its blocks afresh. */
 export const CHART_LAYERS_BLOCK = 'chart_layers';
-
-function sameFields(a: object, b: object): boolean {
-  const keys = Object.keys(a);
-  if (keys.length !== Object.keys(b).length) return false;
-  for (const key of keys) {
-    if ((a as Record<string, unknown>)[key] !== (b as Record<string, unknown>)[key]) return false;
-  }
-  return true;
-}
 
 /** A card is rebuilt on every build, so it is compared by what it lists: an
  *  entry is the wire's own object, kept until its call's result changes. */

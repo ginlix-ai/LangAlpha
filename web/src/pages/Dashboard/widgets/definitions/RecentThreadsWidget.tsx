@@ -21,6 +21,7 @@ import { wrapWidgetContext } from '@/lib/chatContext/wrapWidgetContext';
 import { RecentThreadsConfigSchema } from '../framework/configSchemas';
 import { RowAttachButton } from '../../components/RowAttachButton';
 import type { WidgetRenderProps } from '../types';
+import { GroupHeader } from './_GroupHeader';
 
 type RecentThreadsConfig = { workspaceId?: 'all' | 'current' | string; limit?: number };
 
@@ -45,12 +46,6 @@ function formatThreadTime(date: Date, bucket: BucketKey, locale: string): string
   if (bucket === 'today') return clockTime(date, locale);
   if (bucket === 'week') return shortWeekday(date, locale);
   return shortMonthDay(date, locale);
-}
-
-interface GroupedThreads {
-  today: Thread[];
-  week: Thread[];
-  older: Thread[];
 }
 
 function ThreadRow({
@@ -145,33 +140,10 @@ function BucketSection({
   if (threads.length === 0) return null;
   return (
     <div className="flex flex-col">
-      <div
-        className="flex items-baseline gap-2 px-3 mb-0.5 sticky top-0 z-10 py-1 -mx-1"
-        style={{
-          backgroundColor: 'var(--color-bg-card)',
-        }}
-      >
-        <span
-          className="text-[0.5938rem] font-semibold uppercase tracking-[0.16em]"
-          style={{ color: 'var(--color-text-tertiary)' }}
-        >
-          {label}
-        </span>
-        <span
-          className="flex-1 h-px"
-          style={{ backgroundColor: 'var(--color-border-muted)' }}
-        />
-        <span
-          className="text-[0.625rem] dashboard-mono tabular-nums"
-          style={{ color: 'var(--color-text-tertiary)', opacity: 0.7 }}
-        >
-          {String(threads.length).padStart(2, '0')}
-        </span>
-      </div>
+      <GroupHeader label={label} count={threads.length} />
       <div className="flex flex-col">
         {threads.map((thread) => {
-          const wsId = (thread as { workspace_id?: string }).workspace_id;
-          const ws = wsId ? workspaceMap.get(wsId) : undefined;
+          const ws = workspaceMap.get(thread.workspace_id);
           return (
             <ThreadRow
               key={thread.thread_id}
@@ -203,8 +175,6 @@ function RecentThreadsWidget({ instance }: WidgetRenderProps<RecentThreadsConfig
 
   const { data: wsListData } = useWorkspaces({ limit: 100 });
 
-  const targetWorkspaceId = scopedWorkspaceId;
-
   const workspaceMap = useMemo(() => {
     const map = new Map<string, Workspace>();
     (wsListData?.workspaces ?? []).forEach((ws) => {
@@ -216,14 +186,14 @@ function RecentThreadsWidget({ instance }: WidgetRenderProps<RecentThreadsConfig
   const { data, isLoading } = useQuery(
     isAllScope
       ? recentThreadsQuery(limit)
-      : { ...workspaceThreadsQuery(targetWorkspaceId ?? '', limit), enabled: !!targetWorkspaceId },
+      : { ...workspaceThreadsQuery(scopedWorkspaceId ?? '', limit), enabled: !!scopedWorkspaceId },
   );
 
   const threads = useMemo(() => data?.threads ?? [], [data]);
   const now = useNow();
 
-  const grouped = useMemo<GroupedThreads>(() => {
-    const out: GroupedThreads = { today: [], week: [], older: [] };
+  const grouped = useMemo(() => {
+    const out: Record<BucketKey, Thread[]> = { today: [], week: [], older: [] };
     for (const thread of threads) {
       const d = thread.updated_at ? new Date(thread.updated_at) : null;
       if (!d || Number.isNaN(d.getTime())) {
@@ -242,8 +212,7 @@ function RecentThreadsWidget({ instance }: WidgetRenderProps<RecentThreadsConfig
   useWidgetContextExport(instance.id, {
     full: () => {
       const tableRows = threads.map((th) => {
-        const wsId = (th as { workspace_id?: string }).workspace_id;
-        const ws = wsId ? workspaceMap.get(wsId) : undefined;
+        const ws = workspaceMap.get(th.workspace_id);
         return {
           title:
             threadName(th) ||
@@ -279,8 +248,7 @@ function RecentThreadsWidget({ instance }: WidgetRenderProps<RecentThreadsConfig
     rows: (rowId: string) => {
       const th = threads.find((x) => x.thread_id === rowId);
       if (!th) return null;
-      const wsId = (th as { workspace_id?: string }).workspace_id;
-      const ws = wsId ? workspaceMap.get(wsId) : undefined;
+      const ws = workspaceMap.get(th.workspace_id);
       const title =
         threadName(th) ||
         t('dashboard:widgets.recentThreads.untitled');
@@ -305,7 +273,7 @@ function RecentThreadsWidget({ instance }: WidgetRenderProps<RecentThreadsConfig
             thread_id: th.thread_id,
             title,
             updated_at: th.updated_at,
-            workspace_id: wsId,
+            workspace_id: th.workspace_id,
             workspace_name: ws?.name,
           },
         },
@@ -313,11 +281,7 @@ function RecentThreadsWidget({ instance }: WidgetRenderProps<RecentThreadsConfig
     },
   });
 
-  const viewAllTarget = isAllScope
-    ? '/chat'
-    : targetWorkspaceId
-      ? `/chat/${targetWorkspaceId}`
-      : '/chat';
+  const viewAllTarget = scopedWorkspaceId ? `/chat/${scopedWorkspaceId}` : '/chat';
 
   return (
     <div className="flex flex-col h-full">

@@ -397,8 +397,6 @@ export default function useMarketDataWS(): UseMarketDataWSReturn {
         });
         console.info('[WS] re-subscribing on open:', msg);
         ws.send(msg);
-      } else {
-        console.info('[WS] no symbols to re-subscribe on open');
       }
     };
 

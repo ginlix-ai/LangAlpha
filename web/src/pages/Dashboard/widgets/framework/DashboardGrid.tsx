@@ -188,13 +188,10 @@ export function DashboardGrid({ prefs, isDefault, editMode, onChange, onAdjust, 
     [editMode, commitLayouts]
   );
 
-  const onDragStart = useCallback(() => {
+  const startGesture = useCallback(() => {
     isGesturingRef.current = true;
   }, []);
-  const onResizeStart = useCallback(() => {
-    isGesturingRef.current = true;
-  }, []);
-  const onDragStop = useCallback(() => {
+  const stopGesture = useCallback(() => {
     isGesturingRef.current = false;
     if (pendingLayoutsRef.current) {
       commitLayouts(pendingLayoutsRef.current);
@@ -205,12 +202,8 @@ export function DashboardGrid({ prefs, isDefault, editMode, onChange, onAdjust, 
     // The corner takes focus from a press as well, and its arrow keys resize:
     // left there, the next arrow meant to scroll the page would grow the widget.
     if (event.type !== 'keydown') handle?.blur();
-    isGesturingRef.current = false;
-    if (pendingLayoutsRef.current) {
-      commitLayouts(pendingLayoutsRef.current);
-      pendingLayoutsRef.current = null;
-    }
-  }, [commitLayouts]);
+    stopGesture();
+  }, [stopGesture]);
 
   const onBreakpointChange = useCallback((bp: string) => {
     if (bp === 'lg' || bp === 'md') setCurrentBp(bp as BreakpointKey);
@@ -446,9 +439,9 @@ export function DashboardGrid({ prefs, isDefault, editMode, onChange, onAdjust, 
           }}
           resizeConfig={{ enabled: editMode }}
           onLayoutChange={onLayoutChange}
-          onDragStart={onDragStart}
-          onDragStop={onDragStop}
-          onResizeStart={onResizeStart}
+          onDragStart={startGesture}
+          onDragStop={stopGesture}
+          onResizeStart={startGesture}
           onResizeStop={onResizeStop}
           onBreakpointChange={onBreakpointChange}
         >

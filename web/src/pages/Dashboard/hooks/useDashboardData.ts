@@ -3,7 +3,7 @@ import { useMemo } from 'react';
 import { getNews, INDEX_SYMBOLS, normalizeIndexSymbol, buildIndexData } from '../utils/api';
 import { getIndex } from '../utils/indices';
 import { useQuotes } from '@/lib/quotes';
-import { marketPhase, marketStatusQuery, type MarketStatusData } from '@/lib/marketUtils';
+import { marketPhase, type MarketStatusData } from '@/lib/marketUtils';
 import type { IndexData, SparklinePoint } from '@/types/market';
 import {
   type DashboardNewsItem,
@@ -60,16 +60,6 @@ function useInfiniteNewsFeed(queryKey: (string | null)[], provider?: string, ena
       void query.fetchNextPage();
     },
   };
-}
-
-export function useDashboardMarketStatus() {
-  const { data: marketStatus = null } = useQuery({
-    ...marketStatusQuery(),
-    refetchInterval: 60000,
-    refetchIntervalInBackground: false,
-  });
-
-  return marketStatus;
 }
 
 export function useMarketIndices(marketStatus: MarketStatusData | null) {

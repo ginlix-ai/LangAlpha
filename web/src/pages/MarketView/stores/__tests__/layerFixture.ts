@@ -1,5 +1,22 @@
 import type { ChartLayer, ChartLayerArtifactPayload, StoredChartLayer } from '../../types/chartLayer';
 
+const DAY = 86400;
+const isWeekday = (secs: number) => ![0, 6].includes(new Date(secs * 1000).getUTCDay());
+
+/** `count` weekday daily bars ending on `last` (chart seconds, UTC midnight). */
+export function weekdayBarsTo(count: number, last = Date.UTC(2026, 9, 30) / 1000): number[] {
+  const out: number[] = [];
+  for (let t = last; out.length < count; t -= DAY) if (isWeekday(t)) out.unshift(t);
+  return out;
+}
+
+/** `count` weekday daily bars from the date `start` on. */
+export function weekdayBarsFrom(start: string, count: number): number[] {
+  const out: number[] = [];
+  for (let t = Date.parse(start) / 1000; out.length < count; t += DAY) if (isWeekday(t)) out.push(t);
+  return out;
+}
+
 /** A minimal valid layer; `over` replaces any field. */
 export function makeLayer(over: Partial<ChartLayer> = {}): ChartLayer {
   return {

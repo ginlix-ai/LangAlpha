@@ -176,23 +176,9 @@ export function isSessionPrint(ms: number | null | undefined, session: ExtendedH
  * (pre-market, weekends, holidays, the night before the next trade date)
  * rather than the current trade date's bar. Daily chart times are trade-date
  * midnights ({@link tradeDayChartSec}), compared against the trade date `now`
- * falls in on the venue's calendar. False for an empty/missing series.
- */
-export function isSettledDailyHead(
-  bars: readonly { time: number }[] | null | undefined,
-  tz: string,
-  now: Date = new Date(),
-): boolean {
-  const head = bars?.[bars.length - 1];
-  if (!head) return false;
-  return isSettledDailyHeadTime(head.time, tz, now);
-}
-
-/**
- * Head-bar-time core of {@link isSettledDailyHead} for callers that hold a
- * bare time. `usTradeDate` false keeps the venue's calendar date for a symbol
- * whose clock only falls back to New York ({@link onUSTradeCalendar}): its
- * day does not turn at 20:00.
+ * falls in on the venue's calendar. `usTradeDate` false keeps the venue's
+ * calendar date for a symbol whose clock only falls back to New York
+ * ({@link onUSTradeCalendar}): its day does not turn at 20:00.
  */
 export function isSettledDailyHeadTime(headTimeSec: number, tz: string, now: Date = new Date(), usTradeDate = true): boolean {
   const today = venueTradeDate(now, tz, usTradeDate);

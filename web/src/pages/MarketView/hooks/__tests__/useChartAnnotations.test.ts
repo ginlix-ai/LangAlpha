@@ -17,7 +17,7 @@ describe('useChartAnnotations', () => {
     const targets = { targetHigh: 60, targetLow: 30, targetConsensus: 45 };
     const titles = () => [...lines].map((line) => line.title);
 
-    renderHook(() => useChartAnnotations(ref, null, quote, targets, true, '1810.HK'));
+    renderHook(() => useChartAnnotations(ref, quote, targets, true, '1810.HK'));
     expect(titles()).toEqual(['52W High', '52W Low', 'Day High', 'Day Low', 'Prev Close', 'PT High', 'PT Low', 'PT Consensus']);
 
     await act(async () => { await i18n.changeLanguage('zh-CN'); });

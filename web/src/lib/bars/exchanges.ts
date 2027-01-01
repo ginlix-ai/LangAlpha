@@ -313,11 +313,3 @@ export function isUSEquity(sym: string | null | undefined): boolean {
   // No suffix, or a suffix we don't recognize as foreign → treat as US.
   return info ? !info.foreign : true;
 }
-
-/** Exchange suffixes that denote a foreign (non-US) listing — derived from the
- *  table above. Kept for back-compat with callers that want the raw set. */
-export const FOREIGN_EXCHANGES: ReadonlySet<string> = new Set(
-  Object.entries(EXCHANGE_SUFFIXES)
-    .filter(([, info]) => info.foreign)
-    .map(([suffix]) => suffix),
-);

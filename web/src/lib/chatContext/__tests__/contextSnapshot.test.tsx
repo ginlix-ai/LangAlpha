@@ -3,7 +3,6 @@ import { renderHook } from '@testing-library/react';
 import {
   __resetWidgetContextRegistryForTests,
   getWidgetContextSnapshot,
-  hasWidgetContextExporter,
   useWidgetContextExport,
   type WidgetContextSnapshot,
 } from '../contextSnapshot';
@@ -25,10 +24,9 @@ describe('useWidgetContextExport / registry', () => {
   it('register on mount, unregister on unmount', async () => {
     const exporters = { full: () => sampleSnapshot('w1') };
     const { unmount } = renderHook(() => useWidgetContextExport('w1', exporters));
-    expect(hasWidgetContextExporter('w1')).toBe(true);
     expect((await getWidgetContextSnapshot('w1'))?.label).toBe('X');
     unmount();
-    expect(hasWidgetContextExporter('w1')).toBe(false);
+    expect(await getWidgetContextSnapshot('w1')).toBeNull();
   });
 
   it('returns null for unregistered instance', async () => {
@@ -43,10 +41,9 @@ describe('useWidgetContextExport / registry', () => {
         useWidgetContextExport(id, exporters),
       { initialProps: { id: 'a', exporters: exportersA } },
     );
-    expect(hasWidgetContextExporter('a')).toBe(true);
+    expect((await getWidgetContextSnapshot('a'))?.label).toBe('A');
     rerender({ id: 'b', exporters: exportersB });
-    expect(hasWidgetContextExporter('a')).toBe(false);
-    expect(hasWidgetContextExporter('b')).toBe(true);
+    expect(await getWidgetContextSnapshot('a')).toBeNull();
     expect((await getWidgetContextSnapshot('b'))?.label).toBe('B');
     unmount();
   });

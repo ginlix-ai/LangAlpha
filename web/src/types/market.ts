@@ -55,8 +55,8 @@ export type QuoteTier = 'realtime' | 'delayed_15m' | 'eod';
 
 /**
  * One snapshot row as the snapshot endpoints send it (batch and single-symbol
- * alike). The one wire type: the quote layer's `QuoteRow` and the dashboard's
- * `SnapshotEntry` are this row, so a field the backend adds is declared once.
+ * alike). The one wire type: the quote layer's `QuoteRow` is this row, so a
+ * field the backend adds is declared once.
  * An absent value arrives as null.
  */
 export interface SnapshotData {

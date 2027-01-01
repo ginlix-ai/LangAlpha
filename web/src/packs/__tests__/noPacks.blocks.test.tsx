@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { act, cleanup, render, renderHook } from '@testing-library/react';
+import { act, renderHook } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createElement } from 'react';
@@ -35,11 +35,11 @@ vi.mock('react-router', async (importOriginal) => ({
   useNavigate: () => navigate,
 }));
 
-import { ProjectedSegments } from '@/pages/ChatAgent/components/messageList/__tests__/projected';
+import { drawn, segments } from './drawnMessage';
 import { projectMessageContent } from '@/pages/ChatAgent/components/messageList/contentProjection';
 import { planReportBlocks, packBlockKind } from '@/pages/ChatAgent/components/messageList/blockKinds';
 import { projectTurns } from '@/pages/ChatAgent/components/messageList/turnProjection';
-import type { ContentSegmentRecord, MessageRecord, ToolCallProcessRecord } from '@/pages/ChatAgent/components/messageList/types';
+import type { MessageRecord, ToolCallProcessRecord } from '@/pages/ChatAgent/components/messageList/types';
 import { createStreamEventProcessor } from '@/pages/ChatAgent/session/stream/processStreamEvent';
 import { loadConversationHistory } from '@/pages/ChatAgent/session/history/replayHistory';
 import { buildRuntime, makeDeps, replayOf } from '@/pages/ChatAgent/session/history/__tests__/replayHarness';
@@ -73,35 +73,6 @@ function settled(artifact: Record<string, unknown>): ToolCallProcessRecord {
     isComplete: true,
     order: 0,
   } as unknown as ToolCallProcessRecord;
-}
-
-const segments = [
-  { type: 'tool_call', toolCallId: 't1', order: 0 },
-  { type: 'text', content: 'Done.', order: 1 },
-] as ContentSegmentRecord[];
-
-/** The message as the transcript draws it, React's generated ids numbered by first use. */
-function drawn(proc: ToolCallProcessRecord): string {
-  const { container } = render(
-    createElement(
-      QueryClientProvider,
-      { client: new QueryClient() },
-      createElement(
-        MemoryRouter,
-        null,
-        createElement(ProjectedSegments, {
-          segments, reasoningProcesses: {}, toolCallProcesses: { t1: proc }, subagentTasks: {}, isStreaming: false,
-        }),
-      ),
-    ),
-  );
-  const seen = new Map<string, string>();
-  const html = container.innerHTML.replace(/_r_[0-9a-z]+_/g, (id) => {
-    if (!seen.has(id)) seen.set(id, `<id${seen.size}>`);
-    return seen.get(id)!;
-  });
-  cleanup();
-  return html;
 }
 
 type Processor = Parameters<typeof createStreamEventProcessor>;

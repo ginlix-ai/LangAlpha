@@ -82,16 +82,6 @@ export function SymbolListField({
     }
   };
 
-  // Click-outside without Enter shouldn't drop the half-typed symbol, but
-  // also shouldn't blindly commit. Commit only when there's a non-whitespace
-  // draft AND we're under the cap. The schema layer (Zod regex on consumer
-  // widgets) enforces the symbol grammar at sanitize-on-load time.
-  const onBlur = () => {
-    if (atCap) return;
-    if (!draft.trim()) return;
-    add();
-  };
-
   const remove = (sym: string) => onChange(value.filter((s) => s !== sym));
 
   return (
@@ -131,7 +121,8 @@ export function SymbolListField({
           onChange={(e) => setDraft(e.target.value)}
           onKeyDown={onKey}
           onPaste={onPaste}
-          onBlur={onBlur}
+          // Click-outside without Enter shouldn't drop the half-typed symbol.
+          onBlur={add}
           disabled={atCap}
           placeholder={
             atCap

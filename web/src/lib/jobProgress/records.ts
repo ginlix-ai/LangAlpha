@@ -71,7 +71,7 @@ function text(value: unknown, max: number): string | undefined {
   return chars.length > max ? chars.slice(0, max).join('') : clean;
 }
 
-function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
+export function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
   return !!value && typeof value === 'object' && !Array.isArray(value);
 }
 

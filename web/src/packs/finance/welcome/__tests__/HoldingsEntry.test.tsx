@@ -41,8 +41,6 @@ vi.mock('@/pages/Dashboard/utils/api', () => ({
   // written to, so a row added here is one the dashboard shows.
   listWatchlists: vi.fn(async () => ({ watchlists: [{ watchlist_id: 'wl-main' }] })),
   listWatchlistItems: vi.fn(async () => ({ items: watchRows })),
-  addWatchlistItem: vi.fn(),
-  deleteWatchlistItem: vi.fn(),
 }));
 
 import { HoldingsEntry } from '../steps/HoldingsEntry';

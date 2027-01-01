@@ -6,7 +6,6 @@ import {
   computeInitialLoadRange,
   dedupeMergeByTime,
   defaultBarsView,
-  etDateStr,
   fillLatestBarsView,
   NARROW_CENTERED_GUTTER,
   NARROW_CENTERED_VIEW_PX,
@@ -93,19 +92,6 @@ describe('rangeBeforeOldest', () => {
     const { fromStr, toStr } = rangeBeforeOldest(oldestSec, 2, 'Asia/Tokyo');
     expect(toStr).toBe('2026-12-07');
     expect(fromStr).toBe('2026-12-05');
-  });
-});
-
-describe('etDateStr', () => {
-  it('formats a noon-UTC moment as an ISO-style ET date', () => {
-    // Jun 10 16:00 UTC = Jun 10 12:00 EDT — same calendar day in both zones.
-    expect(etDateStr(new Date(Date.UTC(2025, 5, 10, 16, 0)))).toBe('2025-06-10');
-  });
-
-  it('rolls back to the prior ET day when UTC has already ticked over', () => {
-    // Jun 10 02:00 UTC = Jun 9 22:00 EDT — UTC-based formatting would wrongly
-    // return "2025-06-10". ET formatting must keep the request on Jun 9.
-    expect(etDateStr(new Date(Date.UTC(2025, 5, 10, 2, 0)))).toBe('2025-06-09');
   });
 });
 

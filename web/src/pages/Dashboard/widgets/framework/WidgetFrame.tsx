@@ -5,11 +5,10 @@ import { fitKey, observeWidgetFit } from './widgetFit';
 import { useTranslation } from 'react-i18next';
 import { GripVertical, Settings, MoreVertical, X, Copy, Paperclip } from 'lucide-react';
 import type { WidgetDefinition, WidgetInstance } from '../types';
-import { getWidgetContextSnapshot, useHasWidgetContextExporter } from '@/lib/chatContext/contextSnapshot';
+import { useHasWidgetContextExporter } from '@/lib/chatContext/contextSnapshot';
 import { WidgetCardSlots } from './widgetCardSlots';
 import { MARGIN_Y, ROW_HEIGHT } from './gridConstants';
-import { ContextBus } from '@/lib/contextBus';
-import { useToast } from '@/components/ui/use-toast';
+import { useAttachSnapshot } from '../../hooks/useAttachSnapshot';
 import { cn } from '@/lib/utils';
 import { useCardNarrow } from '@/pages/ChatAgent/components/charts/termContext';
 // The chat's card stylesheets, so the dashboard's cards are the same cards and
@@ -44,7 +43,7 @@ export function WidgetFrame({
   children,
 }: WidgetFrameProps) {
   const { t } = useTranslation();
-  const { toast } = useToast();
+  const attachSnapshot = useAttachSnapshot();
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLSpanElement>(null);
   const cardRef = useRef<HTMLElement>(null);
@@ -73,35 +72,15 @@ export function WidgetFrame({
   // in the tooltip so users don't wonder why nothing happens.
   const attachUnsupportedReason =
     definition.source === 'tradingview'
-      ? t('dashboard:widgets.frame.contextUnsupportedTradingView', {
-          defaultValue:
-            "Can't attach this — the content is managed by TradingView, so the agent can't access it.",
-        })
+      ? t('dashboard:widgets.frame.contextUnsupportedTradingView')
       : null;
   const attachDisabled = attachUnsupportedReason !== null || !exporterRegistered;
-  const attachTooltip =
-    attachUnsupportedReason ??
-    t('dashboard:widgets.frame.addToContextTitle', { defaultValue: 'Attach to chat' });
+  const attachTooltip = attachUnsupportedReason ?? t('dashboard:widgets.frame.addToContextTitle');
 
-  const handleAddToContext = async (e: React.MouseEvent) => {
+  const handleAddToContext = (e: React.MouseEvent) => {
     e.stopPropagation();
     if (attachUnsupportedReason) return;
-    const snapshot = await getWidgetContextSnapshot(instance.id);
-    if (!snapshot) {
-      toast({
-        variant: 'destructive',
-        title: t('dashboard:widgets.frame.contextUnavailable', { defaultValue: 'Widget not available' }),
-        description: t('dashboard:widgets.frame.contextUnavailableHint', {
-          defaultValue: 'This widget has not registered a context exporter yet.',
-        }),
-      });
-      return;
-    }
-    ContextBus.attach(snapshot);
-    toast({
-      title: t('dashboard:widgets.frame.contextAttached', { defaultValue: 'Added to context' }),
-      description: snapshot.label,
-    });
+    void attachSnapshot(instance.id);
   };
 
   // Read the latest onFitHeight through an effect event so the ResizeObserver

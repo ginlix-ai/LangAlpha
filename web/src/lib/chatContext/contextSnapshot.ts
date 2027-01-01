@@ -153,16 +153,12 @@ export async function getWidgetContextSnapshot(
   }
 }
 
-/** Whether a widget instance has registered a snapshot exporter. */
-export function hasWidgetContextExporter(instanceId: string): boolean {
-  return registry.has(instanceId);
-}
-
 /**
- * Reactive variant — subscribes to registry changes so the caller re-renders
- * when an exporter is registered or removed. Use this in `WidgetFrame` so the
- * "+" button enables the moment a child widget registers its exporter (which
- * happens in a `useEffect` *after* the frame's first render).
+ * Whether a widget instance has registered a snapshot exporter. Subscribes to
+ * registry changes so the caller re-renders when an exporter is registered or
+ * removed. Use this in `WidgetFrame` so the "+" button enables the moment a
+ * child widget registers its exporter (which happens in a `useEffect` *after*
+ * the frame's first render).
  */
 export function useHasWidgetContextExporter(instanceId: string): boolean {
   return useSyncExternalStore(
