@@ -474,7 +474,13 @@ def parse_watchlist(content: str) -> list[dict[str, Any]]:
         seen_wl_names.add(name)
 
         description = coerce_str(wl.get("description"), file, f"watchlists[{wl_idx}].description", required=False)
-        is_default = bool(wl.get("is_default", False))
+        is_default = wl.get("is_default")
+        if is_default is None:
+            is_default = False
+        if not isinstance(is_default, bool):
+            raise UserDataValidationError(
+                "schema_error", file, f"watchlists[{wl_idx}].is_default", "must be a boolean",
+            )
         if is_default:
             if default_seen:
                 raise UserDataValidationError(

@@ -717,6 +717,18 @@ class TestWatchlistStrictValidation:
         assert exc.value.field_path == "watchlists[0].name"
         assert "empty" in exc.value.hint
 
+    @pytest.mark.parametrize("flag", ["false", "true", 1, 0, "", [], {}])
+    def test_a_default_flag_that_is_not_a_boolean_is_rejected(self, flag):
+        payload = self._make_payload([{"name": "Tech", "is_default": flag, "items": []}])
+        with pytest.raises(UserDataValidationError) as exc:
+            _diff_watchlist(payload, [], {})
+        assert exc.value.hint == "must be a boolean"
+        assert exc.value.field_path == "watchlists[0].is_default"
+
+    def test_a_null_default_flag_reads_as_not_the_default(self):
+        payload = self._make_payload([{"name": "Tech", "is_default": None, "items": []}])
+        assert _diff_watchlist(payload, [], {}).wl_inserts[0]["is_default"] is False
+
     def test_overlong_watchlist_name_rejected(self):
         payload = self._make_payload([{"name": "X" * 101, "items": []}])
         with pytest.raises(UserDataValidationError) as exc:
