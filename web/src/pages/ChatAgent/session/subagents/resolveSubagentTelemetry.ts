@@ -14,6 +14,7 @@
  * mounting `ChatView`.
  */
 import type { SSEEvent } from '../types';
+import { sameFields } from '@/lib/sameFields';
 import { countTaskCalls, deferredClosingText } from './deferredRuns';
 import { countToolCalls } from './subagentMetrics';
 import { isTerminalStatus, normalizeWireStatus, shouldReadTaskReplay } from './subagentStatus';
@@ -334,15 +335,6 @@ export function resolveSubagentTelemetry(
   };
 }
 
-/** The same keys, each holding a value `same` matches. */
-function sameFields(a: object, b: object, same: (x: unknown, y: unknown) => boolean): boolean {
-  const left = a as Record<string, unknown>;
-  const right = b as Record<string, unknown>;
-  const keys = Object.keys(left);
-  return keys.length === Object.keys(right).length
-    && keys.every((key) => key in right && same(left[key], right[key]));
-}
-
 /**
  * Whether two answers draw the same: each field equal, or an object (the
  * usage, the model, the current call) of equal fields. The resolver hands out
@@ -353,5 +345,5 @@ export function sameTelemetry(a: SubagentTelemetry | undefined, b: SubagentTelem
   if (a === b) return true;
   if (!a || !b) return false;
   return sameFields(a, b, (x, y) =>
-    x === y || (typeof x === 'object' && typeof y === 'object' && !!x && !!y && sameFields(x, y, Object.is)));
+    x === y || (typeof x === 'object' && typeof y === 'object' && !!x && !!y && sameFields(x, y)));
 }

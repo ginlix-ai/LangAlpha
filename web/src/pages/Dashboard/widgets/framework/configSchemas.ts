@@ -159,6 +159,9 @@ export const CryptoScreenerConfigSchema = z.object({
 // Native widgets (13)
 // =============================================================================
 
+// The bar intervals of the Market view, which the chart widget loads history by.
+// 4hour is left out: not every data provider has it, and the widget does not
+// know which one it is on.
 export const CHART_INTERVALS = ['1min', '5min', '15min', '30min', '1hour', '1day'] as const;
 export const CHART_TYPES = ['candle', 'area', 'line'] as const;
 export const ChartConfigSchema = z.object({
@@ -166,6 +169,8 @@ export const ChartConfigSchema = z.object({
   interval: z.catch(z.enum(CHART_INTERVALS), '1day'),
   chartType: z.catch(z.enum(CHART_TYPES), 'candle'),
 });
+export type ChartConfig = z.infer<typeof ChartConfigSchema>;
+export const CHART_DEFAULTS: ChartConfig = ChartConfigSchema.parse({});
 
 export const MiniChartGridConfigSchema = z.object({
   // No regex — accepts plain symbols ("NVDA") and TV-style ("NASDAQ:NVDA").

@@ -74,7 +74,7 @@ function PortfolioWidget({ instance }: WidgetRenderProps<PortfolioConfig>) {
                       attach={
                         <RowAttachButton
                           instanceId={instance.id}
-                          rowId={String(row.user_portfolio_id ?? row.symbol)}
+                          rowId={row.user_portfolio_id ?? row.symbol}
                         />
                       }
                     />

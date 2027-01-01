@@ -13,21 +13,20 @@ const source = { widgetType: 'personal.list', instanceId: 'w1', title: 'List', t
 const stock = { symbol: 'AAPL', watchlist_item_id: 'a', price: 10, change: 1, changePercent: 11.111, isPositive: true, currency: 'USD', assetClass: 'stock', places: 2 };
 const watched: WatchlistRow[] = [stock, { ...stock, symbol: 'ZZZ', watchlist_item_id: 'z', quoteAvailable: false }];
 const held: PortfolioRow[] = [
-  { user_portfolio_id: 1, symbol: 'AAPL', quantity: 2, average_cost: 8, currency: 'USD', costCurrency: 'USD', price: 10, marketValue: 20, unrealizedPlPercent: -5, places: 2 },
+  { user_portfolio_id: 'a', symbol: 'AAPL', quantity: 2, average_cost: 8, currency: 'USD', costCurrency: 'USD', price: 10, marketValue: 20, unrealizedPlPercent: -5, places: 2 },
   { user_portfolio_id: 'z', symbol: 'ZZZ', quantity: 1, average_cost: 8, currency: 'USD', costCurrency: 'USD', price: 0, marketValue: null, unrealizedPlPercent: 25, quoteAvailable: false, places: 2 },
 ];
 
 it.each([
   ['watchlist', watchlistExporters(watched, { ...source, tab: 'watchlist' }), 'a', 'AAPL · +11.11%', 'dashboard:widgets.context.symbols2'],
-  ['portfolio', portfolioExporters(held, { ...source, tab: 'portfolio' }, 'en-US'), '1', 'AAPL · -5.00%', 'dashboard:widgets.context.holdings2'],
+  ['portfolio', portfolioExporters(held, { ...source, tab: 'portfolio' }, 'en-US'), 'a', 'AAPL · -5.00%', 'dashboard:widgets.context.holdings2'],
 ] as const)('exports the %s tab and its rows', async (tab, exporters, rowId, label, description) => {
   const full = await exporters.full();
   expect(full).toMatchObject({ widget_type: 'personal.list', widget_id: 'w1', label: 'List · 2', description, data: { tab, rows: [{ symbol: 'AAPL' }, { symbol: 'ZZZ' }] } });
   expect(full?.text).toMatch(new RegExp(`^<widget-context type='personal.list' tab='${tab}' count='2'>\\n`));
   expect(full?.text).toContain('AAPL');
 
-  // A portfolio row's id may be a number, and a row is asked for by it.
-  const row = await exporters.rows?.(tab === 'portfolio' ? (1 as never) : rowId);
+  const row = await exporters.rows?.(rowId);
   expect(row).toMatchObject({ widget_type: 'personal.list/row', widget_id: `w1/${rowId}`, label, description: 'List', data: { tab, row: { symbol: 'AAPL' } } });
   expect(row?.text).toMatch(new RegExp(`^<widget-context type='personal.list/row' tab='${tab}' symbol='AAPL'>\\n`));
 
