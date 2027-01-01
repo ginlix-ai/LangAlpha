@@ -589,13 +589,8 @@ async def test_a_macs_model_builds_a_provider_and_reaches_the_listing(
         hostname="studio",
         model=model,
     )
-    monkeypatch.setattr(ssh_computers, "check_ssh_capacity", AsyncMock())
-    monkeypatch.setattr(ssh_computers, "has_client_key", AsyncMock(return_value=True))
-    monkeypatch.setattr(ssh_computers, "spend_dials", AsyncMock())
-    monkeypatch.setattr(ssh_computers, "client_key", AsyncMock(return_value="k"))
-    monkeypatch.setattr(ssh_computers, "probe", AsyncMock(return_value=found))
-    monkeypatch.setattr(
-        ssh_computers, "get_computers_for_user", AsyncMock(return_value=[])
+    _plan_create_against(
+        monkeypatch, computers=[], probe=AsyncMock(return_value=found)
     )
     spec = ComputerSSHSpec(
         host="203.0.113.10",
