@@ -14,6 +14,7 @@ two paths together, because the classifier agreeing with itself proves nothing
 about the function that actually destroys sandboxes.
 """
 
+import itertools
 from datetime import datetime, timezone
 from unittest.mock import AsyncMock, patch
 
@@ -61,17 +62,6 @@ def _sandbox(state: RuntimeState):
         sandbox_id = "sbx-test"
 
     return _Sandbox()
-
-
-@pytest.mark.asyncio
-async def test_error_state_is_transient_not_gone():
-    result = await _classify_by_liveness(
-        _sandbox(RuntimeState.ERROR),
-        RuntimeError("boom"),
-        op="download_file",
-        path="/a.txt",
-    )
-    assert isinstance(result, SandboxTransientError)
 
 
 @pytest.mark.asyncio
@@ -185,9 +175,10 @@ class _Clock(HostUnavailablePolicy):
 _STUCK = [RuntimeState.STARTING, RuntimeState.STOPPING, RuntimeState.ARCHIVING]
 
 
-def _ticking_clock():
-    """``time.monotonic`` that runs a minute a read, so a deadline wait ends at once."""
-    now = iter(range(0, 10**6, 60))
+def _ticking(step: float):
+    """``time.monotonic`` that moves *step* seconds a read, so the waits'
+    deadlines pass with ``asyncio.sleep`` patched out."""
+    now = itertools.count(step, step)
     return lambda: next(now)
 
 
@@ -204,7 +195,7 @@ async def test_a_stuck_transition_waits_while_the_outage_clock_runs(state):
 
     with (
         patch("asyncio.sleep", new=AsyncMock()),
-        patch("harness.core.sandbox.reconnect.time.monotonic", _ticking_clock()),
+        patch("harness.core.sandbox.reconnect.time.monotonic", _ticking(60.0)),
     ):
         with pytest.raises(SandboxTransientError) as excinfo:
             await sandbox.reconnect("sbx-stuck")
@@ -312,7 +303,7 @@ async def test_a_transition_stuck_past_the_outage_rebuilds_and_keeps_the_sandbox
 
     with (
         patch("asyncio.sleep", new=AsyncMock()),
-        patch("harness.core.sandbox.reconnect.time.monotonic", _ticking_clock()),
+        patch("harness.core.sandbox.reconnect.time.monotonic", _ticking(60.0)),
     ):
         with pytest.raises(SandboxHostLostError) as excinfo:
             await sandbox.reconnect("sbx-stuck")

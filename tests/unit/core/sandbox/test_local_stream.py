@@ -263,15 +263,8 @@ async def test_a_start_cancelled_before_the_frame_ends_it_inside_closes_budget(r
     """A start cancelled while the computer's env still loads ends the
     wrapper at once, so no command group starts after it, and the cancel is
     not held to the frame's own wait, which close's budget would cut off."""
-    root = runtime._dir(None)
-    waiting, go = os.path.join(root, "waiting"), os.path.join(root, "go")
-    ran = os.path.join(root, "ran")
-    # env.sh holds the frame back until `go` exists, and says when it waits.
-    with open(os.path.join(root, "env.sh"), "a") as env_sh:
-        env_sh.write(
-            f"\ntouch {shlex.quote(waiting)}\n"
-            f"while [ ! -e {shlex.quote(go)} ]; do sleep 0.05; done\n"
-        )
+    waiting, go = _held_frame(runtime)
+    ran = os.path.join(runtime._dir(None), "ran")
     sleep, sweep = _sleep_of_its_own()
     task = asyncio.create_task(runtime.open_stream(f"touch {shlex.quote(ran)}; {sleep}"))
     try:
@@ -299,28 +292,13 @@ async def test_a_start_cancelled_after_the_group_began_but_before_its_frame_ends
     """A start cancelled once the command's group has left the wrapper's, but
     before it names itself, still ends that group: killing the wrapper alone
     would not reach it, and once the frame's wait gave up it would run on."""
-    root = runtime._dir(None)
-    held, go = os.path.join(root, "held"), os.path.join(root, "go")
-    ran = os.path.join(root, "ran")
-    # The group writes its id and waits for `go` before its frame goes out.
-    monkeypatch.setattr(
-        _ssh_shell,
-        "_PIDFILE_SH",
-        _ssh_shell._PIDFILE_SH
-        + f'echo "$__la_me" > {shlex.quote(held)}.tmp; '
-        f"mv {shlex.quote(held)}.tmp {shlex.quote(held)}; "
-        f"while [ ! -e {shlex.quote(go)} ]; do sleep 0.05; done; ",
-    )
+    held, go = _held_group(runtime, monkeypatch)
+    ran = os.path.join(runtime._dir(None), "ran")
     sleep, sweep = _sleep_of_its_own()
     task = asyncio.create_task(runtime.open_stream(f"touch {shlex.quote(ran)}; {sleep}"))
     pgid = None
     try:
-        async with asyncio.timeout(10):
-            while not os.path.exists(held):
-                await asyncio.sleep(0.02)
-        with open(held) as f:
-            pgid = int(f.read())
-        assert os.getpgid(pgid) == pgid and pgid > 1
+        pgid = await _group_of(held)
         began = asyncio.get_running_loop().time()
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
@@ -583,7 +561,9 @@ async def test_a_ps_listing_cut_off_by_closes_deadline_is_ended_and_reaped(monke
             await proc.wait()
 
 
-async def test_a_script_that_cannot_be_encoded_starts_no_bash(runtime, monkeypatch):
+@pytest_asyncio.fixture
+async def spawned(runtime, monkeypatch):
+    """Every process the runtime starts from here on, ended with the test."""
     spawned: list[asyncio.subprocess.Process] = []
     spawn = asyncio.create_subprocess_exec
 
@@ -593,74 +573,51 @@ async def test_a_script_that_cannot_be_encoded_starts_no_bash(runtime, monkeypat
         return proc
 
     monkeypatch.setattr(_local_stream.asyncio, "create_subprocess_exec", spy)
-    try:
-        with pytest.raises(UnicodeEncodeError):
-            await runtime.open_stream("echo " + chr(0xDC80))
-        assert spawned == []
-    finally:
-        for proc in spawned:
-            with contextlib.suppress(ProcessLookupError):
-                proc.kill()
-            await proc.wait()
+    yield spawned
+    for proc in spawned:
+        with contextlib.suppress(ProcessLookupError):
+            proc.kill()
+        await proc.wait()
 
 
-async def test_a_start_that_fails_after_bash_started_ends_and_reaps_it(runtime, monkeypatch):
-    spawned: list[asyncio.subprocess.Process] = []
-    spawn = asyncio.create_subprocess_exec
+async def test_a_script_that_cannot_be_encoded_starts_no_bash(runtime, spawned):
+    with pytest.raises(UnicodeEncodeError):
+        await runtime.open_stream("echo " + chr(0xDC80))
+    assert spawned == []
 
-    async def spy(*args, **kwargs):
-        proc = await spawn(*args, **kwargs)
-        spawned.append(proc)
-        return proc
 
+async def test_a_start_that_fails_after_bash_started_ends_and_reaps_it(
+    runtime, monkeypatch, spawned
+):
     def refused(*args, **kwargs):
         raise RuntimeError("no stream")
 
-    monkeypatch.setattr(_local_stream.asyncio, "create_subprocess_exec", spy)
     monkeypatch.setattr(_local_stream, "LocalStream", refused)
-    try:
-        with pytest.raises(RuntimeError, match="no stream"):
-            await runtime.open_stream("true")
-        [bash] = spawned
-        assert await asyncio.wait_for(bash.wait(), 5) == -signal.SIGKILL
-    finally:
-        for proc in spawned:
-            with contextlib.suppress(ProcessLookupError):
-                proc.kill()
-            await proc.wait()
+    with pytest.raises(RuntimeError, match="no stream"):
+        await runtime.open_stream("true")
+    [bash] = spawned
+    assert await asyncio.wait_for(bash.wait(), 5) == -signal.SIGKILL
 
 
-async def test_a_start_that_fails_runs_nothing_of_the_command(runtime, monkeypatch, tmp_path):
+async def test_a_start_that_fails_runs_nothing_of_the_command(
+    runtime, monkeypatch, tmp_path, spawned
+):
     # The stream is set up before the command goes to Bash: one that fails
     # to set up never ran it, however long the failure took.
     import time as _time
 
     marker = tmp_path / "ran"
-    spawned: list[asyncio.subprocess.Process] = []
-    spawn = asyncio.create_subprocess_exec
-
-    async def spy(*args, **kwargs):
-        proc = await spawn(*args, **kwargs)
-        spawned.append(proc)
-        return proc
 
     def slow_refusal(*args, **kwargs):
         _time.sleep(1.0)  # Bash, given the command, would run it by now
         raise RuntimeError("no stream")
 
-    monkeypatch.setattr(_local_stream.asyncio, "create_subprocess_exec", spy)
     monkeypatch.setattr(_local_stream, "LocalStream", slow_refusal)
-    try:
-        with pytest.raises(RuntimeError, match="no stream"):
-            await runtime.open_stream(f"touch {marker}")
-        [bash] = spawned
-        await asyncio.wait_for(bash.wait(), 5)
-        assert not marker.exists()
-    finally:
-        for proc in spawned:
-            with contextlib.suppress(ProcessLookupError):
-                proc.kill()
-            await proc.wait()
+    with pytest.raises(RuntimeError, match="no stream"):
+        await runtime.open_stream(f"touch {marker}")
+    [bash] = spawned
+    await asyncio.wait_for(bash.wait(), 5)
+    assert not marker.exists()
 
 
 async def test_a_command_that_cannot_be_sent_closes_the_stream(runtime, monkeypatch):

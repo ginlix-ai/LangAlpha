@@ -31,17 +31,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from harness.config.core import (
-    CoreConfig,
-    DaytonaConfig,
-    FilesystemConfig,
-    LoggingConfig,
-    MCPConfig,
-    SandboxConfig,
-    SecurityConfig,
-)
 from harness.core import paths as core_paths
-from harness.core.paths import SandboxLayout
 from harness.core.project_context import ProjectContext, set_project
 from chartkit.protocol import CHART_FILE_ENV
 from harness.core.sandbox.jobs.job_outbox import OUTBOX_FILE_ENV
@@ -61,6 +51,7 @@ from harness.core.sandbox.runtime import (
     SandboxProvider,
     SandboxRuntime,
 )
+from tests.unit.harness.core.sandbox.test_error_state_is_recoverable import _config
 
 WORK_DIR = "/home/workspace"
 DIR_NAME = "acme-ab12"
@@ -93,15 +84,8 @@ def runtime():
 def sandbox(runtime):
     from harness.core.sandbox.sandbox import Sandbox
 
-    config = CoreConfig(
-        sandbox=SandboxConfig(daytona=DaytonaConfig(api_key="test-key")),
-        security=SecurityConfig(),
-        mcp=MCPConfig(),
-        logging=LoggingConfig(),
-        filesystem=FilesystemConfig(),
-    )
     with patch("harness.core.sandbox.sandbox.create_provider"):
-        box = Sandbox(config=config)
+        box = Sandbox(config=_config())
     box.provider = AsyncMock(spec=SandboxProvider)
     box.runtime = runtime
     box._work_dir = WORK_DIR
@@ -114,7 +98,6 @@ def sandbox(runtime):
 def project():
     from harness.core import project_context
 
-    SandboxLayout(WORK_DIR).for_workspace(DIR_NAME)
     token = set_project(
         ProjectContext(workspace_id="ws-1", dir_name=DIR_NAME)
     )

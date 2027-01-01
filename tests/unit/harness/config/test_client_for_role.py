@@ -1,4 +1,4 @@
-"""Unit tests for ``AgentConfig.client_for_role`` and ``CredentialSource``.
+"""Unit tests for ``AgentConfig.client_for_role``.
 
 ``client_for_role`` must return a distinct ``.model_copy()`` so role-local
 mutation never touches the shared main client, honor ``fallback_to_main``,
@@ -10,7 +10,6 @@ from __future__ import annotations
 from dataclasses import dataclass, field, replace
 
 from harness.config import AgentConfig, LLMConfig
-from harness.config.agent import CredentialSource
 from harness.config.core import (
     DaytonaConfig,
     FilesystemConfig,
@@ -77,9 +76,3 @@ class TestClientForRole:
     def test_role_absent_fallback_to_main_but_no_main_returns_none(self):
         cfg = _config(subsidiary_llm_clients={}, llm_client=None)
         assert cfg.client_for_role("compaction", fallback_to_main=True) is None
-
-
-class TestCredentialSource:
-    def test_default_on_fresh_config_is_none(self):
-        cfg = _config()
-        assert cfg.credential_source is CredentialSource.NONE

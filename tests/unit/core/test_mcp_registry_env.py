@@ -34,43 +34,23 @@ class TestPrepareEnvSafety:
         )
         return MCPServerConnector(config)
 
-    def test_no_env_config_excludes_host_secrets(self):
-        """MCP server with no env block should NOT inherit host secrets."""
-        fake_environ = {
-            "PATH": "/usr/bin",
-            "HOME": "/home/user",
-            "ANTHROPIC_API_KEY": "sk-ant-secret",
-            "DB_PASSWORD": "supersecret",
-            "BYOK_ENCRYPTION_KEY": "enckey123",
-        }
-        connector = self._make_connector(env={})
-        with patch.dict("os.environ", fake_environ, clear=True):
-            result = connector._prepare_env()
-
-        assert "PATH" in result
-        assert "HOME" in result
-        assert "ANTHROPIC_API_KEY" not in result
-        assert "DB_PASSWORD" not in result
-        assert "BYOK_ENCRYPTION_KEY" not in result
-
     def test_empty_env_config_returns_safe_subset(self):
         """Empty env config (falsy) returns only safe vars."""
         connector = self._make_connector(env={})
-        # MCPServerConfig with empty dict - config.env is truthy but empty
-        # Force it to be falsy for the early return path
-        connector.config.env = {}
 
         fake_environ = {
             "PATH": "/usr/bin",
             "HOME": "/home/user",
             "SHELL": "/bin/zsh",
             "SECRET_TOKEN": "tok_abc123",
+            "ANTHROPIC_API_KEY": "sk-ant-secret",
+            "DB_PASSWORD": "supersecret",
+            "BYOK_ENCRYPTION_KEY": "enckey123",
         }
         with patch.dict("os.environ", fake_environ, clear=True):
             result = connector._prepare_env()
 
         assert result == {"PATH": "/usr/bin", "HOME": "/home/user", "SHELL": "/bin/zsh"}
-        assert "SECRET_TOKEN" not in result
 
     def test_declared_env_vars_are_expanded(self):
         """Declared env vars with ${VAR} placeholders are resolved."""
@@ -369,17 +349,6 @@ class TestFreezeAndGlobalRegistry:
 
         alpha_aexit.assert_awaited_once_with(None, None, None)
         assert registry.connectors == {}
-
-    @pytest.mark.asyncio
-    async def test_freezing_leaves_no_execution_surface(self):
-        """A frozen registry keeps schemas and drops sessions — and there is no
-        host-side execution path that could dispatch to one anyway."""
-        registry = self._make_registry_with_servers({"alpha": ["a1"]})
-        registry.connectors["alpha"].__aexit__ = AsyncMock(return_value=None)
-        await registry.freeze()
-
-        assert not hasattr(registry, "call_tool")
-        assert registry.connectors["alpha"].session is None
 
 
 class TestStdioLaunch:

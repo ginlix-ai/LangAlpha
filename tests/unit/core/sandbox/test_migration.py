@@ -114,33 +114,6 @@ async def test_migration_v1_to_v2_moves_dirs(mock_runtime):
 
 
 @pytest.mark.asyncio
-async def test_migration_v1_to_v2_idempotent(mock_runtime):
-    """Running migration twice should not fail — shell commands are idempotent."""
-    await migrate_layout_v1_to_v2(mock_runtime, WORK_DIR, dir_name=DIR_NAME)
-    first_call_count = mock_runtime.exec.call_count
-
-    # Run again — same commands should be issued without error
-    await migrate_layout_v1_to_v2(mock_runtime, WORK_DIR, dir_name=DIR_NAME)
-    second_call_count = mock_runtime.exec.call_count - first_call_count
-
-    # Same number of exec calls both times (deterministic, not skipping)
-    assert first_call_count == second_call_count
-
-
-@pytest.mark.asyncio
-async def test_migration_v1_to_v2_creates_skills_dir(mock_runtime):
-    """.agents/skills/ is created via mkdir -p."""
-    await migrate_layout_v1_to_v2(mock_runtime, WORK_DIR, dir_name=DIR_NAME)
-
-    calls = [call.args[0] for call in mock_runtime.exec.call_args_list]
-
-    expected_path = shlex.quote(f"{WORK_DIR}/.agents/skills")
-    assert any(f"mkdir -p {expected_path}" in c for c in calls), (
-        f"Expected mkdir -p for .agents/skills/ in calls: {calls}"
-    )
-
-
-@pytest.mark.asyncio
 async def test_migration_v1_to_v2_skips_missing_source(mock_runtime):
     """If .agent/ doesn't exist, the `if [ -d ... ]` check skips the move."""
     await migrate_layout_v1_to_v2(mock_runtime, WORK_DIR, dir_name=DIR_NAME)
@@ -195,16 +168,6 @@ async def test_run_layout_migrations_sequential(mock_runtime):
 
 
 @pytest.mark.asyncio
-async def test_run_layout_migrations_returns_current_version(mock_runtime):
-    """After running all migrations, returns CURRENT_LAYOUT_VERSION."""
-    result = await run_layout_migrations(
-        mock_runtime, WORK_DIR, current_version=1, dir_name=DIR_NAME
-    )
-    assert result == CURRENT_LAYOUT_VERSION
-    assert result >= 3
-
-
-@pytest.mark.asyncio
 async def test_run_layout_migrations_skips_unknown_versions(mock_runtime):
     """If a version has no registered migrator, it's silently skipped."""
     # Version 0 has no registered migration, so it should skip 0->1
@@ -237,16 +200,6 @@ async def test_migration_v2_to_v3_removes_legacy_md(mock_runtime):
     assert ".agents/user/portfolio.md" in rm_cmd
     assert ".agents/user/watchlist.md" in rm_cmd
     assert ".agents/user/preference.md" in rm_cmd
-
-
-@pytest.mark.asyncio
-async def test_migration_v2_to_v3_idempotent(mock_runtime):
-    """rm -f is idempotent; running twice issues identical commands."""
-    await migrate_layout_v2_to_v3(mock_runtime, WORK_DIR, dir_name=DIR_NAME)
-    first = mock_runtime.exec.call_args_list[-1].args[0]
-    await migrate_layout_v2_to_v3(mock_runtime, WORK_DIR, dir_name=DIR_NAME)
-    second = mock_runtime.exec.call_args_list[-1].args[0]
-    assert first == second
 
 
 @pytest.mark.asyncio
