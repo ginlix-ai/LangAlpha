@@ -1149,8 +1149,8 @@ class _Cache:
             raise ConnectionError("no cache here")
         self.client = self
 
-    async def delete(self, key: str) -> None:
-        self.deleted.append(key)
+    async def bump(self, key: str, ttl: int, *, also_delete: tuple[str, ...] = ()) -> None:
+        self.deleted.extend(also_delete)
 
     async def disconnect(self) -> None:
         self.disconnected = True
