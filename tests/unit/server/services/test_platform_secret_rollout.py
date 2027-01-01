@@ -358,9 +358,17 @@ async def test_boot_missing_provider_credentials_fail_hosted_readiness(monkeypat
         await reconcile_platform_secrets_at_boot(agent_config)
 
 
+@pytest.mark.parametrize(
+    "host_mode",
+    [
+        "platform",
+        # A Daytona deployment with a configured catalog opts in on its own.
+        pytest.param("oss", id="oss-catalog-opts-in"),
+    ],
+)
 @pytest.mark.asyncio
-async def test_boot_reconciles_and_registers_provider(monkeypatch):
-    monkeypatch.setattr("src.config.env.HOST_MODE", "platform")
+async def test_boot_reconciles_and_registers_provider(monkeypatch, host_mode):
+    monkeypatch.setattr("src.config.env.HOST_MODE", host_mode)
     monkeypatch.setenv("FMP_API_KEY", "real-fmp-value")
     config = _config()
     agent_config = SimpleNamespace(
@@ -370,7 +378,7 @@ async def test_boot_reconciles_and_registers_provider(monkeypatch):
     definition = resolve_platform_secrets(
         config,
         environ={"FMP_API_KEY": "real-fmp-value"},
-        host_mode="platform",
+        host_mode=host_mode,
     )[0].definition
     reconciled = ReconciledPlatformSecret(
         definition=definition,
@@ -413,45 +421,6 @@ async def test_boot_without_catalog_skips_reconciliation(monkeypatch):
 
     assert result == {}
     build_provider.assert_not_called()
-
-
-@pytest.mark.asyncio
-async def test_boot_oss_with_catalog_opts_in(monkeypatch):
-    # OSS + Daytona + a configured catalog opts in: boot reconciles and
-    # registers, no HOST_MODE=platform required.
-    monkeypatch.setattr("src.config.env.HOST_MODE", "oss")
-    monkeypatch.setenv("FMP_API_KEY", "real-fmp-value")
-    config = _config()
-    agent_config = SimpleNamespace(
-        to_core_config=lambda: config,
-        validate_api_keys=MagicMock(),
-    )
-    definition = resolve_platform_secrets(
-        config, environ={"FMP_API_KEY": "real-fmp-value"}
-    )[0].definition
-    reconciled = ReconciledPlatformSecret(
-        definition=definition,
-        name="prod-platform-fmp-api-key",
-        provider_secret_id="secret-id",
-        placeholder="dtn_secret_opaque",
-    )
-    provider = MagicMock()
-    provider.reconcile_platform_secrets = AsyncMock(return_value=(reconciled,))
-    provider.close = AsyncMock()
-    register = AsyncMock(return_value=MagicMock())
-
-    with (
-        patch(_BUILD_PROVIDER, return_value=provider),
-        patch(f"{_MODULE}.register_platform_secret_rollouts", register),
-    ):
-        await reconcile_platform_secrets_at_boot(agent_config)
-
-    provider.reconcile_platform_secrets.assert_awaited_once()
-    register.assert_awaited_once_with(
-        (reconciled,),
-        credential_values={"FMP_API_KEY": "real-fmp-value"},
-        provider="daytona",
-    )
 
 
 @pytest.mark.asyncio
