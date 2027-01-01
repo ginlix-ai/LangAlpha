@@ -13,8 +13,7 @@ import uuid
 import psycopg
 import pytest
 
-from tests.integration.test_117_legacy_annotations_to_layers_migration import _alembic
-from tests.integration.test_141_shared_workspaces_migration import scratch  # noqa: F401
+from tests.integration.migration_support import alembic_run
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
@@ -28,8 +27,8 @@ async def _columns(c) -> set[str]:
     return {r[0] for r in rows}
 
 
-async def test_143_up_down_up(scratch):  # noqa: F811
-    await _alembic(scratch, "upgrade", "142")
+async def test_143_up_down_up(scratch):
+    await alembic_run(scratch, "upgrade", "142")
     open_ws, closed_ws = uuid.uuid4(), uuid.uuid4()
     async with await psycopg.AsyncConnection.connect(scratch, autocommit=True) as c:
         await c.execute("INSERT INTO users (user_id) VALUES ('u-143')")
@@ -48,7 +47,7 @@ async def test_143_up_down_up(scratch):  # noqa: F811
                 (ws, holder, everyone),
             )
 
-    await _alembic(scratch, "upgrade", "143")
+    await alembic_run(scratch, "upgrade", "143")
     async with await psycopg.AsyncConnection.connect(scratch, autocommit=True) as c:
         assert "everyone_since" in await _columns(c)
         rows = dict(
@@ -60,12 +59,12 @@ async def test_143_up_down_up(scratch):  # noqa: F811
         )
         assert rows == {open_ws: True, closed_ws: None}
 
-    await _alembic(scratch, "downgrade", "142")
+    await alembic_run(scratch, "downgrade", "142")
     async with await psycopg.AsyncConnection.connect(scratch, autocommit=True) as c:
         assert "everyone_since" not in await _columns(c)
         n = await (await c.execute("SELECT count(*) FROM shared_workspaces")).fetchone()
         assert n == (2,)
 
-    await _alembic(scratch, "upgrade", "143")
+    await alembic_run(scratch, "upgrade", "143")
     async with await psycopg.AsyncConnection.connect(scratch, autocommit=True) as c:
         assert "everyone_since" in await _columns(c)

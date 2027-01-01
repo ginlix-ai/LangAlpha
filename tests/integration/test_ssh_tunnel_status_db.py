@@ -10,18 +10,17 @@ match.
 from __future__ import annotations
 
 import uuid
-from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
 import pytest_asyncio
-from psycopg.rows import dict_row, tuple_row
 
 from src.server.database import ssh_tunnels as db
 from src.server.database.computer import computer_advisory_key, get_computer
 from src.server.services import own_machine_status as own
 from src.server.services import ssh_tunnel_status as status
+from tests.integration.thread_fixtures import app_rows
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio(loop_scope="session")]
 
@@ -37,7 +36,7 @@ async def _gateway(pool, *, started_ago: str) -> None:
 
 
 @pytest_asyncio.fixture(loop_scope="session")
-async def machine(patched_get_db_connection, test_db_pool):
+async def machine(patched_get_db_connection, test_db_pool, monkeypatch):
     """A tunneled machine's computer under a settled gateway, its tunnel live."""
     from src.server.database.computer import create_computer
     from src.server.database.user import create_user
@@ -81,17 +80,8 @@ async def machine(patched_get_db_connection, test_db_pool):
                 (ago, ago, tunnel_id),
             )
 
-    @asynccontextmanager
-    async def lock_connection(conn=None):
-        # The test pool hands out dict rows, where the server's hands out
-        # tuples, which the session lock reads.
-        async with test_db_pool.connection() as conn:
-            conn.row_factory = tuple_row
-            try:
-                yield conn
-            finally:
-                conn.row_factory = dict_row
-
+    # The session lock reads tuple rows, as the app's pool hands them out.
+    app_rows(monkeypatch)
     started: list[str] = []
 
     async def start_computer(cid, *, on_start_claimed, claim_guard):
@@ -112,10 +102,6 @@ async def machine(patched_get_db_connection, test_db_pool):
     try:
         with (
             patch.object(status, "refuse_machine_use", AsyncMock(return_value=None)),
-            patch(
-                "src.server.database.session_lock.pool",
-                SimpleNamespace(get_db_connection=lock_connection),
-            ),
             patch(
                 "src.server.services.computer_manager.ComputerManager.get_instance",
                 return_value=SimpleNamespace(start_computer=start_computer),

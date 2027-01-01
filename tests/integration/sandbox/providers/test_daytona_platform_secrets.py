@@ -23,6 +23,7 @@ from harness.core.sandbox.platform_secrets import (
     ResolvedPlatformSecret,
 )
 from harness.core.sandbox.providers.daytona import DaytonaProvider
+from tests.integration.conftest import requested_sandbox_providers
 
 
 pytestmark = [
@@ -30,13 +31,7 @@ pytestmark = [
     pytest.mark.provider_daytona,
     pytest.mark.asyncio,
     pytest.mark.skipif(
-        "daytona"
-        not in os.getenv(
-            "SANDBOX_TEST_PROVIDERS",
-            os.getenv("SANDBOX_TEST_PROVIDER", "memory"),
-        )
-        .lower()
-        .split(","),
+        "daytona" not in requested_sandbox_providers(),
         reason="requires Daytona provider",
     ),
 ]

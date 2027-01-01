@@ -23,6 +23,7 @@ from pathlib import Path
 
 import httpx
 import pytest
+from dotenv import dotenv_values
 
 from src.server.models.market_data import (
     CacheMetadata,
@@ -58,18 +59,12 @@ DAILY_FIELDS = set(DailyResponse.model_fields)
 _EPOCH_2000_MS = 946_684_800_000
 
 
-def _env_file_value(key: str) -> str:
-    env_path = REPO_ROOT / ".env"
-    if not env_path.exists():
-        return ""
-    for line in env_path.read_text().splitlines():
-        if line.startswith(f"{key}="):
-            return line.split("=", 1)[1].strip().strip('"').strip("'")
-    return ""
-
-
 def service_token() -> str:
-    return os.getenv("INTERNAL_SERVICE_TOKEN") or _env_file_value("INTERNAL_SERVICE_TOKEN")
+    return (
+        os.getenv("INTERNAL_SERVICE_TOKEN")
+        or dotenv_values(REPO_ROOT / ".env").get("INTERNAL_SERVICE_TOKEN")
+        or ""
+    )
 
 
 @pytest.fixture(scope="session")
@@ -113,21 +108,13 @@ def assert_bar_shape(bar: dict, *, context: str = "") -> None:
         assert bar["low"] - eps <= bar[f] <= bar["high"] + eps, f"{context}: {f} outside [low, high]"
 
 
-def assert_bars_monotonic(bars: list[dict], *, context: str = "") -> str:
-    """Returns 'asc' or 'desc'. Direction is provider-dependent today (pinned separately).
-
-    Non-strict: long-lived live cache envelopes currently accumulate exact
+def assert_bars_ascending(bars: list[dict], *, context: str = "") -> None:
+    """Non-strict: long-lived live cache envelopes currently accumulate exact
     duplicate bars (observed 10× on AAPL 5min/1hour — merge bug, predates this
     suite). Fresh fetches are duplicate-free; see test_pinned_behaviors.
     """
     times = [b["time"] for b in bars]
-    first_diff = next((i for i in range(1, len(times)) if times[i] != times[i - 1]), None)
-    if first_diff is None:
-        return "asc"
-    direction = "asc" if times[first_diff] > times[first_diff - 1] else "desc"
-    ordered = sorted(times, reverse=(direction == "desc"))
-    assert times == ordered, f"{context}: timestamps not monotonic {direction}"
-    return direction
+    assert times == sorted(times), f"{context}: timestamps not ascending"
 
 
 def assert_cache_meta(meta: dict, *, context: str = "") -> None:
@@ -149,7 +136,7 @@ def assert_ohlcv_response(payload: dict, *, symbol: str, expect_interval: str | 
     assert payload["count"] > 0, f"{symbol}: no bars returned"
     for bar in payload["data"]:
         assert_bar_shape(bar, context=symbol)
-    assert_bars_monotonic(payload["data"], context=symbol)
+    assert_bars_ascending(payload["data"], context=symbol)
     assert_cache_meta(payload["cache"], context=symbol)
 
 

@@ -40,10 +40,7 @@ def pytest_sessionfinish(session, exitstatus):
     if collector is None or not collector.enabled or not collector.operations:
         return
     output_file = session.config.getoption("--sandbox-metrics-file", default="sandbox_metrics.json")
-    try:
-        from .reporter import write_json_report, print_terminal_summary
+    from .reporter import write_json_report, print_terminal_summary
 
-        write_json_report(collector, output_file)
-        print_terminal_summary(collector, output_file)
-    except ImportError:
-        pass
+    write_json_report(collector, output_file)
+    print_terminal_summary(collector, output_file)

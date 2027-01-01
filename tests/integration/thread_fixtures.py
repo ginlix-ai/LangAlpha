@@ -31,6 +31,20 @@ def app_rows(monkeypatch):
     monkeypatch.setattr(pool, "get_db_connection", _get_db_connection)
 
 
+async def start_agent_run(thread) -> str:
+    """Start an agent run on ``thread`` as its user, and return the run's id."""
+    from src.server.database.runs.lifecycle import start_run
+
+    run_id = str(uuid.uuid4())
+    await start_run(
+        run_id=run_id,
+        thread_id=thread.id,
+        request_key=str(uuid.uuid4()),
+        metadata={"msg_type": "agent", "user_id": thread.user_id},
+    )
+    return run_id
+
+
 async def seed_shared_threads(conn) -> dict[str, str]:
     ws = uuid.uuid4()
     private, shared = uuid.uuid4(), uuid.uuid4()

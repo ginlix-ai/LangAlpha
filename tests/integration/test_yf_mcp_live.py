@@ -17,15 +17,7 @@ import pytest
 
 pytestmark = [pytest.mark.integration, pytest.mark.yahoo]
 
-try:
-    import yfinance as yf  # noqa: F401
-
-    _has_yfinance = True
-except ImportError:
-    _has_yfinance = False
-
 _SYMBOL = "AAPL"
-_skip = pytest.mark.skipif(not _has_yfinance, reason="yfinance not installed")
 
 
 # ===========================================================================
@@ -33,7 +25,6 @@ _skip = pytest.mark.skipif(not _has_yfinance, reason="yfinance not installed")
 # ===========================================================================
 
 
-@_skip
 class TestYfPriceLive:
     """Live tests for yf_price_mcp_server."""
 
@@ -114,7 +105,6 @@ class TestYfPriceLive:
 # ===========================================================================
 
 
-@_skip
 class TestYfFundamentalsLive:
     """Live tests for yf_fundamentals_mcp_server."""
 
@@ -219,7 +209,6 @@ class TestYfFundamentalsLive:
 # ===========================================================================
 
 
-@_skip
 class TestYfAnalysisLive:
     """Live tests for yf_analysis_mcp_server."""
 
@@ -346,7 +335,6 @@ class TestYfAnalysisLive:
 # ===========================================================================
 
 
-@_skip
 class TestYfMarketLive:
     """Live tests for yf_market_mcp_server."""
 

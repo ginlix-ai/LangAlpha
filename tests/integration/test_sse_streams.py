@@ -10,11 +10,12 @@ Requires a real Redis instance — run ``make setup-db`` before invoking.
 from __future__ import annotations
 
 import asyncio
-import os
 import uuid
 
 import pytest
 import pytest_asyncio
+
+from tests.integration.conftest import connect_test_redis
 
 
 pytestmark = pytest.mark.integration
@@ -22,19 +23,7 @@ pytestmark = pytest.mark.integration
 
 @pytest_asyncio.fixture
 async def real_cache():
-    redis_url = os.getenv("REDIS_URL", "redis://localhost:6379/0")
-    if not redis_url.startswith("redis://"):
-        pytest.skip("REDIS_URL not set to a real Redis instance")
-
-    from src.utils.cache.redis_cache import RedisCacheClient
-
-    cache = RedisCacheClient(url=redis_url, max_connections=10)
-    try:
-        await cache.connect()
-    except Exception as exc:
-        pytest.skip(f"Redis not reachable: {exc}")
-    if not cache.enabled or not cache.client:
-        pytest.skip("Redis client did not initialize")
+    cache = await connect_test_redis()
     yield cache
     try:
         await cache.client.aclose()

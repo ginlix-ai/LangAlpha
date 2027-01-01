@@ -16,6 +16,8 @@ from uuid import uuid4
 import pytest
 import pytest_asyncio
 
+from tests.integration.thread_fixtures import app_rows
+
 # On the session's loop, which the test pool's own tasks run on: a step that
 # holds one connection while it takes another (a fenced teardown asking the
 # ledger) needs the pool to grow.
@@ -92,28 +94,6 @@ async def _meta(db, run_id: str) -> dict:
 
 
 @pytest_asyncio.fixture(loop_scope="session")
-async def tuple_rows(patched_get_db_connection):
-    """The test pool hands out dict rows; the app's pool hands out tuples,
-    which the code under test indexes. Each connection taken through
-    ``pool.get_db_connection`` reads tuples, as in production."""
-    from contextlib import asynccontextmanager
-
-    from psycopg.rows import dict_row, tuple_row
-
-    @asynccontextmanager
-    async def _tuples(conn=None):
-        async with patched_get_db_connection(conn) as owned:
-            owned.row_factory = tuple_row
-            try:
-                yield owned
-            finally:
-                owned.row_factory = dict_row
-
-    with patch("src.server.database.pool.get_db_connection", _tuples):
-        yield
-
-
-@pytest_asyncio.fixture(loop_scope="session")
 async def redis_cache():
     import os
 
@@ -135,9 +115,10 @@ async def redis_cache():
 
 
 @pytest_asyncio.fixture(loop_scope="session")
-async def pair(seed_user, patched_get_db_connection, tuple_rows, redis_cache):
+async def pair(seed_user, patched_get_db_connection, monkeypatch, redis_cache):
     """An analyst's thread and two Chief of Staff threads that may watch it,
     with their Redis keys removed afterwards."""
+    app_rows(monkeypatch)
     db = patched_get_db_connection
     user = seed_user["user_id"]
     thread = await _thread(db, await _ws(db, user))
@@ -161,18 +142,11 @@ async def _hand_off(p, home: str) -> tuple[str, str]:
         slot.commit()
     run_id = str(uuid4())
     assert await reserve.admit_dispatch_gen(p.thread, slot.dispatch_gen, run_id)
-    from src.server.database.runs.lifecycle import start_run
-
-    await start_run(
+    await _start(
+        p.thread,
+        p.user,
         run_id=run_id,
-        thread_id=p.thread,
-        request_key=str(uuid4()),
-        metadata={
-            "msg_type": "agent",
-            "user_id": p.user,
-            "origin_home_thread_id": home,
-            "origin_dispatch_gen": slot.dispatch_gen,
-        },
+        origin={"origin_home_thread_id": home, "origin_dispatch_gen": slot.dispatch_gen},
     )
     return run_id, slot.dispatch_gen
 

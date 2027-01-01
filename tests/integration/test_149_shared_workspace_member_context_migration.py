@@ -14,8 +14,7 @@ import uuid
 import psycopg
 import pytest
 
-from tests.integration.test_117_legacy_annotations_to_layers_migration import _alembic
-from tests.integration.test_141_shared_workspaces_migration import scratch  # noqa: F401
+from tests.integration.migration_support import alembic_run
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
@@ -37,8 +36,8 @@ async def _alias_keys(c) -> int:
     return row[0]
 
 
-async def test_149_up_down_up(scratch):  # noqa: F811
-    await _alembic(scratch, "upgrade", "148")
+async def test_149_up_down_up(scratch):
+    await alembic_run(scratch, "upgrade", "148")
     ws = uuid.uuid4()
     holder = f"shared-{ws}"
     async with await psycopg.AsyncConnection.connect(scratch, autocommit=True) as c:
@@ -54,7 +53,7 @@ async def test_149_up_down_up(scratch):  # noqa: F811
             (ws, holder),
         )
 
-    await _alembic(scratch, "upgrade", "149")
+    await alembic_run(scratch, "upgrade", "149")
     async with await psycopg.AsyncConnection.connect(scratch, autocommit=True) as c:
         assert await _has_column(c)
         assert await _alias_keys(c) == 1
@@ -64,14 +63,14 @@ async def test_149_up_down_up(scratch):  # noqa: F811
         with pytest.raises(psycopg.errors.NotNullViolation):
             await c.execute("UPDATE shared_workspaces SET member_context = NULL")
 
-    await _alembic(scratch, "downgrade", "148")
+    await alembic_run(scratch, "downgrade", "148")
     async with await psycopg.AsyncConnection.connect(scratch, autocommit=True) as c:
         assert not await _has_column(c)
         # The key outlives a downgrade, so a re-upgrade aliases as before.
         key = (await (await c.execute("SELECT secret FROM server_keys WHERE name = 'member_memory_alias'")).fetchone())[0]
         assert (await (await c.execute("SELECT count(*) FROM shared_workspaces")).fetchone())[0] == 1
 
-    await _alembic(scratch, "upgrade", "149")
+    await alembic_run(scratch, "upgrade", "149")
     async with await psycopg.AsyncConnection.connect(scratch, autocommit=True) as c:
         assert await _has_column(c)
         assert await _alias_keys(c) == 1

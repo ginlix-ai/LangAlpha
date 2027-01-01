@@ -24,7 +24,7 @@ from __future__ import annotations
 import json
 import uuid
 from collections.abc import Iterator, Sequence
-from contextlib import asynccontextmanager, contextmanager
+from contextlib import contextmanager
 from types import SimpleNamespace
 from typing import Annotated, Any, TypedDict
 
@@ -36,7 +36,6 @@ from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, ToolMes
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import add_messages
-from psycopg.rows import dict_row, tuple_row
 
 from harness.agent.main_state import MainAgentState
 from harness.agent.middleware.compaction.compact import Summarizer
@@ -327,22 +326,12 @@ def _keys(messages) -> list[str]:
 
 
 @pytest_asyncio.fixture(loop_scope="session")
-async def saver(test_db_pool, patched_get_db_connection, monkeypatch):
+async def saver(test_db_pool, transcript_rows, monkeypatch):
     """The test pool as the server's checkpointer. The transcript store reads
-    rows as tuples, as the app pool returns them, not as the test pool's dicts."""
+    rows as tuples (``transcript_rows``), as the app pool returns them."""
     from src.server import runtime
     from src.server.services.history.reader import CheckpointHistoryReader
 
-    @asynccontextmanager
-    async def tuple_rows():
-        async with test_db_pool.connection() as conn:
-            conn.row_factory = tuple_row
-            try:
-                yield conn
-            finally:
-                conn.row_factory = dict_row
-
-    monkeypatch.setattr("src.server.database.thread_transcripts.get_db_connection", tuple_rows)
     saver = AsyncPostgresSaver(test_db_pool)
     monkeypatch.setattr(runtime, "checkpointer", saver)
     CheckpointHistoryReader.reset_instance()

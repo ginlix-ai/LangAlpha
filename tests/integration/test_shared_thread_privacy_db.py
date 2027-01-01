@@ -595,14 +595,11 @@ async def test_keeping_its_work_inside_or_deleting_the_workspace_takes_its_entri
     Maya then deletes, goes with the workspace."""
     from types import SimpleNamespace
 
-    from src.server.database import shared_workspaces as db
-
     async with patched_get_db_connection() as conn:
         s = await _seed(conn)
     kb, shared_root = await _published_from(s["shared"])
     _, private_root = await _published_from(s["private"], by=MAYA)
-    row = await db.get_shared_workspace(s["ws"])
-    access = SimpleNamespace(workspace_id=s["ws"], caller=NATE, org_id="org", row=row)
+    access = SimpleNamespace(workspace_id=s["ws"], caller=NATE, org_id="org")
     await _sharing(access, "members")
     assert await _live_entry(kb, shared_root)
     await _sharing(access, "none")
@@ -646,7 +643,6 @@ async def _source_change(change: str, s: dict[str, str], monkeypatch) -> None:
     from types import SimpleNamespace
     from unittest.mock import AsyncMock
 
-    from src.server.database import shared_workspaces as db
     from src.server.database import workspace as workspace_db
     from src.server.services.shared_workspaces import service, thread_visibility
 
@@ -659,8 +655,7 @@ async def _source_change(change: str, s: dict[str, str], monkeypatch) -> None:
         )
         await thread_visibility.set_shared(s["shared"], MAYA, False)
     elif change == "kept_in":
-        row = await db.get_shared_workspace(s["ws"])
-        access = SimpleNamespace(workspace_id=s["ws"], caller=NATE, org_id="org", row=row)
+        access = SimpleNamespace(workspace_id=s["ws"], caller=NATE, org_id="org")
         await _sharing(access, "none")
     else:
         async def delete(workspace_id, *_a, **_k):
@@ -682,40 +677,21 @@ async def test_a_publish_rendered_before_its_source_changed_is_refused_at_its_co
     thread stops being publishable; that change's takedown finds nothing yet.
     The publish's commit reads the thread again under its rows' locks and is
     refused, so nothing is left published."""
-    import dataclasses
-
-    from src.server.database.drive import spaces
-    from src.server.services.drive import knowledge, thread_page
-    from src.server.services.drive.service import Actor, DriveError
-
     async with patched_get_db_connection() as conn:
         s = await _seed(conn)
-    rendering, rendered = asyncio.Event(), asyncio.Event()
 
-    async def render(*_args, **_kwargs):
-        rendering.set()
-        await rendered.wait()
-        return thread_page.ThreadPage("Memo", "# Memo\n", [s["shared"]])
+    async def change_source():
+        await _source_change(change, s, monkeypatch)
+        # The change owed nothing: the publish had recorded nothing yet.
+        assert await _owed() == []
 
-    kb = dataclasses.replace(await spaces.org_space("org", "Org", purpose="knowledge"), manager=False)
-    monkeypatch.setattr(thread_page, "thread_markdown", render)
-    publish = asyncio.create_task(
-        knowledge.publish(
-            kb, Actor(kind="person", user_id=LEE, via="app"), knowledge.ThreadSource(s["shared"], {})
-        )
-    )
-    await asyncio.wait_for(rendering.wait(), 10)
-    await _source_change(change, s, monkeypatch)
-    # The change owed nothing: the publish had recorded nothing yet.
-    assert await _owed() == []
-    rendered.set()
-    with pytest.raises((DriveError, HTTPException)) as refused:
-        await publish
+    refused = await _publish_while(s, LEE, s["shared"], [], change_source)
+    assert refused is not None
     if change == "kept_in":
-        assert refused.value.status_code == 403
-        assert refused.value.detail["type"] == "share_out_none"
+        assert refused.status_code == 403
+        assert refused.detail["type"] == "share_out_none"
     else:
-        assert refused.value.code == "not_found"
+        assert refused.code == "not_found"
     assert await _live_of(s["shared"]) == []
 
 
@@ -860,14 +836,12 @@ async def _reverse(change: str, s: dict[str, str]) -> None:
     again."""
     from types import SimpleNamespace
 
-    from src.server.database import shared_workspaces as db
     from src.server.database.conversation import thread_reach
 
     if change == "private":
         assert (await thread_reach.set_shared(s["shared"], MAYA, True))[0] == "done"
     else:
-        row = await db.get_shared_workspace(s["ws"])
-        access = SimpleNamespace(workspace_id=s["ws"], caller=NATE, org_id="org", row=row)
+        access = SimpleNamespace(workspace_id=s["ws"], caller=NATE, org_id="org")
         await _sharing(access, "members")
 
 
@@ -953,47 +927,28 @@ async def test_a_rule_turned_to_managers_while_a_publish_renders_refuses_a_membe
     rendering when Nate lets only managers publish. Its commit reads the
     rule again under the workspace's rows and refuses Lee as the route now
     would; a publisher acting as a manager still lands."""
-    import dataclasses
     from types import SimpleNamespace
     from unittest.mock import AsyncMock
 
-    from src.server.database import shared_workspaces as db
-    from src.server.database.drive import spaces
-    from src.server.services.drive import knowledge, thread_page
-    from src.server.services.drive.service import Actor
+    from src.server.services.drive import knowledge
 
     async with patched_get_db_connection() as conn:
         s = await _seed(conn)
-    rendering, rendered = asyncio.Event(), asyncio.Event()
-
-    async def render(*_args, **_kwargs):
-        rendering.set()
-        await rendered.wait()
-        return thread_page.ThreadPage("Memo", "# Memo\n", [s["shared"]])
-
-    kb = dataclasses.replace(await spaces.org_space("org", "Org", purpose="knowledge"), manager=False)
-    monkeypatch.setattr(thread_page, "thread_markdown", render)
     # Acting as a manager by the auth service's word, Lee being listed as none.
     asked = AsyncMock(return_value=knowledge.ManagerSay(team_admin=manager))
     monkeypatch.setattr(knowledge, "manager_say", asked)
-    publish = asyncio.create_task(
-        knowledge.publish(
-            kb, Actor(kind="person", user_id=LEE, via="app"), knowledge.ThreadSource(s["shared"], {})
-        )
-    )
-    await asyncio.wait_for(rendering.wait(), 10)
-    row = await db.get_shared_workspace(s["ws"])
-    access = SimpleNamespace(workspace_id=s["ws"], caller=NATE, org_id="org", row=row)
-    await _sharing(access, "managers")
-    rendered.set()
+
+    async def only_managers():
+        access = SimpleNamespace(workspace_id=s["ws"], caller=NATE, org_id="org")
+        await _sharing(access, "managers")
+
+    refused = await _publish_while(s, LEE, s["shared"], [], only_managers)
     if manager:
-        done = await publish
-        assert await _live_entry(kb, done.root_entry_id)
+        assert refused is None and await _live_of(s["shared"]) != []
         return
-    with pytest.raises(HTTPException) as refused:
-        await publish
-    assert refused.value.status_code == 403
-    assert refused.value.detail["type"] == "share_out_managers_only"
+    assert isinstance(refused, HTTPException)
+    assert refused.status_code == 403
+    assert refused.detail["type"] == "share_out_managers_only"
     assert await _live_of(s["shared"]) == []
     # Asked once, after the render, outside the commit's transaction.
     asked.assert_awaited_once_with(s["shared"], LEE)
@@ -1044,12 +999,9 @@ async def test_a_manager_demoted_while_a_publish_renders_is_refused_at_its_commi
     left a manager, he publishes."""
     from types import SimpleNamespace
 
-    from src.server.database import shared_workspaces as db
-
     async with patched_get_db_connection() as conn:
         s = await _seed(conn)
-    row = await db.get_shared_workspace(s["ws"])
-    access = SimpleNamespace(workspace_id=s["ws"], caller=MAYA, org_id="org", row=row)
+    access = SimpleNamespace(workspace_id=s["ws"], caller=MAYA, org_id="org")
     await _sharing(access, "managers")
 
     async def demote():
@@ -1293,35 +1245,17 @@ async def test_a_starters_publish_rendering_when_they_make_it_private_is_refused
     renders: she still reaches it, but the flip's takedown could not name
     what was not yet recorded, so the commit refuses it. A publish she
     starts after the flip, of her now private thread, lands."""
-    import dataclasses
-
-    from src.server.database.drive import spaces
-    from src.server.services.drive import knowledge, thread_page
-    from src.server.services.drive.service import Actor, DriveError
+    from src.server.services.drive.service import DriveError
 
     async with patched_get_db_connection() as conn:
         s = await _seed(conn)
-    rendering, rendered = asyncio.Event(), asyncio.Event()
 
-    async def render(*_args, **_kwargs):
-        rendering.set()
-        await rendered.wait()
-        return thread_page.ThreadPage("Memo", "# Memo\n", [s["shared"]])
+    async def make_private():
+        await _source_change("private", s, monkeypatch)
 
-    kb = dataclasses.replace(await spaces.org_space("org", "Org", purpose="knowledge"), manager=False)
-    monkeypatch.setattr(thread_page, "thread_markdown", render)
-    publish = asyncio.create_task(
-        knowledge.publish(
-            kb, Actor(kind="person", user_id=MAYA, via="app"),
-            knowledge.ThreadSource(s["shared"], {}),
-        )
-    )
-    await asyncio.wait_for(rendering.wait(), 10)
-    await _source_change("private", s, monkeypatch)
-    rendered.set()
-    with pytest.raises(DriveError) as refused:
-        await publish
-    assert refused.value.code == "changed"
+    refused = await _publish_while(s, MAYA, s["shared"], [], make_private)
+    assert isinstance(refused, DriveError)
+    assert refused.code == "changed"
     assert await _live_of(s["shared"]) == []
 
     # ``_published_from`` renders its own page.

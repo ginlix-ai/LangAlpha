@@ -76,11 +76,11 @@ async def _home_on(user_id, computer_id) -> str:
 
 
 async def _commit(move) -> None:
-    """Run Home's move to its end as its runner would, short of the files."""
+    """Run a claimed move to its end as its runner would, short of the files."""
     move_id, runner = str(move["move_id"]), str(move["runner_id"])
     assert await advance_workspace_move(move_id, runner, "backing_up")
     assert await stage_workspace_move(
-        move_id, runner, source_folder=HOME_FOLDER, leftovers_path=None
+        move_id, runner, source_folder=move["source_folder"], leftovers_path=None
     )
     assert await commit_workspace_move(move_id, runner)
     assert await finish_workspace_move(move_id, runner, "done")
@@ -262,16 +262,6 @@ async def _workspace_on(user_id, name, computer_id) -> str:
     return str(row["workspace_id"])
 
 
-async def _commit_folder(move) -> None:
-    move_id, runner = str(move["move_id"]), str(move["runner_id"])
-    assert await advance_workspace_move(move_id, runner, "backing_up")
-    assert await stage_workspace_move(
-        move_id, runner, source_folder=move["source_folder"], leftovers_path=None
-    )
-    assert await commit_workspace_move(move_id, runner)
-    assert await finish_workspace_move(move_id, runner, "done")
-
-
 async def _where(workspace_id) -> str:
     return str((await workspaces.get_workspace(workspace_id))["computer_id"])
 
@@ -303,7 +293,7 @@ async def test_the_workspaces_move_one_by_one_then_home_then_it_is_removed(seed_
         else:
             assert intent["state"] == "waiting_for_home"
         moved.append(str(move["workspace_id"]))
-        await _commit_folder(move)
+        await _commit(move)
 
     manager.run_accepted_move = AsyncMock(side_effect=run_move)
     scheduled = MagicMock()
@@ -348,7 +338,7 @@ async def test_a_workspace_that_cannot_move_keeps_the_computer_and_the_rest(seed
             await get_computer(old),
             RemovalPlan(move_to=new, move_workspaces=[first, second, third], home_to=new),
         )
-        await _commit_folder(move)
+        await _commit(move)
         # The worker went as the first ended: another one's sweep goes on.
         manager = _manager()
         starting = manager.move_for_removal
@@ -386,7 +376,7 @@ async def test_a_refusal_midway_names_the_workspace_it_stopped_at(seed_user):
         move = await manager.move_then_remove(
             await get_computer(old), RemovalPlan(move_to=new, move_workspaces=[first, second])
         )
-        await _commit_folder(move)
+        await _commit(move)
         with patch(
             "src.server.database.workspace_move.workspace_has_live_runs",
             AsyncMock(return_value=True),
@@ -410,7 +400,7 @@ async def test_a_workspace_deleted_meanwhile_is_passed_over(seed_user):
         move = await manager.move_then_remove(
             await get_computer(old), RemovalPlan(move_to=new, move_workspaces=[first, second])
         )
-        await _commit_folder(move)
+        await _commit(move)
         await workspaces.delete_workspace(second)
         await manager.remove_after_moves()
 
@@ -439,7 +429,7 @@ async def test_a_worker_that_lost_the_removal_starts_no_move_over_it(seed_user, 
         move = await stalled.move_then_remove(
             await get_computer(old), RemovalPlan(move_to=new, move_workspaces=[first, second])
         )
-        await _commit_folder(move)
+        await _commit(move)
         taken_at = await take_removal_intent(old, str(move["move_id"]))
         row = await get_computer(old)
         async with test_db_pool.connection() as conn:
@@ -478,7 +468,7 @@ async def test_only_the_removal_moves_workspaces_off_a_computer_it_waits_on(seed
     plan = RemovalPlan(move_to=new, move_workspaces=[first, second])
     with patch(_SCHEDULE, MagicMock()):
         move = await manager.move_then_remove(await get_computer(old), plan)
-        await _commit_folder(move)
+        await _commit(move)
         with pytest.raises(MoveRefused, match="move_in_progress"):
             await claim_workspace_move(
                 user_id=user_id, workspace_id=second, target_computer_id=new
@@ -523,7 +513,7 @@ async def test_a_worker_that_lost_the_removal_deletes_nothing_more(seed_user, te
             await get_computer(old),
             RemovalPlan(move_to=new, move_workspaces=[first], delete_workspaces=[second, third]),
         )
-        await _commit_folder(move)
+        await _commit(move)
         await manager.remove_after_moves()
 
     assert len(removal) == 1 and removal_held(next(iter(removal.values())))
@@ -555,7 +545,7 @@ async def test_a_removal_lost_during_a_last_backup_leaves_that_workspace(seed_us
             await get_computer(old),
             RemovalPlan(move_to=new, move_workspaces=[first], delete_workspaces=[second]),
         )
-        await _commit_folder(move)
+        await _commit(move)
         await manager.remove_after_moves()
 
     assert await _where(second) == old
@@ -610,7 +600,7 @@ async def test_a_machine_lost_midway_is_left_only_for_backups_its_owner_agreed_t
             await get_computer(old),
             RemovalPlan(move_to=new, move_workspaces=[first, second], from_backup=agreed),
         )
-        await _commit_folder(move)
+        await _commit(move)
         with patch(
             "src.server.services.ssh_tunnel_reach.computer_unreachable",
             AsyncMock(side_effect=lambda computer: str(computer["computer_id"]) == old),
@@ -672,7 +662,7 @@ async def test_a_removal_held_by_a_worker_is_told_before_any_work_is_stopped(see
     plan = RemovalPlan(move_to=new, move_workspaces=[first, second])
     with patch(_SCHEDULE, MagicMock()):
         move = await manager.move_then_remove(await get_computer(old), plan)
-    await _commit_folder(move)
+    await _commit(move)
     computer = await get_computer(old)
     # Held by no one, its owner may ask for it anew.
     await manager.check_removal_moves(computer, plan)

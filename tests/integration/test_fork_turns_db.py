@@ -302,15 +302,7 @@ async def test_a_fork_waits_for_an_uncommitted_fork_then_refuses(
             conn=winner,
         )
         loser = asyncio.create_task(_start(thread.id, "q3 edited", fork=late))
-        async with asyncio.timeout(10):
-            while not loser.done():
-                cur = await db_conn.execute(
-                    "SELECT count(*) AS waiting FROM pg_locks WHERE NOT granted"
-                )
-                if (await cur.fetchone())["waiting"]:
-                    break
-                await asyncio.sleep(0.05)
-        assert not loser.done()
+        await _waiting_on_a_lock(db_conn, loser)
 
     with pytest.raises(StaleForkError):
         await loser
@@ -357,17 +349,9 @@ async def test_a_fork_retransmit_that_waited_on_its_first_copy_reconnects(
     assert await _rows(db_conn, "conversation_queries", thread.id) == [0, 1, 2, 3]
 
 
-async def _settle(
-    thread, run_id, turn_index, status, metadata=None, *, pending_input=None
-):
-    """The owner's finalize, which reads the checkpoint it commits itself.
-    ``pending_input`` is what START handed the run's handle."""
-    from src.server import runtime
-    from src.server.services.runs.coordinator import (
-        RunCoordinator,
-        RunHandle,
-        RunOutcome,
-    )
+def _coordinator():
+    """A coordinator with the work a finalize starts after its commit stubbed."""
+    from src.server.services.runs.coordinator import RunCoordinator
 
     coordinator = RunCoordinator()
     for tail in (
@@ -376,6 +360,18 @@ async def _settle(
         "_schedule_archive_prune",
     ):
         setattr(coordinator, tail, MagicMock())
+    return coordinator
+
+
+async def _settle(
+    thread, run_id, turn_index, status, metadata=None, *, pending_input=None
+):
+    """The owner's finalize, which reads the checkpoint it commits itself.
+    ``pending_input`` is what START handed the run's handle."""
+    from src.server import runtime
+    from src.server.services.runs.coordinator import RunHandle, RunOutcome
+
+    coordinator = _coordinator()
     handle = RunHandle(
         run_id=run_id,
         thread_id=thread.id,
@@ -428,16 +424,9 @@ async def _recover(thread, run_id):
     sibling worker makes from the run's row alone."""
     from src.server import runtime
     from src.server.database.runs.lifecycle import ProducerRecord, list_open_runs
-    from src.server.services.runs.coordinator import RunCoordinator
     from src.server.services.runs.recovery import RecoveryScanner
 
-    coordinator = RunCoordinator()
-    for tail in (
-        "_schedule_replay_refresh",
-        "_schedule_transcript_export",
-        "_schedule_archive_prune",
-    ):
-        setattr(coordinator, tail, MagicMock())
+    coordinator = _coordinator()
     scanner = RecoveryScanner()
     scanner._salvage = AsyncMock(
         return_value=(ProducerRecord(provenance=[]), "empty_stream")
@@ -713,12 +702,6 @@ async def _fail_before_first_step(thread, text, request, fork):
     )
 
 
-async def _last_human(thread):
-    state = await thread.graph.aget_state({"configurable": {"thread_id": thread.id}})
-    humans = [m for m in state.values["messages"] if m.type == "human"]
-    return humans[-1].content
-
-
 async def test_a_failed_edit_is_retried_as_the_same_edit(thread, db_conn):
     """The edit's turn has rows and nothing on the branch, which still forks
     from the pinned checkpoint: its own entry names it there."""
@@ -752,7 +735,7 @@ async def test_a_failed_edit_is_retried_as_the_same_edit(thread, db_conn):
     assert await _rows(db_conn, "conversation_queries", thread.id) == [0, 1, 2, 3]
     assert await _rows(db_conn, "conversation_responses", thread.id) == [0, 1, 2, 3]
     assert [t.turn_index for t in await _turns(thread.id)] == [0, 2, 3]
-    assert await _last_human(thread) == "q3 edited"
+    assert (await _humans(thread))[-1] == "q3 edited"
 
 
 async def test_a_failed_edit_is_retried_as_a_regenerate(thread, db_conn):
@@ -784,7 +767,7 @@ async def test_a_failed_edit_is_retried_as_a_regenerate(thread, db_conn):
     assert turn_index == 3
     assert await _rows(db_conn, "conversation_queries", thread.id) == [0, 1, 2, 3]
     assert [t.turn_index for t in await _turns(thread.id)] == [0, 2, 3]
-    assert await _last_human(thread) == "q3 edited"
+    assert (await _humans(thread))[-1] == "q3 edited"
 
 
 async def test_a_failed_edit_with_an_image_is_resent_as_the_same_fork(
@@ -957,8 +940,6 @@ def _pause_waits(monkeypatch):
     """The graph here never asks, so the newest checkpoint stands in for the
     pause an answer resumes; these tests are about the branch it resumes, and
     which cards still wait is ``test_waiting_interrupts``'s."""
-    from unittest.mock import AsyncMock
-
     monkeypatch.setattr(
         "src.server.handlers.checkpoint_handler.waiting_interrupt_ids",
         AsyncMock(return_value={"pause"}),
@@ -1449,15 +1430,8 @@ async def _reconcile(thread, run_id):
     """The dispatch consumer's last-resort settle of a run its generator left
     open, which knows the thread and the run and nothing of the request."""
     from src.server import runtime
-    from src.server.services.runs.coordinator import RunCoordinator
 
-    coordinator = RunCoordinator()
-    for tail in (
-        "_schedule_replay_refresh",
-        "_schedule_transcript_export",
-        "_schedule_archive_prune",
-    ):
-        setattr(coordinator, tail, MagicMock())
+    coordinator = _coordinator()
     with (
         patch.object(runtime, "checkpointer", thread.saver),
         patch(

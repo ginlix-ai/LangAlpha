@@ -22,18 +22,16 @@ from harness.agent.state import DeltaAgentState
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
 
-def _reply(state: DeltaAgentState) -> dict:
-    question = state["messages"][-1]
-    return {"messages": [AIMessage(f"re {question.content}", id=f"a-{question.id}")]}
-
-
 async def _four_turns(test_db_pool, seen: list[list[str]]):
     """A thread of four turns, plus the second turn's input checkpoint: the
     state the first turn ended on, many checkpoints back from the head."""
 
     def reply(state: DeltaAgentState) -> dict:
         seen.append([m.id for m in state["messages"]])
-        return _reply(state)
+        question = state["messages"][-1]
+        return {
+            "messages": [AIMessage(f"re {question.content}", id=f"a-{question.id}")]
+        }
 
     saver = AsyncPostgresSaver(test_db_pool)
     graph = (

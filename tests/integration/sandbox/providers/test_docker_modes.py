@@ -13,20 +13,33 @@ import pytest_asyncio
 
 from harness.config.core import DockerConfig
 from harness.core.sandbox.providers.docker import DockerProvider, DockerRuntime
-from harness.core.sandbox.runtime import RuntimeState
+from tests.integration.conftest import requested_sandbox_providers
 
 pytestmark = [
     pytest.mark.integration,
     # The fixtures' Docker client lives on the class's loop.
     pytest.mark.asyncio(loop_scope="class"),
     pytest.mark.skipif(
-        "docker" not in os.getenv(
-            "SANDBOX_TEST_PROVIDERS",
-            os.getenv("SANDBOX_TEST_PROVIDER", "memory"),
-        ).lower().split(","),
+        "docker" not in requested_sandbox_providers(),
         reason="Docker tests require docker in SANDBOX_TEST_PROVIDERS",
     ),
 ]
+
+
+@pytest_asyncio.fixture(scope="class", loop_scope="class")
+async def runtime():
+    """A tar-mode container (the default, no bind mounts), one per class."""
+    provider = DockerProvider(DockerConfig(
+        image=os.environ.get("DOCKER_SANDBOX_IMAGE", "langalpha-sandbox:latest"),
+        dev_mode=False,
+    ))
+    rt = await provider.create()
+    yield rt
+    try:
+        await rt.delete()
+    except Exception:
+        pass
+    await provider.close()
 
 
 # ---------------------------------------------------------------------------
@@ -35,67 +48,7 @@ pytestmark = [
 
 
 class TestTarMode:
-    """Test Docker sandbox in default tar-based file I/O mode."""
-
-    @pytest_asyncio.fixture(scope="class", loop_scope="class")
-    async def runtime(self):
-        provider = DockerProvider(DockerConfig(
-            image=os.environ.get("DOCKER_SANDBOX_IMAGE", "langalpha-sandbox:latest"),
-            dev_mode=False,
-        ))
-        rt = await provider.create(env_vars={"TEST_VAR": "tar_test"})
-        yield rt
-        try:
-            await rt.delete()
-        except Exception:
-            pass
-        await provider.close()
-
-    async def test_exec_echo(self, runtime: DockerRuntime):
-        """Basic shell exec should work."""
-        result = await runtime.exec("echo hello")
-        assert result.exit_code == 0
-        assert "hello" in result.stdout
-
-    async def test_exec_env_var(self, runtime: DockerRuntime):
-        """Environment variables set at creation should be accessible."""
-        result = await runtime.exec("echo $TEST_VAR")
-        assert result.exit_code == 0
-        assert "tar_test" in result.stdout
-
-    async def test_upload_download_roundtrip(self, runtime: DockerRuntime):
-        """Upload a file via tar, then download it and verify content."""
-        content = b"tar mode roundtrip content"
-        dest = f"{runtime.working_dir}/roundtrip.txt"
-        await runtime.upload_file(content, dest)
-        downloaded = await runtime.download_file(dest)
-        assert downloaded == content
-
-    async def test_upload_nested_path(self, runtime: DockerRuntime):
-        """Upload to a nested directory that does not exist yet."""
-        content = b"nested content"
-        dest = f"{runtime.working_dir}/a/b/c/nested.txt"
-        await runtime.upload_file(content, dest)
-        downloaded = await runtime.download_file(dest)
-        assert downloaded == content
-
-    async def test_python_exec_basic(self, runtime: DockerRuntime):
-        """exec should run Python and return stdout."""
-        result = await runtime.exec("python3 -c \"print('hello from docker')\"")
-        assert result.exit_code == 0
-        assert "hello from docker" in result.stdout
-
-    async def test_list_files(self, runtime: DockerRuntime):
-        """list_files should show uploaded files."""
-        await runtime.upload_file(b"x", f"{runtime.working_dir}/listed.txt")
-        entries = await runtime.list_files(runtime.working_dir)
-        names = [e["name"] if isinstance(e, dict) else e.name for e in entries]
-        assert "listed.txt" in names
-
-    async def test_get_state_running(self, runtime: DockerRuntime):
-        """A freshly created container should be running."""
-        state = await runtime.get_state()
-        assert state == RuntimeState.RUNNING
+    """The default tar mode; the contract tests cover its exec and file I/O."""
 
     async def test_runtime_facts(self, runtime: DockerRuntime):
         """A container cannot archive, update its env in place, or stop itself."""
@@ -186,20 +139,6 @@ class TestBindMountMode:
 class TestPreviewUrl:
     """Test preview URL proxy port allocation and socat forwarding."""
 
-    @pytest_asyncio.fixture(scope="class", loop_scope="class")
-    async def runtime(self):
-        provider = DockerProvider(DockerConfig(
-            image=os.environ.get("DOCKER_SANDBOX_IMAGE", "langalpha-sandbox:latest"),
-            dev_mode=False,
-        ))
-        rt = await provider.create()
-        yield rt
-        try:
-            await rt.delete()
-        except Exception:
-            pass
-        await provider.close()
-
     async def test_get_preview_url_returns_url(self, runtime: DockerRuntime):
         """get_preview_url should return a valid URL with a host port."""
         info = await runtime.get_preview_url(8080)
@@ -233,20 +172,6 @@ class TestPreviewUrl:
 
 class TestSessions:
     """Test session lifecycle (create, execute, logs, delete)."""
-
-    @pytest_asyncio.fixture(scope="class", loop_scope="class")
-    async def runtime(self):
-        provider = DockerProvider(DockerConfig(
-            image=os.environ.get("DOCKER_SANDBOX_IMAGE", "langalpha-sandbox:latest"),
-            dev_mode=False,
-        ))
-        rt = await provider.create()
-        yield rt
-        try:
-            await rt.delete()
-        except Exception:
-            pass
-        await provider.close()
 
     async def test_session_lifecycle(self, runtime: DockerRuntime):
         """Create a session, run a command, read its logs, delete."""

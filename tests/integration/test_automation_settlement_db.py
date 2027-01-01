@@ -156,47 +156,31 @@ class TestSweepBoundaries:
 class TestSettleExecution:
     """What ending a firing writes, in one transaction."""
 
+    @pytest.mark.parametrize("limit", [1, 2])
     async def test_strikes_count_up_to_the_limit_and_say_why(
-        self, seed_user, patched_get_db_connection
+        self, seed_user, patched_get_db_connection, limit
     ):
         from src.server.database.automation import get_automation
         from src.server.database.automation_executions import settle_execution
 
-        auto_id = await _automation(seed_user["user_id"], max_failures=2)
+        auto_id = await _automation(
+            seed_user["user_id"], max_failures=limit,
+            next_run_at=datetime(2099, 1, 1, tzinfo=timezone.utc),
+        )
 
-        # The second failure reaches max_failures=2 and disables it.
-        for count, status in ((1, "active"), (2, "disabled")):
+        for count in range(1, limit + 1):
+            last = count == limit
             eid = await _firing(patched_get_db_connection, auto_id)
-            await settle_execution(
+            row = await settle_execution(
                 eid, automation_id=auto_id, from_statuses=("running",),
                 to="failed", strike="count",
             )
+            assert row["settled_from"] == "running"
             auto = await get_automation(auto_id, seed_user["user_id"])
-            assert (auto["failure_count"], auto["status"]) == (count, status)
-
-        assert auto["next_run_at"] is None
-        assert auto["disable_reason"] == "max_failures"
-
-    async def test_strike_disables_at_the_limit(
-        self, seed_user, patched_get_db_connection
-    ):
-        db = patched_get_db_connection
-        from src.server.database.automation import get_automation
-        from src.server.database.automation_executions import settle_execution
-
-        aid = await _automation(seed_user["user_id"], max_failures=1)
-        eid = await _firing(db, aid)
-
-        row = await settle_execution(
-            eid, automation_id=aid, from_statuses=("running",), to="failed",
-            strike="count", error_message="boom",
-        )
-
-        assert row["settled_from"] == "running"
-        auto = await get_automation(aid, seed_user["user_id"])
-        assert (auto["status"], auto["failure_count"], auto["next_run_at"]) == (
-            "disabled", 1, None,
-        )
+            assert (auto["failure_count"], auto["status"], auto["disable_reason"]) == (
+                (count, "disabled", "max_failures") if last else (count, "active", None)
+            )
+            assert (auto["next_run_at"] is None) is last
 
     async def test_a_claimed_once_firing_closes_its_automation_and_a_manual_one_does_not(
         self, seed_user, patched_get_db_connection
@@ -712,24 +696,6 @@ class TestWhyAFiringFailed:
         assert str(execution["automation_execution_id"]) == eid
         assert execution["failure_reason"] == "provider_auth"
         assert auto["last_execution"]["failure_reason"] == "provider_auth"
-
-    async def test_the_last_strike_says_why(
-        self, seed_user, patched_get_db_connection
-    ):
-        db = patched_get_db_connection
-        from src.server.database.automation import get_automation
-
-        uid = seed_user["user_id"]
-        aid = await _automation(uid, max_failures=2)
-        await self._settle_failed(aid, db, strike="count")
-        auto = await get_automation(aid, uid)
-        assert auto["status"] == "active"
-        assert auto["disable_reason"] is None
-
-        await self._settle_failed(aid, db, strike="count")
-        auto = await get_automation(aid, uid)
-        assert (auto["status"], auto["failure_count"]) == ("disabled", 2)
-        assert auto["disable_reason"] == "max_failures"
 
     async def test_the_reason_leaves_the_metadata_alone(
         self, seed_user, patched_get_db_connection

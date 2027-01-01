@@ -8,6 +8,7 @@ its finalize stamped.
 
 from __future__ import annotations
 
+import json
 import uuid
 from types import SimpleNamespace
 
@@ -78,7 +79,7 @@ async def turn(seed_workspace, seed_response, patched_get_db_connection, monkeyp
     await sql(
         "UPDATE conversation_responses SET replay_facts = %s::jsonb "
         "WHERE conversation_response_id = %s",
-        (_json({**RUN_FACTS, LEGACY_KEY: LEGACY}), response_id),
+        (json.dumps({**RUN_FACTS, LEGACY_KEY: LEGACY}), response_id),
     )
     _cache_probe(monkeypatch)
     _mock_reader(
@@ -94,12 +95,6 @@ async def turn(seed_workspace, seed_response, patched_get_db_connection, monkeyp
         )
 
     return SimpleNamespace(thread_id=thread_id, response_id=response_id, sql=sql, row=row)
-
-
-def _json(value) -> str:
-    import json
-
-    return json.dumps(value)
 
 
 async def _lines(thread_id: str):
@@ -139,7 +134,7 @@ async def test_a_credit_pause_settles_on_its_stamped_words(turn, seed_response):
         "WHERE conversation_response_id = %s",
         (
             INTERRUPT_REASON_CREDIT_PAUSE,
-            _json({"credit_pause_message": "Stamped."}),
+            json.dumps({"credit_pause_message": "Stamped."}),
             response_id,
         ),
     )

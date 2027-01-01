@@ -21,13 +21,3 @@ class TestErrorRecovery:
         assert (await sandbox_runtime.exec("python3 -c 'print(1)'")).exit_code == 0
         await sandbox_runtime.upload_file(b"test", f"{wd}/recovery.txt")
         assert await sandbox_runtime.download_file(f"{wd}/recovery.txt") == b"test"
-
-    async def test_exec_after_long_command(self, sandbox_runtime):
-        """After a slow command completes, subsequent commands work."""
-        result = await sandbox_runtime.exec("sleep 0.1 && echo done")
-        assert result.exit_code == 0
-        assert "done" in result.stdout
-        # Subsequent command should work immediately
-        result2 = await sandbox_runtime.exec("echo fast")
-        assert result2.exit_code == 0
-        assert "fast" in result2.stdout

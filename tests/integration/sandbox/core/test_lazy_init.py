@@ -19,7 +19,6 @@ class TestLazyInit:
 
         # Start lazy init
         sandbox.start_lazy_init(sandbox_id)
-        assert sandbox.is_ready() is False or sandbox.is_ready() is True  # may complete fast
 
         # Wait for ready
         await sandbox.ensure_sandbox_ready()

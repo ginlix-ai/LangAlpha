@@ -6,42 +6,30 @@ from __future__ import annotations
 
 import os
 import uuid
-from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
 import pytest
 import pytest_asyncio
-from psycopg.rows import dict_row, tuple_row
+from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
-pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
-
-
-@pytest.fixture(autouse=True)
-def _encryption_key():
-    with patch.dict(os.environ, {"BYOK_ENCRYPTION_KEY": "test-byok-encryption-key-32char!"}):
-        yield
+pytestmark = [
+    pytest.mark.integration,
+    pytest.mark.asyncio,
+    pytest.mark.usefixtures("byok_key"),
+]
 
 
 @pytest_asyncio.fixture
-async def user(seed_user, patched_get_db_connection, monkeypatch):
+async def user(seed_user, patched_get_db_connection, app_row_connection, monkeypatch):
     """The custody module's reads and writes get tuple rows, as the app's pool
     hands them, the token store's lock included; the test pool defaults to
     dict rows, which would hide a read by name."""
     from src.server.database import claude_code_hosted, oauth_tokens
 
-    @asynccontextmanager
-    async def _app_rows(conn=None):
-        async with patched_get_db_connection(conn) as owned:
-            owned.row_factory = tuple_row
-            try:
-                yield owned
-            finally:
-                owned.row_factory = dict_row
-
-    monkeypatch.setattr(claude_code_hosted, "get_db_connection", _app_rows)
-    monkeypatch.setattr(oauth_tokens, "get_db_connection", _app_rows)
+    monkeypatch.setattr(claude_code_hosted, "get_db_connection", app_row_connection)
+    monkeypatch.setattr(oauth_tokens, "get_db_connection", app_row_connection)
     yield seed_user["user_id"]
     monkeypatch.undo()
     await oauth_tokens.delete_oauth_tokens(seed_user["user_id"], oauth_tokens.CLAUDE_CODE_PROVIDER)

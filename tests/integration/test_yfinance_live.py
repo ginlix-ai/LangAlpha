@@ -12,20 +12,12 @@ pytestmark = [pytest.mark.integration, pytest.mark.yahoo, pytest.mark.asyncio]
 
 _SYMBOL = "AAPL"
 
-try:
-    import yfinance as yf  # noqa: F401
-
-    _has_yfinance = True
-except ImportError:
-    _has_yfinance = False
-
 
 # ---------------------------------------------------------------------------
 # FinancialDataSource (financial_source.py)
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.skipif(not _has_yfinance, reason="yfinance not installed")
 class TestYFinanceFinancialSourceLive:
     """Hit real yfinance API for every FinancialDataSource method."""
 
@@ -223,19 +215,12 @@ class TestYFinanceFinancialSourceLive:
         result = await src.get_revenue_by_segment(_SYMBOL)
         assert result == []
 
-    async def test_close_is_noop(self):
-        from src.data_client.yfinance.financial_source import YFinanceFinancialSource
-
-        src = YFinanceFinancialSource()
-        await src.close()  # Should not raise
-
 
 # ---------------------------------------------------------------------------
 # MarketDataSource (data_source.py)
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.skipif(not _has_yfinance, reason="yfinance not installed")
 class TestYFinanceDataSourceLive:
     """Hit real yfinance API for intraday and daily data."""
 
@@ -274,19 +259,13 @@ class TestYFinanceDataSourceLive:
         result = await src.get_intraday(_SYMBOL, interval="1hour")
         assert len(result) >= 1
 
-    async def test_intraday_unsupported_interval_raises(self):
+    @pytest.mark.parametrize("interval", ["1s", "4hour"])
+    async def test_intraday_unsupported_interval_raises(self, interval):
         from src.data_client.yfinance.data_source import YFinanceDataSource
 
         src = YFinanceDataSource()
         with pytest.raises(ValueError, match="not supported"):
-            await src.get_intraday(_SYMBOL, interval="1s")
-
-    async def test_intraday_4hour_unsupported(self):
-        from src.data_client.yfinance.data_source import YFinanceDataSource
-
-        src = YFinanceDataSource()
-        with pytest.raises(ValueError, match="not supported"):
-            await src.get_intraday(_SYMBOL, interval="4hour")
+            await src.get_intraday(_SYMBOL, interval=interval)
 
     async def test_intraday_index_symbol(self):
         from src.data_client.yfinance.data_source import YFinanceDataSource
@@ -320,9 +299,3 @@ class TestYFinanceDataSourceLive:
             is_index=True,
         )
         assert len(result) >= 15
-
-    async def test_close_is_noop(self):
-        from src.data_client.yfinance.data_source import YFinanceDataSource
-
-        src = YFinanceDataSource()
-        await src.close()

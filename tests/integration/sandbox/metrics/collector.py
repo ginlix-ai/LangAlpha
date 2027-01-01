@@ -8,7 +8,7 @@ from typing import Any
 @dataclass
 class OperationMetric:
     provider: str  # "memory", "docker", "daytona"
-    category: str  # "lifecycle", "exec", "code_run", "file_io", "full_lifecycle"
+    category: str  # "lifecycle", "exec", "file_io", "session", "full_lifecycle"
     operation: str  # "create", "exec.echo", "upload_file", etc.
     test_name: str  # pytest node name
     duration_s: float
@@ -17,28 +17,10 @@ class OperationMetric:
     bytes_transferred: int | None = None
     metadata: dict[str, Any] = field(default_factory=dict)
 
-    @property
-    def throughput_mbps(self) -> float | None:
-        if self.bytes_transferred and self.duration_s > 0:
-            return (self.bytes_transferred / 1024 / 1024) / self.duration_s
-        return None
-
-
-@dataclass
-class RetryMetric:
-    provider: str
-    operation: str
-    test_name: str
-    total_attempts: int
-    transient_errors: int
-    final_success: bool
-    total_duration_s: float
-
 
 class MetricsCollector:
     def __init__(self):
         self.operations: list[OperationMetric] = []
-        self.retries: list[RetryMetric] = []
         self._enabled = False
 
     def enable(self):
@@ -51,10 +33,6 @@ class MetricsCollector:
     def record_operation(self, metric: OperationMetric):
         if self._enabled:
             self.operations.append(metric)
-
-    def record_retry(self, metric: RetryMetric):
-        if self._enabled:
-            self.retries.append(metric)
 
     def timed(self, provider: str, category: str, operation: str, test_name: str):
         return _TimedContext(self, provider, category, operation, test_name)

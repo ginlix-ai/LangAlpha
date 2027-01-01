@@ -1928,23 +1928,8 @@ async def test_a_task_steer_out_of_attempts_closes_as_its_stop_would(
 
 @pytest.mark.parametrize("path", _PATHS)
 async def test_a_report_back_out_of_attempts_still_goes_dead(thread, db_conn, path):
-    from src.server.database.runs import notification_parking
-
     run_id = await _run(thread)
-    await notification_parking.enqueue_compensation_job(
-        run_id=run_id,
-        thread_id=thread.id,
-        hook_type="task_report_back",
-        payload={"task_id": "k7Xm2p"},
-        ordering_key=f"{thread.id}:rb-{uuid.uuid4().hex[:6]}",
-        idempotency_key=f"task_report_back:{uuid.uuid4()}",
-    )
-    cur = await db_conn.execute(
-        "SELECT hook_outbox_id::text AS id FROM hook_outbox"
-        " WHERE run_id = %s AND hook_type = 'task_report_back'",
-        (run_id,),
-    )
-    job_id = (await cur.fetchone())["id"]
+    job_id = await _report_of(db_conn, thread, run_id)
 
     assert await _exhaust(db_conn, job_id, path) == "dead"
     assert (await _row(db_conn, job_id))["status"] == "dead"

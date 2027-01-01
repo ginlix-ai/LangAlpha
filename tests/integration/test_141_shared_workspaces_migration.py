@@ -9,45 +9,17 @@ once it is deleted, and removes all of it; the upgrade then runs again.
 
 from __future__ import annotations
 
-import tempfile
 import uuid
-from pathlib import Path
 
 import psycopg
 import pytest
-import pytest_asyncio
 
-from tests.integration.test_117_legacy_annotations_to_layers_migration import (
-    _alembic,
-    _uri,
-)
+from tests.integration.migration_support import alembic_run
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
-SCRATCH_DB = "langalpha_migration_129"
 KEY = "shared_file_grant"
 HOLDER = "shared-00000000-0000-4000-8000-000000000130"
-
-
-@pytest_asyncio.fixture
-async def scratch():
-    admin = _uri("postgres")
-
-    async def _recreate(create: bool) -> None:
-        async with await psycopg.AsyncConnection.connect(admin, autocommit=True) as c:
-            await c.execute(f'DROP DATABASE IF EXISTS "{SCRATCH_DB}"')
-            if create:
-                await c.execute(f'CREATE DATABASE "{SCRATCH_DB}"')
-
-    await _recreate(create=True)
-    try:
-        with pytest.MonkeyPatch.context() as mp, tempfile.TemporaryDirectory() as tmp:
-            config = Path(tmp) / "agent_config.yaml"
-            config.write_text("{}\n")
-            mp.setenv("LANGALPHA_CONFIG_FILE", str(config))
-            yield _uri(SCRATCH_DB)
-    finally:
-        await _recreate(create=False)
 
 
 async def _tables(c) -> set[str]:
@@ -73,7 +45,7 @@ async def _key(c) -> bool:
 
 
 async def test_141_up_down_up(scratch):
-    await _alembic(scratch, "upgrade", "140")
+    await alembic_run(scratch, "upgrade", "140")
     ws, thread, shared_ws = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
     async with await psycopg.AsyncConnection.connect(scratch, autocommit=True) as c:
         await c.execute("INSERT INTO users (user_id, email) VALUES ('u-140', 'u@example.com')")
@@ -87,7 +59,7 @@ async def test_141_up_down_up(scratch):
             (thread, ws),
         )
 
-    await _alembic(scratch, "upgrade", "141")
+    await alembic_run(scratch, "upgrade", "141")
     async with await psycopg.AsyncConnection.connect(scratch, autocommit=True) as c:
         assert {"shared_workspaces", "shared_workspace_members"} <= await _tables(c)
         assert await _key(c)
@@ -127,12 +99,12 @@ async def test_141_up_down_up(scratch):
 
     # A live shared workspace keeps the rollback from orphaning its rows.
     with pytest.raises(Exception, match="shared workspaces exist"):
-        await _alembic(scratch, "downgrade", "140")
+        await alembic_run(scratch, "downgrade", "140")
     async with await psycopg.AsyncConnection.connect(scratch, autocommit=True) as c:
         assert "shared_workspaces" in await _tables(c)
         await c.execute("UPDATE workspaces SET status = 'deleted' WHERE workspace_id = %s", (shared_ws,))
 
-    await _alembic(scratch, "downgrade", "140")
+    await alembic_run(scratch, "downgrade", "140")
     async with await psycopg.AsyncConnection.connect(scratch, autocommit=True) as c:
         assert not {"shared_workspaces", "shared_workspace_members"} & await _tables(c)
         assert not await _has_created_by(c)
@@ -140,7 +112,7 @@ async def test_141_up_down_up(scratch):
         row = await (await c.execute("SELECT count(*) FROM conversation_threads")).fetchone()
         assert row == (1,)
 
-    await _alembic(scratch, "upgrade", "141")
+    await alembic_run(scratch, "upgrade", "141")
     async with await psycopg.AsyncConnection.connect(scratch, autocommit=True) as c:
         assert {"shared_workspaces", "shared_workspace_members"} <= await _tables(c)
         assert await _has_created_by(c) and await _key(c)

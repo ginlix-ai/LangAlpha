@@ -9,25 +9,18 @@ again; and re-runs the upgrade over rows already respelled.
 
 from __future__ import annotations
 
-import asyncio
 import json
-import tempfile
 import uuid
 from datetime import datetime, timezone
 from decimal import Decimal
-from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse, urlunparse
 
-import psycopg
 import pytest
 import pytest_asyncio
 
-pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
+from tests.integration.migration_support import alembic_run, execute, fetch, scratch_database
 
-#: Its own database: this test downgrades the schema, which the shared
-#: session-scoped one cannot survive.
-SCRATCH_DB = "langalpha_migration_063"
+pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
 USER = "user-063-a"
 WORKSPACE = str(uuid.uuid4())
@@ -45,45 +38,6 @@ AUTOMATION = str(uuid.uuid4())
 HK_AUTOMATION = str(uuid.uuid4())
 # Case twins in neither family: both passes must leave them as stored.
 UNTOUCHED = {"aapl", "AAPL"}
-
-
-def _uri(dbname: str) -> str:
-    from tests.integration.conftest import _build_db_uri
-
-    parts = urlparse(_build_db_uri())
-    return urlunparse(parts._replace(path=f"/{dbname}"))
-
-
-async def _alembic(uri: str, action: str, revision: str) -> None:
-    """Threaded, as the suite's upgrade helper is: a migration calls
-    ``asyncio.run`` internally."""
-    from alembic import command
-    from alembic.config import Config
-
-    root = Path(__file__).resolve().parent.parent.parent
-    cfg = Config(str(root / "alembic.ini"))
-    cfg.set_main_option("script_location", str(root / "migrations"))
-    cfg.set_main_option(
-        "sqlalchemy.url", uri.replace("postgresql://", "postgresql+psycopg://", 1)
-    )
-    run = {
-        "upgrade": command.upgrade,
-        "downgrade": command.downgrade,
-        "stamp": command.stamp,
-    }[action]
-    await asyncio.to_thread(run, cfg, revision)
-
-
-async def _execute(uri: str, statements: list[tuple[str, tuple]]) -> None:
-    async with await psycopg.AsyncConnection.connect(uri, autocommit=True) as conn:
-        for sql, params in statements:
-            await conn.execute(sql, params)
-
-
-async def _fetch(uri: str, sql: str, params: tuple = ()) -> list[tuple]:
-    async with await psycopg.AsyncConnection.connect(uri, autocommit=True) as conn:
-        cur = await conn.execute(sql, params)
-        return await cur.fetchall()
 
 
 def _at(minute: int) -> str:
@@ -181,22 +135,22 @@ def _seed() -> list[tuple[str, tuple]]:
 
 
 async def _read(uri: str) -> dict[str, Any]:
-    items = await _fetch(
+    items = await fetch(
         uri,
         "SELECT watchlist_item_id::text, symbol, name, notes, alert_settings, metadata"
         " FROM watchlist_items",
     )
-    lots = await _fetch(
+    lots = await fetch(
         uri,
         "SELECT user_portfolio_id::text, symbol, quantity, average_cost, currency,"
         " notes, metadata, first_purchased_at FROM user_portfolios",
     )
-    annotations = await _fetch(
+    annotations = await fetch(
         uri,
         "SELECT chart_id, symbol, annotation_id, payload FROM chart_annotations"
         " ORDER BY annotation_id",
     )
-    triggers = dict(await _fetch(
+    triggers = dict(await fetch(
         uri, "SELECT automation_id::text, trigger_config->>'symbol' FROM automations",
     ))
     return {
@@ -210,41 +164,26 @@ async def _read(uri: str) -> dict[str, Any]:
 
 @pytest_asyncio.fixture(scope="module")
 async def run() -> dict[str, Any]:
-    admin, uri = _uri("postgres"), _uri(SCRATCH_DB)
-
-    async def _recreate(create: bool) -> None:
-        async with await psycopg.AsyncConnection.connect(admin, autocommit=True) as c:
-            await c.execute(f'DROP DATABASE IF EXISTS "{SCRATCH_DB}"')
-            if create:
-                await c.execute(f'CREATE DATABASE "{SCRATCH_DB}"')
-
-    await _recreate(create=True)
     out: dict[str, Any] = {}
-    try:
-        with pytest.MonkeyPatch.context() as mp, tempfile.TemporaryDirectory() as tmp:
-            # Earlier migrations read the bundled servers; keep them as shipped.
-            config = Path(tmp) / "agent_config.yaml"
-            config.write_text("{}\n")
-            mp.setenv("LANGALPHA_CONFIG_FILE", str(config))
-            await _alembic(uri, "upgrade", "062")
-            await _execute(uri, _seed())
+    # This downgrades the schema, which the suite's shared database cannot survive.
+    async with scratch_database() as uri:
+        await alembic_run(uri, "upgrade", "062")
+        await execute(uri, _seed())
 
-            await _alembic(uri, "upgrade", "063")
-            out["up"] = await _read(uri)
+        await alembic_run(uri, "upgrade", "063")
+        out["up"] = await _read(uri)
 
-            # Rows already respelled: running the upgrade over them is a no-op.
-            await _alembic(uri, "stamp", "062")
-            await _alembic(uri, "upgrade", "063")
-            out["rerun"] = await _read(uri)
+        # Rows already respelled: running the upgrade over them is a no-op.
+        await alembic_run(uri, "stamp", "062")
+        await alembic_run(uri, "upgrade", "063")
+        out["rerun"] = await _read(uri)
 
-            await _alembic(uri, "downgrade", "062")
-            out["down"] = await _read(uri)
+        await alembic_run(uri, "downgrade", "062")
+        out["down"] = await _read(uri)
 
-            await _alembic(uri, "upgrade", "063")
-            out["again"] = await _read(uri)
+        await alembic_run(uri, "upgrade", "063")
+        out["again"] = await _read(uri)
         yield out
-    finally:
-        await _recreate(create=False)
 
 
 def _symbols(state: dict[str, Any]) -> set[str]:

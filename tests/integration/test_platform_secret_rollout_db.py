@@ -32,19 +32,21 @@ def _reset_rollout_cache():
     reset_platform_secret_rollout_cache()
 
 
+FMP_DEFINITION = PlatformSecretDefinition(
+    source_env_var="FMP_API_KEY",
+    sandbox_env_var="FMP_API_KEY",
+    name_suffix="platform-fmp-api-key",
+    description="Platform FMP API key",
+    hosts=("financialmodelingprep.com",),
+)
+
+
 def _identity(
     *, secret_id: str, placeholder: str, egress_rule: str = ""
 ) -> ReconciledPlatformSecret:
-    definition = PlatformSecretDefinition(
-        source_env_var="FMP_API_KEY",
-        sandbox_env_var="FMP_API_KEY",
-        name_suffix="platform-fmp-api-key",
-        description="Platform FMP API key",
-        hosts=("financialmodelingprep.com",),
-    )
     return ReconciledPlatformSecret(
-        definition=definition,
-        name=f"prod-{definition.name_suffix}",
+        definition=FMP_DEFINITION,
+        name=f"prod-{FMP_DEFINITION.name_suffix}",
         provider_secret_id=secret_id,
         placeholder=placeholder,
         egress_rule=egress_rule,
@@ -55,15 +57,8 @@ def _capable_config():
     """CoreConfig stand-in for certify: a capable provider with a non-empty
     catalog, so ``platform_secrets_active`` is True (certify never iterates it)."""
 
-    definition = PlatformSecretDefinition(
-        source_env_var="FMP_API_KEY",
-        sandbox_env_var="FMP_API_KEY",
-        name_suffix="platform-fmp-api-key",
-        description="Platform FMP API key",
-        hosts=("financialmodelingprep.com",),
-    )
     sandbox = type(
-        "Sandbox", (), {"provider": "daytona", "platform_secrets": (definition,)}
+        "Sandbox", (), {"provider": "daytona", "platform_secrets": (FMP_DEFINITION,)}
     )()
     return type("Config", (), {"sandbox": sandbox})()
 

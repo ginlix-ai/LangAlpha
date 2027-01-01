@@ -10,42 +10,21 @@ from __future__ import annotations
 
 import asyncio
 import uuid
-from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
 import pytest_asyncio
-from psycopg.rows import dict_row, tuple_row
 
 from tests.integration.market_target_rows import seed_target
+from tests.integration.test_card_set_aside_db import _claim
+from tests.integration.thread_fixtures import app_rows as _app_rows
+from tests.integration.thread_fixtures import start_agent_run as _run
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio(loop_scope="session")]
 
 MAX = 5
 _POST = "src.server.services.report_back.notify_turn.post_notification_turn"
-
-
-def _app_rows(monkeypatch):
-    """Hand the outbox tuple rows by default, as the app's pool does; the test
-    pool defaults to dict rows, which would hide a positional read."""
-    from src.server.database import pool
-
-    test_connection = pool.get_db_connection
-
-    @asynccontextmanager
-    async def _get_db_connection(conn=None):
-        if conn is not None:
-            yield conn
-            return
-        async with test_connection() as owned:
-            owned.row_factory = tuple_row
-            try:
-                yield owned
-            finally:
-                owned.row_factory = dict_row
-
-    monkeypatch.setattr(pool, "get_db_connection", _get_db_connection)
 
 
 @pytest_asyncio.fixture(loop_scope="session")
@@ -65,19 +44,6 @@ async def thread(seed_workspace, patched_get_db_connection, monkeypatch):
         user_id=seed_workspace["user_id"],
         workspace_id=str(seed_workspace["workspace_id"]),
     )
-
-
-async def _run(thread) -> str:
-    from src.server.database.runs.lifecycle import start_run
-
-    run_id = str(uuid.uuid4())
-    await start_run(
-        run_id=run_id,
-        thread_id=thread.id,
-        request_key=str(uuid.uuid4()),
-        metadata={"msg_type": "agent", "user_id": thread.user_id},
-    )
-    return run_id
 
 
 async def _end(thread, run_id: str, status: str = "completed"):
@@ -142,15 +108,6 @@ async def _id_of(db_conn, idempotency_key: str) -> str:
         (idempotency_key,),
     )
     return (await cur.fetchone())["id"]
-
-
-async def _claim() -> dict:
-    from src.server.database.runs import outbox
-
-    return {
-        str(r["hook_outbox_id"]): r
-        for r in await outbox.claim_outbox_jobs(limit=50, max_attempts=MAX)
-    }
 
 
 async def _parked(db_conn, job_id: str) -> bool:

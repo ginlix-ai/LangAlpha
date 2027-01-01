@@ -9,7 +9,6 @@ import pytest
 from tests.integration.sandbox.metrics.collector import (
     MetricsCollector,
     OperationMetric,
-    RetryMetric,
 )
 from tests.integration.sandbox.metrics.reporter import (
     _percentile,
@@ -35,20 +34,6 @@ def _make_operation(**overrides) -> OperationMetric:
     return OperationMetric(**defaults)
 
 
-def _make_retry(**overrides) -> RetryMetric:
-    defaults = dict(
-        provider="memory",
-        operation="create",
-        test_name="test_example",
-        total_attempts=3,
-        transient_errors=2,
-        final_success=True,
-        total_duration_s=1.5,
-    )
-    defaults.update(overrides)
-    return RetryMetric(**defaults)
-
-
 def _collector_with_two_providers() -> MetricsCollector:
     """Return an enabled collector populated with operations from two providers."""
     collector = MetricsCollector()
@@ -61,7 +46,7 @@ def _collector_with_two_providers() -> MetricsCollector:
         )
     for dur in [0.10, 0.12, 0.14]:
         collector.record_operation(
-            _make_operation(provider="memory", category="code_run", duration_s=dur)
+            _make_operation(provider="memory", category="file_io", duration_s=dur)
         )
 
     # docker provider operations
@@ -71,11 +56,8 @@ def _collector_with_two_providers() -> MetricsCollector:
         )
     for dur in [0.30, 0.35, 0.40]:
         collector.record_operation(
-            _make_operation(provider="docker", category="code_run", duration_s=dur)
+            _make_operation(provider="docker", category="file_io", duration_s=dur)
         )
-
-    # A retry record
-    collector.record_retry(_make_retry(provider="docker"))
 
     return collector
 
@@ -120,7 +102,6 @@ class TestWriteJsonReport:
         assert "summary" in data
         assert "cross_provider_comparison" in data
         assert "operations" in data
-        assert "retries" in data
 
         # Providers
         assert sorted(data["providers_tested"]) == ["docker", "memory"]
@@ -143,9 +124,6 @@ class TestWriteJsonReport:
         # Operations array: 6 memory + 6 docker = 12
         assert len(data["operations"]) == 12
 
-        # Retries array: 1
-        assert len(data["retries"]) == 1
-
     def test_write_json_report_empty_collector(self, tmp_path):
         collector = MetricsCollector()
         collector.enable()
@@ -160,7 +138,6 @@ class TestWriteJsonReport:
         assert data["summary"] == {}
         assert data["cross_provider_comparison"] == {}
         assert data["operations"] == []
-        assert data["retries"] == []
 
 
 # ---------------------------------------------------------------------------
@@ -190,7 +167,6 @@ class TestTerminalSummary:
         assert "Duration" in output
         assert "Success" in output
         assert "Exec (p50)" in output
-        assert "CodeRun (p50)" in output
         assert "FileIO (p50)" in output
 
         # Footer
@@ -213,9 +189,9 @@ class TestCrossProviderComparison:
 
         comparison = data["cross_provider_comparison"]
 
-        # Both providers have "exec" and "code_run" categories
+        # Both providers have "exec" and "file_io" categories
         assert "exec" in comparison
-        assert "code_run" in comparison
+        assert "file_io" in comparison
 
         # exec comparison
         exec_cmp = comparison["exec"]

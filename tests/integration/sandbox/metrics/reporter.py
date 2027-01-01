@@ -129,7 +129,6 @@ def write_json_report(collector: MetricsCollector, output_path: str) -> None:
         "summary": summary,
         "cross_provider_comparison": _cross_provider_comparison(ops_by_provider),
         "operations": [dataclasses.asdict(o) for o in collector.operations],
-        "retries": [dataclasses.asdict(r) for r in collector.retries],
     }
 
     with open(output_path, "w") as f:
@@ -140,7 +139,7 @@ def write_json_report(collector: MetricsCollector, output_path: str) -> None:
 # Terminal summary
 # ---------------------------------------------------------------------------
 
-_CATEGORIES_FOR_TABLE = ("exec", "code_run", "file_io", "session")
+_CATEGORIES_FOR_TABLE = ("exec", "file_io", "session")
 
 
 def print_terminal_summary(collector: MetricsCollector, output_path: str) -> None:
@@ -160,12 +159,12 @@ def print_terminal_summary(collector: MetricsCollector, output_path: str) -> Non
     # Header
     lines.append(
         f"{'Provider':<11}| {'Ops':>4} | {'Duration':>8} | {'Success':>7} "
-        f"| {'Exec (p50)':>10} | {'CodeRun (p50)':>13} | {'FileIO (p50)':>12}"
+        f"| {'Exec (p50)':>10} | {'FileIO (p50)':>12}"
         f" | {'Session (p50)':>13}"
     )
     lines.append(
-        "-----------+------+----------+---------+------------+---------------+"
-        "-------------+---------------"
+        "-----------+------+----------+---------+------------+"
+        "--------------+---------------"
     )
 
     for provider in sorted(ops_by_provider.keys()):
@@ -186,7 +185,7 @@ def print_terminal_summary(collector: MetricsCollector, output_path: str) -> Non
 
         lines.append(
             f"{provider:<11}| {total_ops:>4} | {total_dur:>7.1f}s | {success_pct:>6.1f}% "
-            f"| {cat_p50['exec']:>10} | {cat_p50['code_run']:>13} | {cat_p50['file_io']:>12}"
+            f"| {cat_p50['exec']:>10} | {cat_p50['file_io']:>12}"
             f" | {cat_p50['session']:>13}"
         )
 

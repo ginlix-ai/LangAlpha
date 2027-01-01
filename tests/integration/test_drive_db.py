@@ -606,12 +606,10 @@ async def test_a_worker_that_lost_its_lease_records_nothing(space, monkeypatch):
 
 
 async def test_a_cancel_while_reading_back_stops_the_version(space, monkeypatch):
-    from src.server.services.drive import uploads as service
-
     uploads = _finish_without_a_store(monkeypatch, space)
     row = await _upload(space)
     mine = await rows.claim_verify(row["upload_id"], timedelta(minutes=2))
-    out = await service.cancel(space, row["upload_id"], caller=row["user_id"])
+    out = await uploads.cancel(space, row["upload_id"], caller=row["user_id"])
     assert out["state"] == "aborted"
     with pytest.raises(uploads._LeaseLost):
         await uploads._record(uploads._Lease(mine), space, "ab" * 32, [])
@@ -619,14 +617,12 @@ async def test_a_cancel_while_reading_back_stops_the_version(space, monkeypatch)
 
 
 async def test_a_cancel_after_the_save_says_it_came_too_late(space, monkeypatch):
-    from src.server.services.drive import uploads as service
-
     uploads = _finish_without_a_store(monkeypatch, space)
     row = await _upload(space)
     mine = await rows.claim_verify(row["upload_id"], timedelta(minutes=2))
     await uploads._record(uploads._Lease(mine), space, "ab" * 32, [])
     with pytest.raises(DriveError) as refused:
-        await service.cancel(space, row["upload_id"], caller=row["user_id"])
+        await uploads.cancel(space, row["upload_id"], caller=row["user_id"])
     assert refused.value.code == "upload_ended"
     assert refused.value.details == {"state": "done"}
 
@@ -801,18 +797,6 @@ async def test_content_freed_since_it_was_found_is_asked_for_again(space):
     with pytest.raises(writes.ContentGone):
         async with writes.locked(space.space_id, LIMITS) as tx:
             await tx.save("b.bin", ref, actor)
-
-
-async def _registered(owner: str, sha: str) -> int | None:
-    from src.server.database.pool import get_db_connection
-
-    async with get_db_connection() as conn, conn.cursor() as cur:
-        await cur.execute(
-            "SELECT byte_len FROM workspace_file_blobs WHERE user_id = %s AND sha256 = %s",
-            (owner, sha),
-        )
-        found = await cur.fetchone()
-    return None if found is None else found["byte_len"]
 
 
 async def _condemned(owner: str, sha: str):

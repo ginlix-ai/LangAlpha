@@ -418,7 +418,6 @@ async def test_upgrade_intent_fences_late_workers_and_survives_a_stopped_switch(
     assert await update_computer_status(cid, "stopped")
     assert not await update_ssh_runtime(cid, user_id=user, expected=previous, choice={"runtime_profile": "full"})
     # Drain after the selection is saved, before the start is claimed.
-    import asyncio
     from src.server.services.computer_manager._repair import ComputerRepairMixin
 
     repair = ComputerRepairMixin()

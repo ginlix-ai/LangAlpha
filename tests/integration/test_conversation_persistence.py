@@ -289,8 +289,6 @@ class TestQueryCRUD:
     async def test_idempotent_query_insert(
         self, seed_workspace, patched_get_db_connection
     ):
-        import pytest
-
         from src.server.database.conversation import (
             QueryConflictError,
             create_query,

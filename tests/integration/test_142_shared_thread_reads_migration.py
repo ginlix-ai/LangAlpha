@@ -13,14 +13,14 @@ import uuid
 import psycopg
 import pytest
 
-from tests.integration.test_117_legacy_annotations_to_layers_migration import _alembic
-from tests.integration.test_141_shared_workspaces_migration import _tables, scratch  # noqa: F401
+from tests.integration.migration_support import alembic_run
+from tests.integration.test_141_shared_workspaces_migration import _tables
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
 
-async def test_142_up_down_up(scratch):  # noqa: F811
-    await _alembic(scratch, "upgrade", "141")
+async def test_142_up_down_up(scratch):
+    await alembic_run(scratch, "upgrade", "141")
     ws, thread, gone = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
     async with await psycopg.AsyncConnection.connect(scratch, autocommit=True) as c:
         await c.execute("INSERT INTO users (user_id, email) VALUES ('u-141', 'u@example.com')")
@@ -35,7 +35,7 @@ async def test_142_up_down_up(scratch):  # noqa: F811
                 (t, ws, index),
             )
 
-    await _alembic(scratch, "upgrade", "142")
+    await alembic_run(scratch, "upgrade", "142")
     async with await psycopg.AsyncConnection.connect(scratch, autocommit=True) as c:
         assert "shared_thread_reads" in await _tables(c)
         await c.execute(
@@ -59,12 +59,12 @@ async def test_142_up_down_up(scratch):  # noqa: F811
         n = await (await c.execute("SELECT count(*) FROM shared_thread_reads")).fetchone()
         assert n == (1,)
 
-    await _alembic(scratch, "downgrade", "141")
+    await alembic_run(scratch, "downgrade", "141")
     async with await psycopg.AsyncConnection.connect(scratch, autocommit=True) as c:
         assert "shared_thread_reads" not in await _tables(c)
         n = await (await c.execute("SELECT count(*) FROM conversation_threads")).fetchone()
         assert n == (1,)
 
-    await _alembic(scratch, "upgrade", "142")
+    await alembic_run(scratch, "upgrade", "142")
     async with await psycopg.AsyncConnection.connect(scratch, autocommit=True) as c:
         assert "shared_thread_reads" in await _tables(c)

@@ -16,23 +16,17 @@ waited for the item's lock while a maintainer was removed.
 from __future__ import annotations
 
 import asyncio
-import tempfile
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 
 import psycopg
 import pytest
-import pytest_asyncio
 
-from tests.integration.test_117_legacy_annotations_to_layers_migration import (
-    _alembic,
-    _uri,
-)
+from tests.integration.migration_support import alembic_run
+from tests.integration.test_141_shared_workspaces_migration import _tables
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
-SCRATCH_DB = "langalpha_migration_174"
 CATALOG_TABLES = {
     "org_catalog_items",
     "org_catalog_versions",
@@ -41,34 +35,6 @@ CATALOG_TABLES = {
     "org_catalog_events",
 }
 NOW = datetime(2026, 12, 1, tzinfo=timezone.utc)
-
-
-@pytest_asyncio.fixture
-async def scratch():
-    admin = _uri("postgres")
-
-    async def _recreate(create: bool) -> None:
-        async with await psycopg.AsyncConnection.connect(admin, autocommit=True) as c:
-            await c.execute(f'DROP DATABASE IF EXISTS "{SCRATCH_DB}"')
-            if create:
-                await c.execute(f'CREATE DATABASE "{SCRATCH_DB}"')
-
-    await _recreate(create=True)
-    try:
-        with pytest.MonkeyPatch.context() as mp, tempfile.TemporaryDirectory() as tmp:
-            config = Path(tmp) / "agent_config.yaml"
-            config.write_text("{}\n")
-            mp.setenv("LANGALPHA_CONFIG_FILE", str(config))
-            yield _uri(SCRATCH_DB)
-    finally:
-        await _recreate(create=False)
-
-
-async def _tables(c) -> set[str]:
-    rows = await (
-        await c.execute("SELECT tablename FROM pg_tables WHERE schemaname = 'public'")
-    ).fetchall()
-    return {r[0] for r in rows}
 
 
 async def _seed(c) -> None:
@@ -185,11 +151,11 @@ async def _check_library_guarded(c) -> None:
 
 
 async def test_174_move_down_and_up_again(scratch):
-    await _alembic(scratch, "upgrade", "173")
+    await alembic_run(scratch, "upgrade", "173")
     async with await psycopg.AsyncConnection.connect(scratch, autocommit=True) as c:
         await _seed(c)
 
-    await _alembic(scratch, "upgrade", "174")
+    await alembic_run(scratch, "upgrade", "174")
     async with await psycopg.AsyncConnection.connect(scratch, autocommit=True) as c:
         assert CATALOG_TABLES <= await _tables(c)
         await _check_moved(c)
@@ -197,13 +163,13 @@ async def test_174_move_down_and_up_again(scratch):
         await _check_library_guarded(c)
         await _check_library_untouched(c)
 
-    await _alembic(scratch, "downgrade", "173")
+    await alembic_run(scratch, "downgrade", "173")
     async with await psycopg.AsyncConnection.connect(scratch, autocommit=True) as c:
         assert not CATALOG_TABLES & await _tables(c)
         assert not await _guard_exists(c)
         await _check_library_untouched(c)
 
-    await _alembic(scratch, "upgrade", "174")
+    await alembic_run(scratch, "upgrade", "174")
     async with await psycopg.AsyncConnection.connect(scratch, autocommit=True) as c:
         await _check_moved(c)
         await _check_library_untouched(c)
@@ -269,7 +235,7 @@ async def _seed_reach(c) -> dict[str, str]:
 async def test_174_tables_answer_the_catalogs_reads_and_writes(scratch, monkeypatch):
     from src.server.database import org_catalog as db
 
-    await _alembic(scratch, "upgrade", "174")
+    await alembic_run(scratch, "upgrade", "174")
     async with await psycopg.AsyncConnection.connect(scratch, autocommit=True) as c:
         ids = await _seed_reach(c)
 
@@ -337,7 +303,7 @@ async def test_a_draft_and_its_description_stay_with_whoever_may_maintain_the_it
     to no one else."""
     from src.server.database import org_catalog as db
 
-    await _alembic(scratch, "upgrade", "174")
+    await alembic_run(scratch, "upgrade", "174")
     async with await psycopg.AsyncConnection.connect(scratch, autocommit=True) as c:
         ids = await _seed_reach(c)
         await c.execute("UPDATE org_catalog_versions SET description = 'v' || version")
@@ -381,7 +347,7 @@ async def test_a_write_that_waited_for_the_lock_sees_a_maintainer_removed_meanwh
     writer's standing are read in two statements so the removal counts."""
     from src.server.database import org_catalog as db
 
-    await _alembic(scratch, "upgrade", "174")
+    await alembic_run(scratch, "upgrade", "174")
     async with (
         await psycopg.AsyncConnection.connect(scratch, autocommit=True) as remover,
         await psycopg.AsyncConnection.connect(scratch, autocommit=True) as writer,

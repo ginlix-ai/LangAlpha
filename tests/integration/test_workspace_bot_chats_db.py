@@ -21,11 +21,10 @@ from unittest.mock import AsyncMock
 import psycopg
 import pytest
 import pytest_asyncio
-from fastapi import HTTPException
 
 from tests.integration.drive_helpers import waiting_on_a_lock
-from tests.integration.test_117_legacy_annotations_to_layers_migration import _alembic
-from tests.integration.test_141_shared_workspaces_migration import scratch  # noqa: F401
+from tests.integration.test_bot_seats_posts_db import _refusal as _status
+from tests.integration.migration_support import alembic_run
 from tests.integration.thread_fixtures import app_rows
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
@@ -135,14 +134,6 @@ async def _call(s, chat: str, text: str = "hi @desk", caller: str = CY) -> str:
 
     posted = await post_as_member(caller, chat, ThreadPostIn(text=text, bot_ids=[s.bot]))
     return posted.post.post_id
-
-
-async def _status(check) -> tuple[int, object]:
-    try:
-        await check
-    except HTTPException as e:
-        return e.status_code, (e.detail.get("type") if isinstance(e.detail, dict) else e.detail)
-    return 200, None
 
 
 async def _rows(sql: str, *params) -> list[dict]:
@@ -896,11 +887,11 @@ async def _marks_in(c) -> list[tuple]:
     return [tuple(r) for r in rows]
 
 
-async def test_the_migration_goes_down_over_a_bots_conversations_and_up_again(scratch):  # noqa: F811
+async def test_the_migration_goes_down_over_a_bots_conversations_and_up_again(scratch):
     """A workspace bot with two chats' conversations and a private chat would
     break the old one-per-bot index: the downgrade takes the bot off them
     first, and leaves a person's bot's as it was."""
-    await _alembic(scratch, "upgrade", "head")
+    await alembic_run(scratch, "upgrade", "head")
     async with await psycopg.AsyncConnection.connect(scratch, autocommit=True) as c:
         ws, own = str(uuid.uuid4()), str(uuid.uuid4())
         await c.execute("INSERT INTO users (user_id) VALUES (%s), (%s)", (CY, DESK_HOLDER))
@@ -937,14 +928,14 @@ async def test_the_migration_goes_down_over_a_bots_conversations_and_up_again(sc
     new = {"uq_threads_bot_calls", "uq_threads_bot_member_chat", "uq_threads_bot_chat"}
     async with await psycopg.AsyncConnection.connect(scratch, autocommit=True) as c:
         assert await indexes(c) == new
-    await _alembic(scratch, "downgrade", "188")
+    await alembic_run(scratch, "downgrade", "188")
     async with await psycopg.AsyncConnection.connect(scratch, autocommit=True) as c:
         assert await indexes(c) == {"uq_threads_bot_conversation"}
         assert await _marks_in(c) == [
             ("bot chat 1", False, None), ("bot chat 2", False, None),
             ("bot own", True, "conversation"), ("bot private", False, None),
         ]
-    await _alembic(scratch, "upgrade", "head")
+    await alembic_run(scratch, "upgrade", "head")
     async with await psycopg.AsyncConnection.connect(scratch, autocommit=True) as c:
         assert await indexes(c) == new
         columns = await (await c.execute(

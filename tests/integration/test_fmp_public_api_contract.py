@@ -52,10 +52,7 @@ async def _reset_fmp_state():
     """
     import src.data_client.registry as registry
     import src.data_client.fmp as src_fmp
-    try:
-        import data_client.fmp as bare_fmp  # may not exist on all paths
-    except ImportError:
-        bare_fmp = None
+    import data_client.fmp as bare_fmp
 
     registry._financial_data_provider = None
     yield
@@ -65,7 +62,7 @@ async def _reset_fmp_state():
     if src_fmp._fmp_client is not None:
         await src_fmp._fmp_client.close()
         src_fmp._fmp_client = None
-    if bare_fmp is not None and bare_fmp._fmp_client is not None:
+    if bare_fmp._fmp_client is not None:
         await bare_fmp._fmp_client.close()
         bare_fmp._fmp_client = None
     registry._financial_data_provider = None

@@ -7,39 +7,13 @@ argument layout and TTLs a fake cache only imitates. Requires ``REDIS_URL``.
 
 from __future__ import annotations
 
-import os
-import uuid
-
 import pytest
-import pytest_asyncio
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
 
-@pytest_asyncio.fixture
-async def cache():
-    redis_url = os.getenv("REDIS_URL", "redis://localhost:6379/0")
-    if not redis_url.startswith("redis://"):
-        pytest.skip("REDIS_URL not set to a real Redis instance")
-    from src.utils.cache.redis_cache import RedisCacheClient
-
-    client = RedisCacheClient(url=redis_url, max_connections=4)
-    try:
-        await client.connect()
-    except Exception as exc:
-        pytest.skip(f"Redis is not reachable at REDIS_URL: {exc}")
-    if not client.enabled or not client.client:
-        pytest.skip("Redis client did not initialize")
-    prefix = f"test-series-gen:{uuid.uuid4().hex}"
-    yield client, prefix
-    keys = [k async for k in client.client.scan_iter(match=f"{prefix}*")]
-    if keys:
-        await client.client.delete(*keys)
-    await client.disconnect()
-
-
-async def test_a_rebuild_moves_the_generation_in_the_write(cache):
-    client, p = cache
+async def test_a_rebuild_moves_the_generation_in_the_write(prefixed_cache):
+    client, p = prefixed_cache
     gen, seq, data, record = f"{p}:gen", f"{p}:seq", f"{p}:data", f"{p}:record"
 
     assert await client.write_at_counters(
@@ -53,10 +27,10 @@ async def test_a_rebuild_moves_the_generation_in_the_write(cache):
         assert 295 < await client.client.ttl(key) <= 300
 
 
-async def test_a_write_over_an_earlier_builds_series_moves_the_generation_past_it(cache):
+async def test_a_write_over_an_earlier_builds_series_moves_the_generation_past_it(prefixed_cache):
     # The key held a series another build stored at revision 3: the
     # generation moves from 0 to 4 in the write.
-    client, p = cache
+    client, p = prefixed_cache
     gen, seq, data = f"{p}:gen", f"{p}:seq", f"{p}:data"
 
     assert await client.write_at_counters(
@@ -66,8 +40,8 @@ async def test_a_write_over_an_earlier_builds_series_moves_the_generation_past_i
     assert await client.mget([gen, seq, data]) == [4, 1, {"revision": 4}]
 
 
-async def test_a_write_another_write_beat_lands_nothing(cache):
-    client, p = cache
+async def test_a_write_another_write_beat_lands_nothing(prefixed_cache):
+    client, p = prefixed_cache
     gen, seq, data = f"{p}:gen", f"{p}:seq", f"{p}:data"
     await client.write_at_counters([(data, "first", 30)], counters=[(gen, 0, False), (seq, 0, True)], ttl=300)
 
@@ -79,8 +53,8 @@ async def test_a_write_another_write_beat_lands_nothing(cache):
     assert await client.mget([gen, seq, data]) == [None, 1, "first"]
 
 
-async def test_a_restamp_renews_the_record_without_writing_it(cache):
-    client, p = cache
+async def test_a_restamp_renews_the_record_without_writing_it(prefixed_cache):
+    client, p = prefixed_cache
     gen, seq, data, record = f"{p}:gen", f"{p}:seq", f"{p}:data", f"{p}:record"
     await client.write_at_counters(
         [(data, "series", 30), (record, {"basis": "a"}, 60)], counters=[(gen, 0, False), (seq, 0, True)], ttl=60,
@@ -120,11 +94,11 @@ _BIG = 10**16  # seconds: EXPIRE overflows converting it to milliseconds
         (None, 1, True, 300, _BIG),
     ],
 )
-async def test_a_bad_input_changes_nothing(cache, stored, expected, move, ttl, item_ttl):
+async def test_a_bad_input_changes_nothing(prefixed_cache, stored, expected, move, ttl, item_ttl):
     # Every check runs before the script's first write, as Redis does not
     # undo a failed script's writes: the generation never moves without
     # the series written under it.
-    client, p = cache
+    client, p = prefixed_cache
     gen, seq, data = f"{p}:gen", f"{p}:seq", f"{p}:data"
     await client.write_at_counters([(data, "first", 30)], counters=[(gen, 0, False), (seq, 0, True)], ttl=300)
     if stored is not None:
@@ -139,10 +113,10 @@ async def test_a_bad_input_changes_nothing(cache, stored, expected, move, ttl, i
     assert [await client.client.ttl(k) for k in (gen, seq, data)] == ttls
 
 
-async def test_the_longest_count_still_moves(cache):
+async def test_the_longest_count_still_moves(prefixed_cache):
     # A control for the table above: a count of fifteen digits, a TTL of
     # years, and a zero stored as "0" all write.
-    client, p = cache
+    client, p = prefixed_cache
     gen, seq, data = f"{p}:gen", f"{p}:seq", f"{p}:data"
     await client.client.set(gen, "0")
     await client.client.set(seq, str(10**15 - 2))

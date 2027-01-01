@@ -151,27 +151,12 @@ class TestDeleteClearsWorkspaceDisableMarkers:
             delete_user_skill,
             list_workspace_skill_disables,
             set_workspace_skill_disable,
-            upsert_user_skill,
         )
 
         ws_id = seed_workspace["workspace_id"]
         await _write(test_user_id, "alpha", None)
         await set_workspace_skill_disable(ws_id, "alpha", True)
-        await upsert_user_skill(
-            test_user_id,
-            "alpha",
-            description="shadow",
-            license=None,
-            frontmatter={"name": "alpha", "description": "shadow"},
-            allowed_tools=[],
-            confirmed=True,
-            content_hash=uuid.uuid4().hex,
-            archive_key=None,
-            archive_blob=b"PK\x05\x06" + b"\x00" * 18,
-            archive_bytes=22,
-            file_count=1,
-            workspace_id=ws_id,
-        )
+        await _write(test_user_id, "alpha", None, workspace_id=ws_id)
 
         await delete_user_skill(test_user_id, "alpha", workspace_id=ws_id)
 
@@ -223,26 +208,11 @@ class TestMoveClearsWorkspaceDisableMarkers:
             list_workspace_skill_disables,
             move_user_skill,
             set_workspace_skill_disable,
-            upsert_user_skill,
         )
 
         start, end, other = await self._workspaces(test_user_id, 3)
         await _write(test_user_id, "alpha", None)
-        await upsert_user_skill(
-            test_user_id,
-            "alpha",
-            description="probe",
-            license=None,
-            frontmatter={"name": "alpha", "description": "probe"},
-            allowed_tools=[],
-            confirmed=True,
-            content_hash=uuid.uuid4().hex,
-            archive_key=None,
-            archive_blob=b"PK\x05\x06" + b"\x00" * 18,
-            archive_bytes=22,
-            file_count=1,
-            workspace_id=start,
-        )
+        await _write(test_user_id, "alpha", None, workspace_id=start)
         await set_workspace_skill_disable(other, "alpha", True)
 
         await move_user_skill(
@@ -358,24 +328,7 @@ class TestPluginOwnedRowsStayAtTheAccountTier:
 
         ws_id = seed_workspace["workspace_id"]
         await self._seed_owned(test_user_id, "owned")
-        await _write(test_user_id, "decoy", None)
-        from src.server.database.user_skills import upsert_user_skill
-
-        await upsert_user_skill(
-            test_user_id,
-            "owned",
-            description="shadow",
-            license=None,
-            frontmatter={"name": "owned", "description": "shadow"},
-            allowed_tools=[],
-            confirmed=True,
-            content_hash=uuid.uuid4().hex,
-            archive_key=None,
-            archive_blob=b"PK\x05\x06" + b"\x00" * 18,
-            archive_bytes=22,
-            file_count=1,
-            workspace_id=ws_id,
-        )
+        await _write(test_user_id, "owned", None, workspace_id=ws_id)
 
         with pytest.raises(ValueError) as excinfo:
             await move_user_skill(

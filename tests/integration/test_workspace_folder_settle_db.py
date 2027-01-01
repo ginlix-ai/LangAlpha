@@ -77,6 +77,17 @@ async def _row(pool, workspace_id):
         return await result.fetchone()
 
 
+async def _delete_pending_cleanup(workspace_id: str, pool) -> None:
+    """A deleted workspace whose folder is still to be cleaned up."""
+    async with pool.connection() as conn:
+        await conn.execute(
+            "UPDATE workspaces SET status = 'deleted', "
+            "config = COALESCE(config, '{}'::jsonb) || '{\"folder_cleanup_pending\": true}' "
+            "WHERE workspace_id = %s",
+            (workspace_id,),
+        )
+
+
 async def _settle(computer_id, landings):
     """Stage, then record what a move script would have reported."""
     async with workspace_folders_lock(computer_id) as conn:
@@ -130,13 +141,7 @@ async def test_a_tombstone_hands_its_name_to_the_placeholder_holder(seed_user, t
     user_id = seed_user["user_id"]
     computer_id = await _computer(user_id, test_db_pool)
     dead = str((await workspaces.create_workspace_on_computer(user_id, "Research", computer_id))["workspace_id"])
-    async with test_db_pool.connection() as conn:
-        await conn.execute(
-            "UPDATE workspaces SET status = 'deleted', "
-            "config = COALESCE(config, '{}'::jsonb) || '{\"folder_cleanup_pending\": true}' "
-            "WHERE workspace_id = %s",
-            (dead,),
-        )
+    await _delete_pending_cleanup(dead, test_db_pool)
     live = await workspaces.create_workspace_on_computer(user_id, "Research", computer_id)
     live_id = str(live["workspace_id"])
     assert live["dir_name"].startswith("Research-")
@@ -159,13 +164,7 @@ async def test_a_tombstone_whose_folder_is_gone_frees_its_name(seed_user, test_d
     user_id = seed_user["user_id"]
     computer_id = await _computer(user_id, test_db_pool)
     dead = str((await workspaces.create_workspace_on_computer(user_id, "Old", computer_id))["workspace_id"])
-    async with test_db_pool.connection() as conn:
-        await conn.execute(
-            "UPDATE workspaces SET status = 'deleted', "
-            "config = COALESCE(config, '{}'::jsonb) || '{\"folder_cleanup_pending\": true}' "
-            "WHERE workspace_id = %s",
-            (dead,),
-        )
+    await _delete_pending_cleanup(dead, test_db_pool)
 
     await _settle(computer_id, lambda plan: {"tombstones": {dead: None}})
 
@@ -244,13 +243,7 @@ async def _pending_changes(user_id, pool, computer_id) -> dict[str, str]:
         ids[name] = str(row["workspace_id"])
     await workspaces.update_workspace(ids["A"], name="A renamed")
     await workspaces.update_workspace(ids["B"], name="B renamed")
-    async with pool.connection() as conn:
-        await conn.execute(
-            "UPDATE workspaces SET status = 'deleted', "
-            "config = COALESCE(config, '{}'::jsonb) || '{\"folder_cleanup_pending\": true}' "
-            "WHERE workspace_id = %s",
-            (ids["C"],),
-        )
+    await _delete_pending_cleanup(ids["C"], pool)
     return ids
 
 

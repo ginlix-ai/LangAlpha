@@ -69,13 +69,6 @@ def _no_secret_db_lookup(monkeypatch):
     )
 
 
-@pytest.fixture
-def sandbox_base_dir(tmp_path):
-    d = tmp_path / "sandboxes"
-    d.mkdir()
-    return str(d)
-
-
 @pytest_asyncio.fixture
 async def sandbox(sandbox_base_dir):
     """Self-contained Sandbox backed by MemoryProvider."""

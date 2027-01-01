@@ -64,7 +64,7 @@ from harness.config.core import (
 from harness.core.sandbox.runtime import SandboxProvider, SandboxRuntime
 from tests.integration.conftest import requested_sandbox_providers
 
-from .memory_provider import MemoryProvider, MemoryRuntime
+from .memory_provider import MemoryProvider
 
 # Prevent pytest from descending into metrics/ during collection (it has no
 # test files and its conftest is registered via root conftest pytest_plugins).
@@ -203,19 +203,6 @@ def memory_provider(sandbox_base_dir) -> MemoryProvider:
 def class_memory_provider(class_sandbox_base_dir) -> MemoryProvider:
     """Class-scoped MemoryProvider for shared fixtures."""
     return MemoryProvider(base_dir=class_sandbox_base_dir)
-
-
-@pytest_asyncio.fixture
-async def memory_runtime(memory_provider) -> MemoryRuntime:
-    """A single MemoryRuntime -- always memory, used by test_runtime_lifecycle.py."""
-    runtime = await memory_provider.create(env_vars={"TEST_VAR": "hello"})
-    yield runtime
-    try:
-        state = await runtime.get_state()
-        if state.value == "running":
-            await runtime.stop()
-    except Exception:
-        pass
 
 
 def _daytona_v2_config() -> DaytonaV2Config:

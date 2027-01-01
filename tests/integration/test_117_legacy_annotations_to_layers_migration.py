@@ -8,72 +8,22 @@ the chart now serves. Then the documented rollback, which changes nothing.
 
 from __future__ import annotations
 
-import asyncio
 import json
-import tempfile
 import uuid
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
-from urllib.parse import urlparse, urlunparse
 
 import psycopg
 import pytest
-import pytest_asyncio
 
 from chartkit.schema import ChartLayer
+from tests.integration.migration_support import alembic_run
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
-
-#: Its own database: this test downgrades the schema, which the shared
-#: session-scoped one cannot survive.
-SCRATCH_DB = "langalpha_migration_116"
 
 USER = "user-117"
 WS_A = str(uuid.uuid4())
 WS_B = str(uuid.uuid4())
 T0 = datetime(2026, 1, 5, 12, 0, tzinfo=timezone.utc)
-
-
-def _uri(dbname: str) -> str:
-    from tests.integration.conftest import _build_db_uri
-
-    parts = urlparse(_build_db_uri())
-    return urlunparse(parts._replace(path=f"/{dbname}"))
-
-
-async def _alembic(uri: str, action: str, revision: str) -> None:
-    """Threaded, as the suite's upgrade helper is: a migration calls
-    ``asyncio.run`` internally."""
-    from alembic import command
-    from alembic.config import Config
-
-    root = Path(__file__).resolve().parent.parent.parent
-    cfg = Config(str(root / "alembic.ini"))
-    cfg.set_main_option("script_location", str(root / "migrations"))
-    cfg.set_main_option("sqlalchemy.url", uri.replace("postgresql://", "postgresql+psycopg://", 1))
-    await asyncio.to_thread({"upgrade": command.upgrade, "downgrade": command.downgrade}[action], cfg, revision)
-
-
-@pytest_asyncio.fixture
-async def scratch():
-    admin = _uri("postgres")
-
-    async def _recreate(create: bool) -> None:
-        async with await psycopg.AsyncConnection.connect(admin, autocommit=True) as c:
-            await c.execute(f'DROP DATABASE IF EXISTS "{SCRATCH_DB}"')
-            if create:
-                await c.execute(f'CREATE DATABASE "{SCRATCH_DB}"')
-
-    await _recreate(create=True)
-    try:
-        with pytest.MonkeyPatch.context() as mp, tempfile.TemporaryDirectory() as tmp:
-            # Earlier migrations read the bundled servers; keep them as shipped.
-            config = Path(tmp) / "agent_config.yaml"
-            config.write_text("{}\n")
-            mp.setenv("LANGALPHA_CONFIG_FILE", str(config))
-            yield _uri(SCRATCH_DB)
-    finally:
-        await _recreate(create=False)
 
 
 def _legacy(n: int, symbol: str, timeframe: str, **fields) -> tuple[str, dict]:
@@ -165,10 +115,10 @@ async def _rows(uri: str) -> dict[tuple[str, str, str], tuple[dict, datetime]]:
 
 
 async def test_each_charts_annotations_become_one_layer_and_the_rows_go(scratch):
-    await _alembic(scratch, "upgrade", "116")
+    await alembic_run(scratch, "upgrade", "116")
     await _seed(scratch)
 
-    await _alembic(scratch, "upgrade", "117")
+    await alembic_run(scratch, "upgrade", "117")
     rows = await _rows(scratch)
 
     assert set(rows) == {
@@ -203,9 +153,9 @@ async def test_each_charts_annotations_become_one_layer_and_the_rows_go(scratch)
     assert [(lv.price, lv.style) for lv in aapl.levels] == [(230.5, "dotted")]
 
     # The rollback changes nothing, and the way up again finds nothing to do.
-    await _alembic(scratch, "downgrade", "116")
+    await alembic_run(scratch, "downgrade", "116")
     assert await _rows(scratch) == rows
-    await _alembic(scratch, "upgrade", "117")
+    await alembic_run(scratch, "upgrade", "117")
     assert await _rows(scratch) == rows
 
 
@@ -224,7 +174,7 @@ async def test_odd_rows_never_abort_it_and_a_run_again_adds_what_is_new(scratch)
     dropped; a ticker spelled as the server no longer stores it lands on the
     chart the server reads. After a rollback, the previous build's new
     drawings become a layer of their own beside the first."""
-    await _alembic(scratch, "upgrade", "116")
+    await alembic_run(scratch, "upgrade", "116")
     await _seed(scratch)
     t1 = T0 + timedelta(hours=1)
     await _insert_raw(scratch, WS_A, "NVDA:1day", "NVDA", "1day", "ann_" + "a" * 32, "'[1, 2]'::jsonb", t1)
@@ -237,7 +187,7 @@ async def test_odd_rows_never_abort_it_and_a_run_again_adds_what_is_new(scratch)
             f"'{json.dumps(payload)}'::jsonb", t1,
         )
 
-    await _alembic(scratch, "upgrade", "117")
+    await alembic_run(scratch, "upgrade", "117")
     rows = await _rows(scratch)
     assert not [k for k in rows if k[2].startswith("ann_")]
     # The undrawable payloads dropped; the chart's drawable ones still converted.
@@ -247,13 +197,13 @@ async def test_odd_rows_never_abort_it_and_a_run_again_adds_what_is_new(scratch)
     assert (brk.symbol, [lv.price for lv in brk.levels]) == ("BRK-B", [410.0])
     assert not [k for k in rows if k[1].startswith("BRK B")]
 
-    await _alembic(scratch, "downgrade", "116")
+    await alembic_run(scratch, "downgrade", "116")
     later = _legacy(30, "NVDA", "1day", type="price_line", price=190.0, label="New support", color=None, style=None)
     await _insert_raw(
         scratch, WS_A, "NVDA:1day", "NVDA", "1day", later[0], f"'{json.dumps(later[1])}'::jsonb",
         T0 + timedelta(days=2),
     )
-    await _alembic(scratch, "upgrade", "117")
+    await alembic_run(scratch, "upgrade", "117")
     again = await _rows(scratch)
     assert {k: v for k, v in again.items() if k[2] != "earlier-annotations-2"} == rows
     second = ChartLayer.model_validate(again[(WS_A, "NVDA:1day", "earlier-annotations-2")][0])

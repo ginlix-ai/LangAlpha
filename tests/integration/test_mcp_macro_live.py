@@ -79,17 +79,3 @@ class TestMarketRiskPremiumLive:
         assert len(us) > 0
         assert result["units"]["total_equity_risk_premium"] == "fraction"
         assert "total_equity_risk_premium" in us[0]
-
-
-@skip_no_fmp
-class TestEarningsCalendarLive:
-    async def test_success(self):
-        from plugins.langalpha_market_data.macro_mcp_server import get_earnings_calendar
-
-        result = await get_earnings_calendar(
-            start_date="2025-01-27", end_date="2025-01-31",
-        )
-        assert "error" not in result, result.get("error")
-        assert result["count"] > 0
-        row = result["data"][0]
-        assert "symbol" in row

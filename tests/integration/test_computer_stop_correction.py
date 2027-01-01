@@ -12,17 +12,13 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from harness.config.agent import AgentConfig, SkillsConfig
-from harness.config.core import (
-    FilesystemConfig, LoggingConfig, MCPConfig, SandboxConfig, SecurityConfig,
-)
 from src.server.database.computer import (
     create_computer,
     get_computer,
     try_claim_computer_for_start,
     update_computer_status,
 )
-from src.server.services.computer_manager import ComputerManager
+from tests.integration.test_computer_spec_concurrency import _manager as _docker_manager
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio(loop_scope="session")]
 
@@ -41,13 +37,7 @@ def _quiet():
 
 
 def _manager():
-    manager = ComputerManager(
-        AgentConfig(
-            security=SecurityConfig(), logging=LoggingConfig(), mcp=MCPConfig(),
-            sandbox=SandboxConfig(provider="docker"), filesystem=FilesystemConfig(),
-            skills=SkillsConfig(enabled=False),
-        )
-    )
+    manager = _docker_manager()
     manager._revoke_computer_tokens = AsyncMock()
     manager._revoke_livefs = AsyncMock()
     return manager

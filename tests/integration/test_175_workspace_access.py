@@ -5,14 +5,13 @@ import uuid
 import psycopg
 import pytest
 
-from tests.integration.test_117_legacy_annotations_to_layers_migration import _alembic
-from tests.integration.test_141_shared_workspaces_migration import scratch  # noqa: F401
+from tests.integration.migration_support import alembic_run
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
 
-async def test_175_round_trip(scratch):  # noqa: F811
-    await _alembic(scratch, "upgrade", "174")
+async def test_175_round_trip(scratch):
+    await alembic_run(scratch, "upgrade", "174")
     ws = uuid.uuid4()
     holder = f"shared-{ws}"
     async with await psycopg.AsyncConnection.connect(scratch) as conn:
@@ -31,7 +30,7 @@ async def test_175_round_trip(scratch):  # noqa: F811
         (since,) = await cur.fetchone()
 
     async def check_upgrade():
-        await _alembic(scratch, "upgrade", "175")
+        await alembic_run(scratch, "upgrade", "175")
         async with await psycopg.AsyncConnection.connect(scratch, autocommit=True) as conn:
             rows = await conn.execute("SELECT team_id, added_at FROM shared_workspace_teams ORDER BY position")
             assert await rows.fetchall() == [("b", since)]
@@ -43,7 +42,7 @@ async def test_175_round_trip(scratch):  # noqa: F811
         await conn.execute(
             "INSERT INTO shared_workspace_teams (workspace_id, team_id, position) VALUES (%s, 'a', 2)", (ws,)
         )
-    await _alembic(scratch, "downgrade", "174")
+    await alembic_run(scratch, "downgrade", "174")
     async with await psycopg.AsyncConnection.connect(scratch) as conn:
         row = await conn.execute("SELECT team_id, team_since FROM shared_workspaces")
         assert await row.fetchone() == ("b", since)

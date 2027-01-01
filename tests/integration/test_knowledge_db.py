@@ -480,9 +480,7 @@ async def test_the_source_is_told_changed_when_it_differs(space):  # noqa: F811
 async def test_the_service_publishes_through_one_handle_and_refuses_every_other_change(
     space, seed_workspace, monkeypatch  # noqa: F811
 ):
-    monkeypatch.setattr(drive, "limits", _limits)
-    monkeypatch.setattr(knowledge._bytes, "is_storage_enabled", lambda: False)
-    kb = dataclasses.replace(await _kb(), manager=False)
+    kb = await _service_kb(monkeypatch)
     await save_text(space, "notes.md", "hello")
     actor = person_of(space)
     done = await knowledge.publish(
@@ -872,10 +870,7 @@ async def test_an_update_never_publishes_another_file_that_took_its_sources_path
     kb = await _service_kb(monkeypatch)
     actor = person_of(space)
 
-    async def reach(user_id, ref):
-        return space
-
-    monkeypatch.setattr(drive, "reach", reach)
+    monkeypatch.setattr(drive, "reach", _returns(space))
 
     async def update(path: str | None = None):
         """An update from ``path``, or from the source it records."""
@@ -923,10 +918,7 @@ async def test_an_update_follows_its_recorded_source_moved_again_after_it_was_fo
     kb = await _service_kb(monkeypatch)
     actor = person_of(space)
 
-    async def reach(user_id, ref):
-        return space
-
-    monkeypatch.setattr(drive, "reach", reach)
+    monkeypatch.setattr(drive, "reach", _returns(space))
     await save_text(space, "plan.md", "v1")
     done = await knowledge.publish(kb, actor, knowledge.DriveSource(space, "plan.md"))
     await drive.move(space, "plan.md", "b.md")
@@ -986,10 +978,7 @@ async def test_a_listing_tells_its_publisher_which_sources_changed(
     kb = await _service_kb(monkeypatch)
     actor = person_of(space)
 
-    async def reach(user_id, ref):
-        return space
-
-    monkeypatch.setattr(drive, "reach", reach)
+    monkeypatch.setattr(drive, "reach", _returns(space))
     for name in ("a.md", "b.md"):
         await save_text(space, name, name)
         await knowledge.publish(kb, actor, knowledge.DriveSource(space, name))

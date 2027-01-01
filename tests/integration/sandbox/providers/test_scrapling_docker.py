@@ -18,13 +18,12 @@ import os
 import subprocess
 import pytest
 
+from tests.integration.conftest import requested_sandbox_providers
+
 pytestmark = [
     pytest.mark.integration,
     pytest.mark.skipif(
-        "docker" not in os.getenv(
-            "SANDBOX_TEST_PROVIDERS",
-            os.getenv("SANDBOX_TEST_PROVIDER", "memory"),
-        ).lower().split(","),
+        "docker" not in requested_sandbox_providers(),
         reason="Docker tests require docker in SANDBOX_TEST_PROVIDERS",
     ),
 ]

@@ -972,28 +972,30 @@ async def test_placing_an_order_sets_the_wakeup_its_result_names(
     ]
 
 
-async def test_an_order_watched_twice_in_a_thread_is_one_row(thread):
-    """A watch is keyed by the order, not by a call, and takes its thread's
-    workspace, since no call names one."""
+async def _robinhood_watch(thread, account_ref="acct_test", vendor_order_id="7712045"):
+    """Watch a Robinhood order no call in this thread placed."""
     from src.packs.finance.database.order_attempts import insert_watch
     from src.server.services.brokerage_orders import AttemptStatus, OrderOutcome
 
-    async def watch():
-        return await insert_watch(
-            user_id=thread.user_id,
-            thread_id=thread.id,
-            server="robinhood",
-            vendor="robinhood",
-            tool="get_equity_orders",
-            account_ref="acct_test",
-            order={"vendor": "robinhood", "mode": "live"},
-            outcome=OrderOutcome(
-                status=AttemptStatus.WORKING, vendor_order_id="7712045"
-            ),
-        )
+    return await insert_watch(
+        user_id=thread.user_id,
+        thread_id=thread.id,
+        server="robinhood",
+        vendor="robinhood",
+        tool="get_equity_orders",
+        account_ref=account_ref,
+        order={"vendor": "robinhood", "mode": "live"},
+        outcome=OrderOutcome(
+            status=AttemptStatus.WORKING, vendor_order_id=vendor_order_id
+        ),
+    )
 
-    first = await watch()
-    again = await watch()
+
+async def test_an_order_watched_twice_in_a_thread_is_one_row(thread):
+    """A watch is keyed by the order, not by a call, and takes its thread's
+    workspace, since no call names one."""
+    first = await _robinhood_watch(thread)
+    again = await _robinhood_watch(thread)
 
     assert again["attempt_id"] == first["attempt_id"]
     assert first["action"] == "watch"
@@ -1004,20 +1006,9 @@ async def test_an_order_watched_twice_in_a_thread_is_one_row(thread):
 
 async def test_a_watch_is_read_only_while_a_wakeup_waits_on_it(thread, db_conn):
     """A watch made no order: once nothing waits on it, the sweep leaves it."""
-    from src.packs.finance.database.order_attempts import insert_watch
     from src.packs.finance.database.order_reconciliation import list_stale_attempts
-    from src.server.services.brokerage_orders import AttemptStatus, OrderOutcome
 
-    watch = await insert_watch(
-        user_id=thread.user_id,
-        thread_id=thread.id,
-        server="robinhood",
-        vendor="robinhood",
-        tool="get_equity_orders",
-        account_ref="acct_test",
-        order={"vendor": "robinhood", "mode": "live"},
-        outcome=OrderOutcome(status=AttemptStatus.WORKING, vendor_order_id="7712045"),
-    )
+    watch = await _robinhood_watch(thread)
     attempt_id = str(watch["attempt_id"])
 
     async def taken() -> bool:
@@ -1049,23 +1040,10 @@ async def test_a_watch_is_read_only_while_a_wakeup_waits_on_it(thread, db_conn):
 async def test_a_watch_lookup_finds_its_account_under_a_shared_order_id(thread):
     """An id is unique within an account only: the newer row elsewhere must not
     hide the one at the named account."""
-    from src.packs.finance.database.order_attempts import find_open_thread_order, insert_watch
-    from src.server.services.brokerage_orders import AttemptStatus, OrderOutcome
+    from src.packs.finance.database.order_attempts import find_open_thread_order
 
-    async def watch(account):
-        return await insert_watch(
-            user_id=thread.user_id,
-            thread_id=thread.id,
-            server="robinhood",
-            vendor="robinhood",
-            tool="get_equity_orders",
-            account_ref=account,
-            order={"vendor": "robinhood", "mode": "live"},
-            outcome=OrderOutcome(status=AttemptStatus.WORKING, vendor_order_id="1001"),
-        )
-
-    a = await watch("acct_a")
-    await watch("acct_b")
+    a = await _robinhood_watch(thread, "acct_a", "1001")
+    await _robinhood_watch(thread, "acct_b", "1001")
 
     found = await find_open_thread_order(
         thread.id, "1001", brokerage="robinhood", account_ref="acct_a"
@@ -1080,19 +1058,7 @@ async def test_a_watch_lookup_finds_its_account_under_a_shared_order_id(thread):
 
 async def test_a_watch_claims_its_order_from_when_it_began(thread):
     """A placement owns its id outright; a watch only from when it began."""
-    from src.packs.finance.database.order_attempts import insert_watch
-    from src.server.services.brokerage_orders import AttemptStatus, OrderOutcome
-
-    row = await insert_watch(
-        user_id=thread.user_id,
-        thread_id=thread.id,
-        server="robinhood",
-        vendor="robinhood",
-        tool="get_equity_orders",
-        account_ref="acct_a",
-        order={"vendor": "robinhood", "mode": "live"},
-        outcome=OrderOutcome(status=AttemptStatus.WORKING, vendor_order_id="2002"),
-    )
+    row = await _robinhood_watch(thread, "acct_a", "2002")
     claimed = await order_reconciliation.claimed_vendor_order_ids(
         thread.user_id, "robinhood", "acct_a"
     )

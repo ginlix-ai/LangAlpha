@@ -3,48 +3,21 @@
 from __future__ import annotations
 
 import asyncio
-import tempfile
 import time
-import uuid
 from decimal import Decimal
 from contextlib import asynccontextmanager
-from pathlib import Path
 
 import psycopg
 import pytest
 import pytest_asyncio
 
 from src.server.database import metered_vendor_calls
-from tests.integration.test_117_legacy_annotations_to_layers_migration import _alembic, _uri
+from tests.integration.migration_support import alembic_run
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
 USER = "reserve-user"
 PRICES = {"firecrawl": 4.0, "monid": 0.001}
-
-
-@pytest_asyncio.fixture
-async def scratch():
-    admin = _uri("postgres")
-    # Per invocation, so runs at once (xdist, two worktrees on one server)
-    # never drop each other's database.
-    name = f"langalpha_metered_reserve_{uuid.uuid4().hex[:12]}"
-
-    async def _recreate(create: bool) -> None:
-        async with await psycopg.AsyncConnection.connect(admin, autocommit=True) as c:
-            await c.execute(f'DROP DATABASE IF EXISTS "{name}"')
-            if create:
-                await c.execute(f'CREATE DATABASE "{name}"')
-
-    await _recreate(create=True)
-    try:
-        with pytest.MonkeyPatch.context() as mp, tempfile.TemporaryDirectory() as tmp:
-            config = Path(tmp) / "agent_config.yaml"
-            config.write_text("{}\n")
-            mp.setenv("LANGALPHA_CONFIG_FILE", str(config))
-            yield _uri(name)
-    finally:
-        await _recreate(create=False)
 
 
 @pytest_asyncio.fixture
@@ -55,7 +28,7 @@ async def ledger(scratch, monkeypatch):
             yield conn
 
     monkeypatch.setattr(metered_vendor_calls, "get_db_connection", connect)
-    await _alembic(scratch, "upgrade", "head")
+    await alembic_run(scratch, "upgrade", "head")
     async with connect() as conn:
         await conn.execute(
             "INSERT INTO users (user_id, email) VALUES (%s, 'r@example.com')", (USER,)

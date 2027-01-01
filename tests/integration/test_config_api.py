@@ -15,7 +15,6 @@ Covers:
 
 from __future__ import annotations
 
-import os
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -24,10 +23,11 @@ from httpx import ASGITransport, AsyncClient
 
 from tests.conftest import create_test_app
 
-pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
-
-# Deterministic encryption key for pgcrypto
-_TEST_ENCRYPTION_KEY = "test-byok-encryption-key-32char!"
+pytestmark = [
+    pytest.mark.integration,
+    pytest.mark.asyncio,
+    pytest.mark.usefixtures("byok_key"),
+]
 
 _TEST_USER_ID = "test-user-integration-001"
 
@@ -35,13 +35,6 @@ _TEST_USER_ID = "test-user-integration-001"
 # ---------------------------------------------------------------------------
 # Fixtures
 # ---------------------------------------------------------------------------
-
-
-@pytest.fixture(autouse=True)
-def _mock_encryption_key():
-    """Provide a test encryption key for pgcrypto operations."""
-    with patch.dict(os.environ, {"BYOK_ENCRYPTION_KEY": _TEST_ENCRYPTION_KEY}):
-        yield
 
 
 @pytest_asyncio.fixture
@@ -330,41 +323,26 @@ class TestPreferencesIntegration:
         # column would be read by nothing and drift out of date silently.
         assert "preferred_model" not in (body.get("other_preference") or {})
 
-    async def test_set_reasoning_effort(self, users_client):
-        """reasoning_effort should persist in model_preference."""
+    @pytest.mark.parametrize(
+        ("key", "value"),
+        [
+            ("reasoning_effort", "high"),
+            ("preferred_background_model", "gpt-4o-mini"),
+            ("fallback_models", ["gpt-4o", "claude-haiku-4-5"]),
+        ],
+    )
+    async def test_other_preference_key_persists_in_model_preference(
+        self, users_client, key, value
+    ):
         resp = await users_client.put(
             "/api/v1/users/me/preferences",
-            json={"other_preference": {"reasoning_effort": "high"}},
+            json={"other_preference": {key: value}},
         )
         assert resp.status_code == 200
 
         resp = await users_client.get("/api/v1/users/me/preferences")
         model_pref = resp.json().get("model_preference") or {}
-        assert model_pref.get("reasoning_effort") == "high"
-
-    async def test_set_background_model(self, users_client):
-        """preferred_background_model should persist."""
-        resp = await users_client.put(
-            "/api/v1/users/me/preferences",
-            json={"other_preference": {"preferred_background_model": "gpt-4o-mini"}},
-        )
-        assert resp.status_code == 200
-
-        resp = await users_client.get("/api/v1/users/me/preferences")
-        model_pref = resp.json().get("model_preference") or {}
-        assert model_pref.get("preferred_background_model") == "gpt-4o-mini"
-
-    async def test_set_fallback_models(self, users_client):
-        """fallback_models list should persist."""
-        resp = await users_client.put(
-            "/api/v1/users/me/preferences",
-            json={"other_preference": {"fallback_models": ["gpt-4o", "claude-haiku-4-5"]}},
-        )
-        assert resp.status_code == 200
-
-        resp = await users_client.get("/api/v1/users/me/preferences")
-        model_pref = resp.json().get("model_preference") or {}
-        assert model_pref.get("fallback_models") == ["gpt-4o", "claude-haiku-4-5"]
+        assert model_pref.get(key) == value
 
     async def test_set_custom_providers_and_models(self, users_client):
         """Custom providers and models should persist in model_preference."""

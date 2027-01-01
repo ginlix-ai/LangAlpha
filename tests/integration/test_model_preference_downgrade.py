@@ -10,22 +10,17 @@ the fake carries data back.
 
 from __future__ import annotations
 
-import asyncio
 import json
 from datetime import datetime
-from pathlib import Path
 from typing import Any, NamedTuple
-from urllib.parse import urlparse, urlunparse
 
 import psycopg
 import pytest
 import pytest_asyncio
 
-pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
+from tests.integration.migration_support import alembic_run, scratch_database
 
-#: Its own database, because this test downgrades the schema and the shared one
-#: is session-scoped: every table the suite relies on would go with it.
-SCRATCH_DB = "langalpha_migration_roundtrip"
+pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
 #: The rows, keyed by what makes each one interesting. ``profiles`` and
 #: ``prompt_guidance`` are the settings 034 did not lift out of the old column,
@@ -50,30 +45,6 @@ class RoundTrip(NamedTuple):
     column: tuple[str, str]
 
 
-def _uri(dbname: str) -> str:
-    """The suite's own TEST_DB_* connection, pointed at another database."""
-    from tests.integration.conftest import _build_db_uri
-
-    parts = urlparse(_build_db_uri())
-    return urlunparse(parts._replace(path=f"/{dbname}"))
-
-
-async def _alembic(uri: str, action: str, revision: str) -> None:
-    """Run alembic to ``revision``. Threaded for the same reason the suite's
-    upgrade helper is: a migration calls ``asyncio.run`` internally."""
-    from alembic import command
-    from alembic.config import Config
-
-    root = Path(__file__).resolve().parent.parent.parent
-    cfg = Config(str(root / "alembic.ini"))
-    cfg.set_main_option("script_location", str(root / "migrations"))
-    cfg.set_main_option(
-        "sqlalchemy.url", uri.replace("postgresql://", "postgresql+psycopg://", 1)
-    )
-    run = command.upgrade if action == "upgrade" else command.downgrade
-    await asyncio.to_thread(run, cfg, revision)
-
-
 async def _rows(uri: str, columns: str) -> dict[str, Any]:
     async with await psycopg.AsyncConnection.connect(uri, autocommit=True) as conn:
         cur = await conn.execute(
@@ -87,17 +58,9 @@ async def _rows(uri: str, columns: str) -> dict[str, Any]:
 @pytest_asyncio.fixture(scope="module")
 async def round_trip() -> RoundTrip:
     """Seed at 034, roll back to 033, roll forward again; snapshot each stop."""
-    admin, uri = _uri("postgres"), _uri(SCRATCH_DB)
-
-    async def _recreate(create: bool) -> None:
-        async with await psycopg.AsyncConnection.connect(admin, autocommit=True) as c:
-            await c.execute(f'DROP DATABASE IF EXISTS "{SCRATCH_DB}"')
-            if create:
-                await c.execute(f'CREATE DATABASE "{SCRATCH_DB}"')
-
-    await _recreate(create=True)
-    try:
-        await _alembic(uri, "upgrade", "034")
+    # This downgrades the schema, which the suite's shared database cannot survive.
+    async with scratch_database() as uri:
+        await alembic_run(uri, "upgrade", "034")
 
         async with await psycopg.AsyncConnection.connect(uri, autocommit=True) as conn:
             for user_id, (model_pref, other_pref) in SEED.items():
@@ -112,10 +75,10 @@ async def round_trip() -> RoundTrip:
                 )
         seeded_at = await _rows(uri, "updated_at")
 
-        await _alembic(uri, "downgrade", "033")
+        await alembic_run(uri, "downgrade", "033")
         after_downgrade = await _rows(uri, "other_preference, updated_at")
 
-        await _alembic(uri, "upgrade", "034")
+        await alembic_run(uri, "upgrade", "034")
         after_reupgrade = await _rows(uri, "model_preference, other_preference")
 
         async with await psycopg.AsyncConnection.connect(uri, autocommit=True) as conn:
@@ -127,8 +90,6 @@ async def round_trip() -> RoundTrip:
             column = await cur.fetchone()
 
         yield RoundTrip(seeded_at, after_downgrade, after_reupgrade, column)
-    finally:
-        await _recreate(create=False)
 
 
 class TestDowngrade:

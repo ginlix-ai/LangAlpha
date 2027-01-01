@@ -7,60 +7,11 @@ unit tests (``tests/unit/core/sandbox/test_preview.py``).
 
 from __future__ import annotations
 
-from unittest.mock import patch
-
 import pytest
-import pytest_asyncio
 
 from harness.core.sandbox.runtime import SessionCommandResult
-from tests.integration.sandbox.conftest import _make_core_config
-from tests.integration.sandbox.memory_provider import MemoryProvider
-
-from .conftest import TEST_PROJECT, _make_workspace
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
-
-def _workspace_for(sandbox, *, status="running"):
-    return _make_workspace(
-        status=status,
-        computer_root_dir=sandbox.config.filesystem.working_directory,
-    )
-
-
-# ---------------------------------------------------------------------------
-# Fixtures
-# ---------------------------------------------------------------------------
-
-
-@pytest.fixture
-def sandbox_base_dir(tmp_path):
-    d = tmp_path / "sandboxes"
-    d.mkdir()
-    return str(d)
-
-
-@pytest_asyncio.fixture
-async def sandbox(sandbox_base_dir):
-    """Self-contained Sandbox backed by MemoryProvider."""
-    from harness.core.sandbox.sandbox import Sandbox
-
-    provider = MemoryProvider(base_dir=sandbox_base_dir)
-    config = _make_core_config(working_directory=sandbox_base_dir)
-    with patch(
-        "harness.core.sandbox.sandbox.create_provider",
-        return_value=provider,
-    ):
-        sb = Sandbox(config)
-        await sb.setup_sandbox_workspace(dir_name=TEST_PROJECT.dir_name)
-        actual_work_dir = await sb.runtime.fetch_working_dir()
-        sb.config.filesystem.working_directory = actual_work_dir
-        sb.config.filesystem.allowed_directories = [actual_work_dir, "/tmp"]
-        yield sb
-        try:
-            await sb.cleanup()
-        except Exception:
-            pass
-
 
 # ---------------------------------------------------------------------------
 # Sandbox method tests: Preview Server lifecycle

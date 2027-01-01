@@ -9,7 +9,7 @@ import uuid
 import psycopg
 import pytest
 
-from tests.integration.test_113_claude_code_no_api_key_migration import _alembic, scratch  # noqa: F401
+from tests.integration.migration_support import alembic_run
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
@@ -38,8 +38,8 @@ async def _all(uri: str, sql: str) -> dict:
         return dict(await (await conn.execute(sql)).fetchall())
 
 
-async def test_fast_mode_becomes_a_speed_and_comes_back(scratch):  # noqa: F811
-    await _alembic(scratch, "upgrade", "198")
+async def test_fast_mode_becomes_a_speed_and_comes_back(scratch):
+    await alembic_run(scratch, "upgrade", "198")
     workspace = uuid.uuid4()
     async with await psycopg.AsyncConnection.connect(scratch, autocommit=True) as conn:
         for user, (model, other, _) in PREFS.items():
@@ -60,7 +60,7 @@ async def test_fast_mode_becomes_a_speed_and_comes_back(scratch):  # noqa: F811
                 (uuid.uuid4(), workspace, index, str(fast), fast),
             )
 
-    await _alembic(scratch, "upgrade", "199")
+    await alembic_run(scratch, "upgrade", "199")
 
     assert await _all(scratch, "SELECT user_id, model_preference FROM user_preferences") == {
         user: after for user, (_, _, after) in PREFS.items()
@@ -77,7 +77,7 @@ async def test_fast_mode_becomes_a_speed_and_comes_back(scratch):  # noqa: F811
         await conn.execute(
             """UPDATE user_preferences SET model_preference = '{"speed": "flex"}' WHERE user_id = 'u-none'"""
         )
-    await _alembic(scratch, "downgrade", "198")
+    await alembic_run(scratch, "downgrade", "198")
 
     back = await _all(scratch, "SELECT user_id, model_preference FROM user_preferences")
     assert back["u-fast"] == PREFS["u-fast"][0]

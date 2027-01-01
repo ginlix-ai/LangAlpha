@@ -12,7 +12,6 @@ Requires a real Redis (``REDIS_URL``); no Postgres.
 from __future__ import annotations
 
 import asyncio
-import os
 import uuid
 from unittest.mock import AsyncMock
 
@@ -27,6 +26,7 @@ from src.server.dependencies.principal import CALL_HEADER, Principal, require_sc
 from src.server.services import cli_tokens, membership
 from src.server.services.cli_tokens import CliIdentity
 from src.server.services.livefs import cache, outcomes
+from tests.integration.conftest import connect_test_redis
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio(loop_scope="session")]
 
@@ -40,19 +40,7 @@ NEARLY_GONE = 1500
 
 @pytest_asyncio.fixture(loop_scope="session")
 async def redis(monkeypatch):
-    redis_url = os.getenv("REDIS_URL", "redis://localhost:6379/0")
-    if not redis_url.startswith("redis://"):
-        pytest.skip("REDIS_URL not set to a real Redis instance")
-
-    from src.utils.cache.redis_cache import RedisCacheClient
-
-    client = RedisCacheClient(url=redis_url, max_connections=10)
-    try:
-        await client.connect()
-    except Exception as exc:
-        pytest.skip(f"Redis is not reachable at REDIS_URL: {exc}")
-    if not client.enabled or not client.client:
-        pytest.skip("Redis client did not initialize")
+    client = await connect_test_redis()
     monkeypatch.setattr(cache, "get_cache_client", lambda: client)
     yield client.client
     await client.disconnect()

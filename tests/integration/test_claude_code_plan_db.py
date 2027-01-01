@@ -5,12 +5,10 @@ lock, and a replaced token's reports never land on the new one's."""
 from __future__ import annotations
 
 import asyncio
-from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 
 import pytest
 import pytest_asyncio
-from psycopg.rows import dict_row, tuple_row
 
 from src.llms.claude_code import PlanLimit, PlanReading
 
@@ -22,20 +20,11 @@ SONNET, OPUS = "claude-sonnet-5-6", "claude-opus-5-6"
 
 
 @pytest_asyncio.fixture
-async def user(seed_user, patched_get_db_connection, monkeypatch):
+async def user(seed_user, app_row_connection, monkeypatch):
     """The store gets tuple rows, as the app's pool hands them."""
     from src.server.database import claude_code_plan
 
-    @asynccontextmanager
-    async def _app_rows(conn=None):
-        async with patched_get_db_connection(conn) as owned:
-            owned.row_factory = tuple_row
-            try:
-                yield owned
-            finally:
-                owned.row_factory = dict_row
-
-    monkeypatch.setattr(claude_code_plan, "get_db_connection", _app_rows)
+    monkeypatch.setattr(claude_code_plan, "get_db_connection", app_row_connection)
     yield seed_user["user_id"]
 
 
