@@ -703,6 +703,13 @@ def _remeasured(quote: Optional[dict], symbol: str) -> Optional[dict]:
     ).model_dump(mode="json")}
 
 
+def _may_answer_later(raw: object) -> bool:
+    """Whether a fetch failed in a way that may pass: a vendor's 4xx, such as
+    a symbol the key's plan leaves out, comes back the same every time."""
+    status = getattr(raw, "status_code", None)
+    return isinstance(raw, BaseException) and (status is None or status in (408, 429) or status >= 500)
+
+
 @router.get(
     "/stocks/{symbol}/analyst-data",
     response_model=AnalystDataResponse,
@@ -740,16 +747,15 @@ async def get_analyst_data(
         # Price targets: via provider (works for FMP and yfinance)
         # Grades: FMP-only (per-analyst records); gracefully empty otherwise
         async def _fetch_grades() -> list:
+            from src.data_client.fmp.fmp_client import FMPClient
             try:
-                from src.data_client.fmp.fmp_client import FMPClient
                 fmp_client = FMPClient()
-                try:
-                    return await fmp_client.get_stock_grades(symbol_upper, limit=grade_limit)
-                finally:
-                    await fmp_client.close()
-            except Exception:
-                logger.warning("Failed to fetch grades for %s", symbol_upper, exc_info=True)
+            except ValueError:  # no FMP key: this deployment has no grades
                 return []
+            try:
+                return await fmp_client.get_stock_grades(symbol_upper, limit=grade_limit)
+            finally:
+                await fmp_client.close()
 
         price_targets_raw, grades_raw = await asyncio.gather(
             provider.financial.get_analyst_price_targets(symbol_upper),
@@ -779,13 +785,18 @@ async def get_analyst_data(
                     newGrade=g.get("newGrade"),
                     action=g.get("action"),
                 ))
+        elif isinstance(grades_raw, Exception):
+            logger.warning("Failed to fetch grades for %s: %s", symbol_upper, grades_raw)
 
         response = AnalystDataResponse(
             symbol=_requested(symbol),
             priceTargets=price_targets,
             grades=grades,
         )
-        await cache.set(cache_key, response.model_dump(), ttl=900)
+        # Every user reads this entry, so an answer an outage left short is kept
+        # only long enough to spare a provider that is down.
+        short = any(_may_answer_later(raw) for raw in (price_targets_raw, grades_raw))
+        await cache.set(cache_key, response.model_dump(), ttl=60 if short else 900)
         return response
 
     except HTTPException:
