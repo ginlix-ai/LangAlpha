@@ -21,7 +21,7 @@ from harness.core.claude_code_clis import CLIS_MAX, CliCount, CliQueue
 from harness.core.sandbox.providers._ssh_transport import SlotWaitTimeout
 from src.llms.claude_code import CliWait
 from src.utils.cache.slot_guard import SlotAdmission, acquire_slot_member, release_slot_member, renew_slot_member
-from src.utils.cache.redis_cache import get_cache_client
+from src.utils.cache.redis_cache import raw_cache_client as _redis
 
 from .hosted import computer_clis
 
@@ -50,11 +50,6 @@ _held: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, dict[str, _Held]] = 
 
 def slots_key(computer_id: str) -> str:
     return f"claude_code:cli_slots:{computer_id}"
-
-
-def _redis() -> Any | None:
-    cache = get_cache_client()
-    return cache.client if cache.enabled and cache.client else None
 
 
 class _WaitNotice:

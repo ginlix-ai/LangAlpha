@@ -15,6 +15,7 @@ from typing import Any, Iterable
 
 from src.llms.model_spec import wire_api
 from src.server.services.oauth_providers import SUBSCRIPTIONS
+from src.utils.cache.redis_cache import raw_cache_client as _redis
 
 from .catalog import GatewayCatalog, fetch_section
 from .matching import ModelsResult, build_result, filter_others, match_endpoint_models
@@ -135,13 +136,6 @@ async def _resolve_credential(user_id: str, provider: str, mc) -> Credential:
 
 def available_models_key(user_id: str) -> str:
     return f"provider_models:{user_id}"
-
-
-def _redis():
-    from src.utils.cache.redis_cache import get_cache_client
-
-    cache = get_cache_client()
-    return cache.client if cache.enabled and cache.client else None
 
 
 async def _cache_read(user_id: str, provider: str, fingerprint: str) -> dict | None:

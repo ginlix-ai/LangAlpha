@@ -26,6 +26,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from src.server.database.shared_workspaces import is_holder
+from src.utils.cache.redis_cache import raw_cache_client as _memo
 
 if TYPE_CHECKING:
     from harness.config.core import MCPAudience, MCPServerConfig
@@ -46,14 +47,6 @@ class Withheld:
 
 def _memo_key(word: str, user_id: str) -> str:
     return f"mcp_audience:unknown:{word}:{user_id}"
-
-
-def _memo():
-    """The Redis client the unknown answers are kept in, or None without one."""
-    from src.utils.cache.redis_cache import get_cache_client
-
-    cache = get_cache_client()
-    return cache.client if cache.enabled and cache.client else None
 
 
 async def _known_unknown(word: str, user_id: str) -> bool:

@@ -219,7 +219,7 @@ async def test_only_the_settle_that_ends_the_command_ends_its_progress(finalized
     with (
         patch.object(s.cr_db, "finalize", new=AsyncMock(return_value=ended)),
         patch.object(s, "end_job", new=AsyncMock()) as end_job,
-        patch.object(s, "_nudge_hook_drainer"),
+        patch.object(s, "nudge"),
     ):
         out = await s.settle(row, Outcome("failed", "lost", up=False), s.GONE, None, None)
     assert out == ended

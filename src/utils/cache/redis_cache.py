@@ -926,6 +926,13 @@ def get_cache_client() -> RedisCacheClient:
     return _cache_client
 
 
+def raw_cache_client() -> Any | None:
+    """The cache's own Redis client, or None while the cache is off or not
+    connected."""
+    cache = get_cache_client()
+    return cache.client if cache.enabled and cache.client else None
+
+
 def peek_cache_pool() -> Optional[ConnectionPool]:
     """The cache pool if one exists, without building it (metrics callbacks)."""
     return _cache_client.pool if _cache_client is not None else None

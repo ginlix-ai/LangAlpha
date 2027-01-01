@@ -16,6 +16,7 @@ import re
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Mapping, Sequence
 
+from src.tools.wakeups.describe import quoted_line
 from src.utils.durations import format_duration
 
 if TYPE_CHECKING:
@@ -46,13 +47,6 @@ def killed_by(exit_code: int | None) -> str | None:
     return _SIGNALS.get(number, f"signal {number}")
 
 
-def _one_line(text: str) -> str:
-    """Text the agent or the user wrote, fit to sit inside a ``<system>``
-    block: one line, no angle brackets to close it early."""
-    kept = "".join(c for c in text if c not in "<>" and (c.isprintable() or c.isspace()))
-    return " ".join(kept.split())
-
-
 def command_report(row: Mapping[str, Any]) -> "CommandReport":
     """What the turn's caption shows of the command, read off its row."""
     from src.server.models.chat import CommandReport
@@ -75,7 +69,7 @@ def wakeups_line(wakeups: Sequence[Mapping[str, Any]]) -> str | None:
     for w in wakeups:
         if not w.get("short_id"):
             continue
-        label = _one_line(str(w.get("label") or ""))
+        label = quoted_line(str(w.get("label") or ""))
         named.append(f"{w['short_id']} ({label})" if label else str(w["short_id"]))
     if not named:
         return None
@@ -103,7 +97,7 @@ def command_report_message(
     command's result is a placeholder, so this is where the agent learns it."""
     code_run = row.get("tool") == "ExecuteCode"
     noun = "code run" if code_run else "command"
-    description = _one_line(str(row.get("description") or ""))
+    description = quoted_line(str(row.get("description") or ""))
     head = f"Background {noun} {row['command_id']}" + (
         f" ({description})" if description else ""
     )

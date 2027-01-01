@@ -36,7 +36,7 @@ from typing import Any
 
 from src.server.auth import computer_token_core as core
 from src.server.database import computer_cli_tokens as db
-from src.utils.cache.redis_cache import get_cache_client
+from src.utils.cache.redis_cache import raw_cache_client as _client
 from src.server.database.shared_workspaces import is_holder
 
 logger = logging.getLogger(__name__)
@@ -71,11 +71,6 @@ DRIVE_HOLDER_SCOPES: tuple[str, ...] = ("drive:read", "drive:write")
 #: The same computer while bots live in its workspace: its Drive, and the
 #: group chats its bots are called in.
 BOT_HOLDER_SCOPES: tuple[str, ...] = (*DRIVE_HOLDER_SCOPES, GROUPS_READ)
-
-
-def _client() -> Any:
-    cache = get_cache_client()
-    return cache.client if cache.enabled and cache.client else None
 
 
 KIND = core.Kind(

@@ -32,6 +32,7 @@ from typing import Any, Mapping, Optional
 from src.server.database.computer import get_computer
 from src.server.database.workspace import get_live_workspace_ids_for_computer
 from src.server.models.computer import ComputerStatus
+from src.utils.cache.redis_cache import raw_cache_client as _redis
 
 logger = logging.getLogger(__name__)
 
@@ -119,13 +120,6 @@ async def take_owed() -> None:
                 _schedule(computer_id)
     except Exception as e:  # noqa: BLE001
         logger.warning(f"{_LOG} owed mirrors not read ({type(e).__name__}: {e})")
-
-
-def _redis() -> Optional[Any]:
-    from src.utils.cache.redis_cache import get_cache_client
-
-    cache = get_cache_client()
-    return cache.client if cache.enabled and cache.client else None
 
 
 def _schedule(computer_id: str) -> None:

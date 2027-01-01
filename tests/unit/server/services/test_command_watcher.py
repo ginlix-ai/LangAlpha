@@ -274,7 +274,7 @@ class _Harness:
                 "thread_coverage",
                 new=AsyncMock(side_effect=lambda threads: self.fresh_coverage),
             ),
-            patch.object(settle, "_nudge_hook_drainer", new=lambda: calls.nudge()),
+            patch.object(settle, "nudge", new=lambda: calls.nudge()),
             patch.object(settle, "mirror_after_end", new=self.mirror),
         ]
         for p in self._patches:
