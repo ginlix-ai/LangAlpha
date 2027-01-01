@@ -108,12 +108,14 @@ async def test_where_every_pack_runs_the_claim_excludes_only_what_it_is_asked_to
     assert excluded == [[], []]
 
 
-def test_a_waiting_alert_blocks_no_later_job_in_either_claim_phase():
-    import inspect
+@pytest.mark.asyncio
+async def test_a_waiting_alert_blocks_no_later_job_in_either_claim_phase(
+    mock_db_connection, mock_cursor
+):
+    await outbox.claim_outbox_jobs(limit=3)
 
-    source = _flat(inspect.getsource(outbox.claim_outbox_jobs))
-    blocker = '(p.status = \'pending\' AND NOT {waiting_alert_sql("p")})'
-    assert source.count(blocker) == 2
+    blocker = _flat(f"(p.status = 'pending' AND NOT {outbox.waiting_alert_sql('p')})")
+    assert [s.count(blocker) for s in _statements(mock_cursor)] == [1, 1]
 
 
 @pytest.mark.asyncio
