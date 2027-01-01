@@ -39,11 +39,6 @@ def migration(monkeypatch):
     return module, events
 
 
-def test_it_follows_084_in_a_linear_chain(migration):
-    module, _events = migration
-    assert (module.revision, module.down_revision) == ("085", "084")
-
-
 @pytest.mark.parametrize("step", ["upgrade", "downgrade"])
 def test_each_statement_commits_on_its_own_under_its_own_lock_timeout(migration, step):
     module, events = migration

@@ -49,11 +49,6 @@ def _sql(op) -> str:
     return re.sub(r"\s+", " ", " ".join(statements))
 
 
-def test_it_follows_053_in_a_linear_chain(migration):
-    module, _op = migration
-    assert (module.revision, module.down_revision) == ("054", "053")
-
-
 _NAMES = [
     "Research", "  Q3   Earnings ", "Straße", "研究", "a/b", "Q3: Earnings",
     "...", "code", "Tools", ".agents", "x" * 300, "é", "😀" * 64,

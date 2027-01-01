@@ -112,9 +112,6 @@ class _CmPatch:
     def stop(self):
         return self.__exit__(None, None, None)
 
-    def copy(self):
-        return _CmPatch(self._name, self.new, dict(self._kwargs))
-
     def __call__(self, func):
         if hasattr(func, "patchings"):
             func.patchings.append(self)
