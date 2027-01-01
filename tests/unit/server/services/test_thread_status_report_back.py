@@ -180,7 +180,6 @@ async def test_report_back_status_redis_error_returns_unknown_not_false():
         resp = await status.read_report_back_status("cos-err", OWNER)
 
     assert resp["pending_report_back"] is None
-    assert resp["pending_report_back"] is not False
     assert resp["report_back_run_id"] is None
     assert resp["recent_report_back_run_ids"] == []  # never omitted, [] on failure
     assert resp["owed_threads"] is None
@@ -319,40 +318,14 @@ def _live_patches(cache: _FakeCache, row: dict) -> list:
     concurrent START into status='running' with run_id=None)."""
     from src.server.database.runs import lifecycle as tl_db
 
-    manager = MagicMock()
     return [
-        patch(
-            "src.server.services.subagent_liveness.get_active_task_ids",
-            new=AsyncMock(return_value=[]),
-        ),
-        patch.object(
-            thread_status, "get_checkpoint_tuple", AsyncMock(return_value=None)
-        ),
+        *_patches(cache, latest_turn=3),
         patch.object(
             tl_db,
             "get_active_run",
             AsyncMock(side_effect=AssertionError("split read — must not be called")),
         ),
         patch.object(tl_db, "get_latest_attempt", AsyncMock(return_value=row)),
-        patch(
-            "src.server.services.runs.executor.LocalRunExecutor.get_instance",
-            return_value=manager,
-        ),
-        patch(
-            "src.server.database.conversation.get_thread_by_id",
-            AsyncMock(return_value=None),
-        ),
-        patch(
-            "src.server.database.conversation.get_latest_turn_index",
-            AsyncMock(return_value=3),
-        ),
-        patch(
-            "src.server.database.conversation.usage.get_thread_token_totals",
-            AsyncMock(return_value=None),
-        ),
-        patch(
-            "src.utils.cache.redis_cache.get_cache_client", return_value=cache
-        ),
     ]
 
 
