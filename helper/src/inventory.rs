@@ -193,10 +193,6 @@ async fn inspect(name: &'static str, arg: &str) -> Program {
 }
 
 pub async fn report() -> anyhow::Result<String> {
-    Ok(snapshot().await?.to_string())
-}
-
-pub async fn snapshot() -> anyhow::Result<serde_json::Value> {
     // Dropping the control request must cancel the child processes too.
     let mut checks = tokio::task::JoinSet::new();
     for &(name, arg) in PROGRAMS {
@@ -215,5 +211,6 @@ pub async fn snapshot() -> anyhow::Result<serde_json::Value> {
         "helper_version": env!("CARGO_PKG_VERSION"),
         "apt": apt,
         "programs": programs,
-    }))
+    })
+    .to_string())
 }

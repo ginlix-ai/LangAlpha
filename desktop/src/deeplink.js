@@ -54,13 +54,8 @@ function fromArgv(argv) {
  * treated as query, and the route is fixed.
  */
 function toAppUrl(raw, currentUrl) {
-  let parsed
-  try {
-    parsed = new URL(raw)
-  } catch {
-    return null
-  }
-  if (parsed.protocol !== `${SCHEME}:`) return null
+  const parsed = parseOurs(raw)
+  if (!parsed) return null
 
   // Stay on whichever of our apps the window is already showing, so a link
   // clicked mid-onboarding does not throw the user back to the app root.

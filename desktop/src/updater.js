@@ -250,18 +250,38 @@ async function promptNatively(win) {
 async function promptReady(updaterInstance, win, version) {
   if (promptedFor === version) return
   promptedFor = version
-  const { response } = await dialog.showMessageBox(win, {
-    type: 'info',
-    buttons: [t('update.later'), t('update.restartNow')],
-    defaultId: 0,
-    title: t('update.readyTitle'),
-    message: t('update.ready', { version }),
-    // Automatic updates turned off while it downloaded keep it from installing on quit.
-    detail: installsOnQuit()
-      ? t('update.readyOnQuit')
-      : t('update.readyOnRestart'),
-  })
-  if (response === 1) await restartToInstall(updaterInstance, hooks.beforeInstall)
+  await offerRestart(updaterInstance, win, t('update.readyTitle'))
+}
+
+// The restart offer on screen, its window and the version it names, so a manual
+// check and the prompt at download ask once between them.
+let offering = null
+
+/** Offers the restart into the downloaded update, unless this window already does. */
+async function offerRestart(updaterInstance, win, title) {
+  const { version } = update
+  if (offering && offering.win === win && offering.version === version) return
+  const offer = { win, version }
+  offering = offer
+  try {
+    const { response } = await dialog.showMessageBox(win, {
+      type: 'info',
+      buttons: [t('update.later'), t('update.restartNow')],
+      defaultId: 0,
+      title,
+      message: t('update.ready', { version }),
+      // Turning automatic updates off keeps an update downloaded before then
+      // from installing on quit, so only a restart installs it.
+      detail: installsOnQuit()
+        ? t('update.readyOnQuit')
+        : t('update.readyOnRestart'),
+    })
+    // A channel picked while the dialog was open takes the update back.
+    if (response !== 1 || update.status !== 'ready' || update.version !== version) return
+    await restartToInstall(updaterInstance, hooks.beforeInstall)
+  } finally {
+    if (offering === offer) offering = null
+  }
 }
 
 /**
@@ -656,23 +676,10 @@ async function checkManually(win) {
       // for a version the user never saw, and the timer would never raise it
       // again.
       if (await announce(version, win)) store.set('updateNotifiedVersion', version)
-    } else if (update.status === 'ready' && (update.version === version || !automatic())) {
-      // With automatic updates off, a downloaded update stays offered until
-      // the restart into it, as the timed check keeps it; a newer one is
-      // offered after that.
-      const { response } = await dialog.showMessageBox(win, {
-        type: 'info',
-        buttons: [t('update.later'), t('update.restartNow')],
-        defaultId: 0,
-        title: t('update.title'),
-        message: t('update.ready', { version: update.version }),
-        // Turning automatic updates off keeps an update downloaded before then
-        // from installing on quit, so only a restart installs it.
-        detail: installsOnQuit()
-          ? t('update.readyOnQuit')
-          : t('update.readyOnRestart'),
-      })
-      if (response === 1) await restartToInstall(updaterInstance, hooks.beforeInstall)
+    } else if (update.status === 'ready') {
+      // A downloaded update stays offered until the restart into it, as the
+      // timed check keeps it: nothing newer downloads before then.
+      await offerRestart(updaterInstance, win, t('update.title'))
     } else if (!automatic() && update.status !== 'downloading') {
       setUpdate({ status: 'available', version })
       if (await offerDownload(version, win)) store.set('updateNotifiedVersion', version)

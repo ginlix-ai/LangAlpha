@@ -27,15 +27,15 @@ const items = [
   item("fresh"),
 ];
 
-/** Answer by "METHOD pathname", keeping the last body as bytes. */
-function serve(routes: Record<string, (body: Uint8Array | undefined, headers: Headers) => Response>) {
+/** Answers by "METHOD pathname", and returns the requests seen. */
+function serve(routes: Record<string, () => Response>) {
   const seen: string[] = [];
   fetchMock.mockImplementation(async (url: URL, init: RequestInit) => {
     const key = `${init?.method ?? "GET"} ${new URL(String(url)).pathname}`;
     seen.push(key);
     const h = routes[key];
     if (!h) throw new Error(`unexpected request ${key}`);
-    return h(init?.body as Uint8Array | undefined, new Headers(init?.headers));
+    return h();
   });
   return seen;
 }

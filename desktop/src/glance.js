@@ -170,7 +170,6 @@ function createGlance({ traits, settings, commands, lifecycle, store, host, time
     return alive(main) && isWatching({ focused: main.isFocused(), url: main.webContents.getURL(), id })
   }
 
-  /** The menu bar page's methods, which answer that page and nobody else. */
   /** A machine back from sleep or a locked screen gets a fresh menu bar page. */
   function watchPower() {
     const fresh = () => menubar.reloadIfHidden()
@@ -178,6 +177,7 @@ function createGlance({ traits, settings, commands, lifecycle, store, host, time
     powerMonitor.on('unlock-screen', fresh)
   }
 
+  /** The menu bar page's methods, which answer that page and nobody else. */
   function registerIpc() {
     const ipc = gatedIpc((event) => {
       const admitted = Boolean(appSenderWindow(event, { accepts: menubar.isMenubar }))

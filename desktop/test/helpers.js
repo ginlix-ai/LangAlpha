@@ -764,6 +764,17 @@ function tempDir(prefix) {
   return dir
 }
 
+/** Runs `fn` while `process.platform` reads `platform`, as the updater reads it per event and download. */
+function onPlatform(platform, fn) {
+  const real = Object.getOwnPropertyDescriptor(process, 'platform')
+  Object.defineProperty(process, 'platform', { value: platform })
+  try {
+    return fn()
+  } finally {
+    Object.defineProperty(process, 'platform', real)
+  }
+}
+
 function cleanup() {
   for (const oauth of SHELLS.splice(0)) oauth.stopCallbackServer()
   for (const host of HOSTS.splice(0)) host?.stop()
@@ -775,7 +786,7 @@ function cleanup() {
 }
 
 module.exports = {
-  loadShell, loadEntryWith, loadPreload, rendererBus, cleanup, opened, copied, electronStub, setOnline, setSaveDialog, tempDir,
+  loadShell, loadEntryWith, loadPreload, rendererBus, cleanup, opened, copied, electronStub, setOnline, setSaveDialog, tempDir, onPlatform,
   emitApp, windows, focusOrder, signedIn, openUrl, isAccount, navigateFrom, quietly,
   loginItems, resetLoginItems, messageBoxes, setMessageBox, ipcHandlers, ipcListeners, quits, trays, display,
   logged, from, closeEvent, sweep, menubarWindow, readyShell, fakeTimers, appMenuItem, findMenuItem,

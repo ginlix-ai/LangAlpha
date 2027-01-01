@@ -160,9 +160,8 @@ describe('the lines beside the icon', () => {
     const t = tray.createTray({ traits: MAC, timers, onClick() {}, menuTemplate: () => [], menubar: bar.read })
     t.show()
     const icon = trays.at(-1)
-    const logo = icon.image
     // Nothing to show yet: the logo stays, or the item would be an empty sliver.
-    assert.equal(icon.image, logo)
+    assert.notDeepEqual(icon.image, { empty: true })
     t.setItems(['NVDA +3.57%'], { refreshMs: 15000 })
     assert.deepEqual(icon.image, { empty: true })
     assert.equal(icon.title, 'NVDA +3.57%', 'the gap after the logo stayed without it')

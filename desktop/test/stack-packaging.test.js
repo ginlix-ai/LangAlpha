@@ -60,7 +60,8 @@ describe('packaging the backend', () => {
   })
 
   test('native code is told apart by its bytes', async () => {
-    const { nativeKind } = await load()
+    const { readNative } = await import(path.join(__dirname, '..', 'scripts', 'native-files.mjs'))
+    const nativeKind = (file) => readNative(file)?.format ?? null
     const dir = tempRoot()
     const write = (name, bytes) => {
       const file = path.join(dir, name)

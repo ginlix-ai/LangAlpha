@@ -635,10 +635,6 @@ async function wireGate(t, host) {
   return { port, rawSocket: () => rawSocket(port, sockets) }
 }
 
-const until = async (check) => {
-  for (let i = 0; i < 400 && !check(); i += 1) await new Promise((r) => setTimeout(r, 5))
-}
-
 describe('on the wire', () => {
   test('a large reply goes out in frames no client refuses for their size', async (t) => {
     const host = fakeHost()
@@ -647,14 +643,14 @@ describe('on the wire', () => {
     const socket = await wire.rawSocket()
     const got = frames(socket)
     socket.write(clientFrame(JSON.stringify({ id: 1, method: 'Target.attachToTarget', params: { targetId: a, flatten: true } })))
-    await until(() => got.some((f) => f.payload.includes('"id":1')))
+    await eventually(() => got.some((f) => f.payload.includes('"id":1')))
     // Distinct throughout, so a frame repeated or dropped shows in the text, not only its length.
     const data = Array.from({ length: (3 * FRAME_CHUNK) / 4 }, (_, i) => i.toString(36).padStart(4, '0')).join('')
     host.dbgOf(a).answer = () => ({ data })
     const sessionId = JSON.parse(got.find((f) => f.payload.includes('"id":1')).payload).result.sessionId
     got.length = 0
     socket.write(clientFrame(JSON.stringify({ id: 2, method: 'Page.captureScreenshot', sessionId })))
-    await until(() => got.at(-1)?.fin)
+    await eventually(() => got.at(-1)?.fin)
     assert.ok(got.length > 3, `${got.length} frames`)
     assert.ok(got.every((f) => f.length <= FRAME_CHUNK))
     assert.equal(got[0].opcode, 0x1)
@@ -667,7 +663,7 @@ describe('on the wire', () => {
     const socket = await wire.rawSocket()
     const got = frames(socket)
     socket.write(clientFrame('{}', { mask: false }))
-    await until(() => got.some((f) => f.opcode === 0x8))
+    await eventually(() => got.some((f) => f.opcode === 0x8))
     const close = got.find((f) => f.opcode === 0x8)
     assert.ok(close, 'no close frame')
     assert.equal(close.payload.readUInt16BE(0), 1002)

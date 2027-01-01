@@ -1108,7 +1108,7 @@ describe('the launch agent each edition packages', () => {
   for (const edition of ['saas', 'oss']) {
     test(`the ${edition} plist is the one its app asks macOS about, naming the folder its app reads`, async () => {
       const { launchAgentPlist, HELPER_BINARY } = await scripts('launch-agent.mjs')
-      const { macHelperConfigLines } = await scripts('helper-bundle.mjs')
+      const { helperExtraFiles } = await scripts('helper-bundle.mjs')
       const { config, remoteControl } = loadShell({ edition })
       const plist = launchAgentPlist({ label: config.helperLabel, productName: config.appName })
       const values = valuesOf(plist)
@@ -1131,7 +1131,7 @@ describe('the launch agent each edition packages', () => {
 
       // Into `Contents/`: the binary where BundleProgram resolves it, the plist
       // where SMAppService looks for the name the app asks about.
-      const lines = macHelperConfigLines({ label: config.helperLabel, source: '/s', plist: '/p', signer: '/x' })
+      const lines = helperExtraFiles({ label: config.helperLabel, source: '/s', plist: '/p' })
       const to = lines.filter((line) => line.trimStart().startsWith('to:')).map((line) => JSON.parse(line.split('to: ')[1]))
       assert.deepEqual(to.map((rel) => `Contents/${rel}`), [
         values.BundleProgram, `Contents/Library/LaunchAgents/${remoteControl.SERVICE_NAME}`,
@@ -1146,16 +1146,13 @@ describe('the launch agent each edition packages', () => {
     })
   }
 
-  test('the mac block carries the signer and both files, every path quoted', async () => {
-    const { macHelperConfigLines } = await scripts('helper-bundle.mjs')
-    assert.deepEqual(macHelperConfigLines({
+  test('the mac block carries both files, every path quoted', async () => {
+    const { helperExtraFiles } = await scripts('helper-bundle.mjs')
+    assert.deepEqual(helperExtraFiles({
       label: 'ai.example.helper',
       source: '/build # 2/langalpha-helper',
       plist: '/dist/launch-agent/ai.example.helper.plist',
-      signer: '/desktop/scripts/sign-mac.mjs',
     }), [
-      'mac:',
-      '  sign: "/desktop/scripts/sign-mac.mjs"',
       '  extraFiles:',
       '    - from: "/build # 2/langalpha-helper"',
       '      to: "MacOS/langalpha-helper"',

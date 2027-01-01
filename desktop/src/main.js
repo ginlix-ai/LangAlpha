@@ -618,6 +618,10 @@ function openDeepLink(win, raw, base) {
   return true
 }
 
+// The main window's page while it shows the console in a frame of its own
+// Settings (`shell:console-framed`). Forgotten at every load of the page.
+const framesConsole = new WeakSet()
+
 /**
  * A return from the browser, already mapped onto a console page: an
  * integration login or install landing on the console's callback page, or a
@@ -637,10 +641,6 @@ function openDeepLink(win, raw, base) {
  * Restored as well as raised: the window may have been minimized while the
  * browser had the user, and show() does not bring a minimized window back.
  */
-// The main window's page while it shows the console in a frame of its own
-// Settings (`shell:console-framed`). Forgotten at every load of the page.
-const framesConsole = new WeakSet()
-
 function openConsoleReturn(url) {
   // Sent out from the app's own frame of the console: back to that frame,
   // where the page that sent it is, rather than to a console window.

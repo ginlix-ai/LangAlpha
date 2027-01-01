@@ -122,16 +122,6 @@ function isServerError(status) {
 }
 
 /**
- * A URL fit to be shown and logged.
- *
- * The failing target is often a callback: a magic link or an OAuth redirect
- * carries its one-time credential in the query string, and this page is reached
- * precisely when that load did not work. Printed whole it goes into the console,
- * into any screenshot the user sends to support, and onto the screen behind
- * them. Retry does not read this — it uses the full URL held in the window's
- * record — so nothing needs the parameters except the eye.
- */
-/**
  * `portal` is supplied by the caller rather than measured here so this stays a
  * pure function of its inputs; the probe that produces it lives in `captive`.
  */

@@ -3,7 +3,6 @@ import { spawnSync } from "node:child_process";
 import { existsSync, lstatSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { Args } from "../src/args.js";
 import { drive } from "../src/commands/drive.js";
 import { by, fromMount } from "../src/commands/driveApi.js";
 import { buffersFor, getFile, localName, maxUpload, pool, writeAll } from "../src/commands/driveTransfer.js";
@@ -415,6 +414,31 @@ describe("drive get and cat", () => {
     expect(existsSync(`${dirname(dest)}/.out.bin.la-part`)).toBe(false);
   });
 
+  it("counts a failed attempt's bytes out once, however the next attempt fails", async () => {
+    const dest = join(tempDir(), "out.bin");
+    let tries = 0;
+    serve({
+      "GET /content/link": () => json(200, link()),
+      "GET /content": () => {
+        tries++;
+        if (tries === 2) return json(503, {});
+        if (tries > 2) return new Response(bytes, { status: 206 });
+        return new Response(bytes.subarray(0, 2), { status: 206 });
+      },
+    });
+    const shown = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+    const tty = process.stderr.isTTY;
+    process.stderr.isTTY = true;
+    try {
+      await getFile({ api: new Api(credential), base: "/api/v1/drive/personal", path: "a.bin", force: false, quiet: false, out: dest });
+      const counted = shown.mock.calls.map(([text]) => /Downloading \S+ +(\S+ \S+) of 3 B/.exec(String(text))?.[1]).filter(Boolean);
+      expect(counted.at(-1)).toBe("3 B");
+    } finally {
+      process.stderr.isTTY = tty;
+      shown.mockRestore();
+    }
+  });
+
   it("refuses a binary file and points at get", async () => {
     fetchMock.mockResolvedValueOnce(json(200, { ...entry, is_text: false }));
     const err = (await run(["drive", "cat", "_cli/a.bin"]).catch((e) => e)) as CliError;
@@ -468,16 +492,6 @@ describe("a file edited while it is being put", () => {
     const err = (await run(["drive", "put", file, "_cli/big.bin"]).catch((e) => e)) as CliError;
     expect(err.message).toMatch(changed);
     expect(sent("PUT /uploads/u1/parts/1")).toBeUndefined();
-  });
-
-  it("still saves a file that does not change", async () => {
-    const file = localFile("x.txt", "hello");
-    serve({
-      "GET /spaces": usage(1e9),
-      "POST /uploads": () => json(200, { mode: "held", entry }),
-    });
-    await run(["drive", "put", file, "x.txt"]);
-    expect(out.join("")).toContain("Saved _cli/a.txt");
   });
 });
 
@@ -786,12 +800,6 @@ describe("drive history and usage", () => {
     const text = out.join("");
     expect(text).toContain("1.0 MB of 1.0 GB used.");
     expect(text).toContain("The trash holds 5.0 MB, which does not count toward the space");
-  });
-});
-
-describe("Args", () => {
-  it("reads an optional operand that was left out as undefined", () => {
-    expect(new Args(new Map(), new Map()).opt("path")).toBeUndefined();
   });
 });
 

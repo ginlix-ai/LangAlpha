@@ -170,6 +170,8 @@ contextBridge.exposeInMainWorld('langalphaDesktop', {
    */
   cancelMcpOAuth: (flowId) => ipcRenderer.invoke('shell:mcp-oauth-cancel', flowId),
 
+  finder: (request) => ipcRenderer.invoke('shell:finder', request),
+
   /**
    * Remote control of this Mac (Preview): a helper the bundle carries that lets
    * the agent use this Mac as an SSH computer, run by macOS whether or not the
@@ -179,7 +181,6 @@ contextBridge.exposeInMainWorld('langalphaDesktop', {
    * null. On Windows it is `supported` only to a page that asks with `{ pc: true }`:
    * the server's own page can be older than this shell, and would call the PC a Mac.
    */
-  finder: (request) => ipcRenderer.invoke('shell:finder', request),
   getRemoteControl: (options) => ipcRenderer.invoke('shell:remote-control-status', options),
 
   /**

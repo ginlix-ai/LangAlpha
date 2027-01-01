@@ -749,8 +749,8 @@ export async function getFile(o: GetOptions): Promise<{ path: string; output: st
       const range = async (i: number) => {
         const start = i * chunk;
         const end = Math.min(size, start + chunk) - 1;
-        let mine = 0;
         for (let attempt = 1; ; attempt++) {
+          let at = start;
           // A signed address works for five minutes; a long download asks again.
           if (link.signed && Date.now() - linkedAt > 200_000) await refresh();
           try {
@@ -769,8 +769,6 @@ export async function getFile(o: GetOptions): Promise<{ path: string; output: st
               );
             }
             const reader = res.body.getReader();
-            let at = start;
-            mine = 0;
             try {
               for (let piece = await reader.read(); !piece.done; piece = await reader.read()) {
                 const bytes = piece.value;
@@ -778,7 +776,6 @@ export async function getFile(o: GetOptions): Promise<{ path: string; output: st
                 await writeAll(fh, bytes, at);
                 at += bytes.length;
                 got += bytes.length;
-                mine += bytes.length;
                 progress.update(got, `ranges ${state!.done.length}/${count}`);
               }
             } finally {
@@ -788,7 +785,7 @@ export async function getFile(o: GetOptions): Promise<{ path: string; output: st
             if (at !== end + 1) throw new CliError("The download ended early");
             return;
           } catch (e) {
-            got -= mine;
+            got -= at - start;
             if (attempt >= ATTEMPTS) throw e;
             await sleep(1000 * attempt);
           }

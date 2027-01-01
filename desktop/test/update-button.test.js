@@ -13,6 +13,7 @@ const helpers = require('./helpers')
 
 const SRC = path.join(__dirname, '..', 'src')
 const { app, BrowserWindow } = helpers.electronStub
+const { onPlatform } = helpers
 const APP = 'http://localhost:5173'
 
 function fakeUpdater() {
@@ -28,17 +29,6 @@ function fakeUpdater() {
     async checkForUpdates() { return { isUpdateAvailable: false, updateInfo: { version: '0.4.0' } } },
     async downloadUpdate() { this.downloads += 1 },
     quitAndInstall() { this.installs += 1 },
-  }
-}
-
-/** Runs `fn` while `process.platform` reads `platform`, as the updater reads it per download. */
-function onPlatform(platform, fn) {
-  const real = Object.getOwnPropertyDescriptor(process, 'platform')
-  Object.defineProperty(process, 'platform', { value: platform })
-  try {
-    return fn()
-  } finally {
-    Object.defineProperty(process, 'platform', real)
   }
 }
 
@@ -377,6 +367,16 @@ describe('update button', () => {
     assert.equal(fake.autoDownload, false)
   })
 
+  test('Check for Updates offers the restart into a ready update when a newer one is out, as nothing newer downloads before it', async () => {
+    const { win, ask } = start()
+    ask()
+    onPlatform('linux', () => fake.emit('update-downloaded', { version: '0.4.1' }))
+    fake.checkForUpdates = async () => ({ isUpdateAvailable: true, updateInfo: { version: '0.4.2' } })
+    await updater.checkManually(win)
+    assert.match(helpers.messageBoxes.at(-1)[1].message, /0\.4\.1 is ready to install/)
+    assert.equal(fake.downloads, 0)
+  })
+
   test('a failed download is offered again as what the next download fetches', async () => {
     const { ask, install, last } = start({ automatic: false })
     ask()
@@ -475,5 +475,54 @@ describe('update button', () => {
     await updater.checkManually(win)
     assert.deepEqual([last().status, last().version], ['ready', '0.4.1'])
     assert.match(helpers.messageBoxes.at(-1)[1].message, /0\.4\.1 is ready to install/)
+  })
+
+  /** Holds each native dialog open until `answers` gives it one. */
+  function holdDialogs(t) {
+    const { dialog } = helpers.electronStub
+    const real = dialog.showMessageBox
+    t.after(() => { dialog.showMessageBox = real })
+    const answers = []
+    dialog.showMessageBox = (...args) => {
+      helpers.messageBoxes.push(args)
+      return new Promise((resolve) => { answers.push((response) => resolve({ response })) })
+    }
+    return answers
+  }
+
+  test('Restart Now in an offer a channel pick took back installs nothing', async (t) => {
+    const answers = holdDialogs(t)
+    const { win, ask } = start()
+    ask()
+    onPlatform('linux', () => fake.emit('update-downloaded', { version: '0.4.1' }))
+    fake.checkForUpdates = async () => ({ isUpdateAvailable: true, updateInfo: { version: '0.4.2' } })
+    const check = updater.checkManually(win)
+    await new Promise((resolve) => setImmediate(resolve))
+    void updater.pickChannel('nightly', win)
+    answers[0](1)
+    await check
+    assert.equal(fake.installs, 0)
+  })
+
+  test('an update that lands during Check for Updates is offered by one dialog, and by a later check again', async (t) => {
+    const answers = holdDialogs(t)
+    const { win } = start()
+    let found
+    fake.checkForUpdates = () => new Promise((resolve) => { found = resolve })
+    const check = updater.checkManually(win)
+    await new Promise((resolve) => setImmediate(resolve))
+    onPlatform('linux', () => fake.emit('update-downloaded', { version: '0.4.1' }))
+    found({ isUpdateAvailable: true, updateInfo: { version: '0.4.2' } })
+    await new Promise((resolve) => setImmediate(resolve))
+    // The check ends with the offer still open, so the next one is not held up.
+    await check
+    assert.equal(answers.length, 1)
+    answers[0](0)
+    await new Promise((resolve) => setImmediate(resolve))
+    fake.checkForUpdates = async () => ({ isUpdateAvailable: true, updateInfo: { version: '0.4.2' } })
+    void updater.checkManually(win)
+    await new Promise((resolve) => setImmediate(resolve))
+    assert.equal(answers.length, 2)
+    answers[1](0)
   })
 })

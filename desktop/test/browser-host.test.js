@@ -56,6 +56,48 @@ function appWindow(zoom = 1) {
   return win
 }
 
+/** A download the session hands over, `received` of its 3 bytes in. */
+function downloadItem(name, { received = 3 } = {}) {
+  return Object.assign(new EventEmitter(), {
+    path: '', state: 'progressing', getSavePath() { return this.path }, setSavePath(p) { this.path = p },
+    getFilename: () => name, getURL: () => `https://a.example/${name}`, getTotalBytes: () => 3, getReceivedBytes: () => received,
+    cancel() { this.state = 'cancelled'; this.emit('done', {}, 'cancelled') },
+  })
+}
+
+const GOOGLE = [
+  { name: 'SID', value: 'v', domain: '.google.com', path: '/', secure: true },
+  { name: 'HSID', value: 'v', domain: '.google.com', path: '/', secure: true },
+]
+
+/**
+ * Holds the session's first cookie write, and only that one, so a run without
+ * the fix fails rather than hangs. `begun` resolves once it is held. `restore`
+ * lets it go too, so a failed wait leaves nothing hanging behind it.
+ */
+function holdFirstWrite(ses) {
+  const { set } = ses.cookies
+  const begun = Promise.withResolvers()
+  const held = Promise.withResolvers()
+  let first = true
+  ses.cookies.set = async (details) => {
+    if (first) {
+      first = false
+      begun.resolve()
+      await held.promise
+    }
+    return set(details)
+  }
+  return {
+    begun: begun.promise,
+    release: held.resolve,
+    restore() {
+      held.resolve()
+      ses.cookies.set = set
+    },
+  }
+}
+
 /** The view a tab is drawn in, wherever it is now. */
 const viewOf = (id) => [...baseWindows, ...windows].flatMap((w) => w.contentView?.children || [])
   .find((v) => v.webContents.devtoolsId === id)
@@ -291,12 +333,7 @@ describe("the tabs' session", () => {
     await host.createTab()
     const ses = [...sessions.values()].at(-1)
     const download = (name) => {
-      const item = new EventEmitter()
-      Object.assign(item, {
-        path: '', getSavePath() { return this.path }, setSavePath(p) { this.path = p },
-        getFilename: () => name, getURL: () => `https://a.example/${name}`, getTotalBytes: () => 3, getReceivedBytes: () => 3,
-        cancel() { this.emit('done', {}, 'cancelled') },
-      })
+      const item = downloadItem(name)
       const event = { prevented: false, preventDefault() { this.prevented = true } }
       ses.emit('will-download', event, item)
       return { item, event }
@@ -336,12 +373,7 @@ describe("the tabs' session", () => {
     await host.createTab()
     const ses = [...sessions.values()].at(-1)
     const download = (name) => {
-      const item = new EventEmitter()
-      Object.assign(item, {
-        path: '', getSavePath() { return this.path }, setSavePath(p) { this.path = p },
-        getFilename: () => name, getURL: () => `https://a.example/${name}`, getTotalBytes: () => 3, getReceivedBytes: () => 0,
-        cancel() { this.emit('done', {}, 'cancelled') },
-      })
+      const item = downloadItem(name, { received: 0 })
       ses.emit('will-download', { preventDefault() {} }, item)
       return item
     }
@@ -368,12 +400,7 @@ describe("the tabs' session", () => {
     const own = { ...electronStub, session: { fromPartition: (p) => electronStub.session.fromPartition(`ending-downloads:${p}`) } }
     const profile = createProfile({ electron: own, log: quiet, downloadsDir: () => dir })
     const download = () => {
-      const item = new EventEmitter()
-      Object.assign(item, {
-        path: '', state: 'progressing', getSavePath() { return this.path }, setSavePath(p) { this.path = p },
-        getFilename: () => 'statement.pdf', getURL: () => 'https://bank.example/statement.pdf', getTotalBytes: () => 9, getReceivedBytes: () => 1,
-        cancel() { this.state = 'cancelled'; this.emit('done', {}, 'cancelled') },
-      })
+      const item = downloadItem('statement.pdf', { received: 1 })
       profile.session().emit('will-download', { preventDefault() {} }, item)
       return item
     }
@@ -404,26 +431,9 @@ describe("the tabs' session", () => {
     await host.setChoices({ signins: true, revision: 1 })
     await host.createTab()
     const ses = sessions.get(PERSIST_PARTITION)
-    const set = ses.cookies.set
-    const google = [
-      { name: 'SID', value: 'v', domain: '.google.com', path: '/', secure: true },
-      { name: 'HSID', value: 'v', domain: '.google.com', path: '/', secure: true },
-    ]
-    let release
+    const { begun, release, restore } = holdFirstWrite(ses)
     try {
-      let started
-      const begun = new Promise((resolve) => { started = resolve })
-      // Only the first write is held, so a run without the fix fails rather than hangs.
-      let held = true
-      ses.cookies.set = async (details) => {
-        if (held) {
-          held = false
-          started()
-          await new Promise((resolve) => { release = resolve })
-        }
-        return set(details)
-      }
-      const writing = host.setCookies(google)
+      const writing = host.setCookies(GOOGLE)
       await reach(begun, writing, 'the first cookie write')
       const generation = host.generation()
       const erasing = host.eraseSignins()
@@ -434,12 +444,10 @@ describe("the tabs' session", () => {
       assert.equal(await writing, 1, 'a write went on past the erase')
       assert.deepEqual(ses.jar, [], 'a cookie landed after the erase')
     } finally {
-      // Released here too, so a failed wait does not leave the write, and the erase behind it, hanging.
-      release?.()
-      ses.cookies.set = set
+      restore()
     }
     await host.createTab()
-    assert.equal(await host.setCookies(google), 2)
+    assert.equal(await host.setCookies(GOOGLE), 2)
     assert.deepEqual(ses.jar.map((c) => c.name), ['SID', 'HSID'])
     await host.eraseSignins()
   })
@@ -449,25 +457,9 @@ describe("the tabs' session", () => {
     await host.setChoices({ signins: true, revision: 1 })
     await host.createTab()
     const ses = sessions.get(PERSIST_PARTITION)
-    const set = ses.cookies.set
-    const google = [
-      { name: 'SID', value: 'v', domain: '.google.com', path: '/', secure: true },
-      { name: 'HSID', value: 'v', domain: '.google.com', path: '/', secure: true },
-    ]
-    let release
+    const { begun, release, restore } = holdFirstWrite(ses)
     try {
-      let started
-      const begun = new Promise((resolve) => { started = resolve })
-      let held = true
-      ses.cookies.set = async (details) => {
-        if (held) {
-          held = false
-          started()
-          await new Promise((resolve) => { release = resolve })
-        }
-        return set(details)
-      }
-      const writing = host.setCookies(google)
+      const writing = host.setCookies(GOOGLE)
       await reach(begun, writing, 'the first cookie write')
       const generation = host.generation()
       let done = false
@@ -481,10 +473,9 @@ describe("the tabs' session", () => {
       // What the tabs are signed in to is unchanged, so the person's sign-in still lands.
       assert.equal(host.generation(), generation)
     } finally {
-      release?.()
-      ses.cookies.set = set
+      restore()
     }
-    assert.equal(await host.setCookies(google), 2)
+    assert.equal(await host.setCookies(GOOGLE), 2)
     await host.eraseSignins()
   })
 

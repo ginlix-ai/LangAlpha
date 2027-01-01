@@ -22,7 +22,6 @@ function serve(routes: Record<string, (u: URL, body: any) => Response>) {
     return h(u, init?.body ? JSON.parse(String(init.body)) : undefined);
   });
 }
-const spaces = {};
 
 describe("knowledge", () => {
   it("lists the knowledge bases", async () => {
@@ -49,7 +48,6 @@ describe("knowledge", () => {
 
   it("lists entries across pages and marks a changed source", async () => {
     serve({
-      ...spaces,
       "GET /api/v1/knowledge/kb-team-eq/entries": (u) =>
         u.searchParams.get("cursor")
           ? json(200, { entries: [item("b.md")], next_cursor: null })
@@ -80,7 +78,6 @@ describe("knowledge", () => {
   it("publishes a Drive path given as a mount path and says where it landed", async () => {
     let body: any;
     serve({
-      ...spaces,
       "POST /api/v1/knowledge/kb-team-eq/publish": (_u, b) => {
         body = b;
         return json(200, { entry: item("notes.md", { title: "Notes", seq: 1 }), created: true });
@@ -148,7 +145,6 @@ describe("knowledge", () => {
   it("publishes a thread, and refuses naming both or neither source", async () => {
     let body: any;
     serve({
-      ...spaces,
       "POST /api/v1/knowledge/kb-team-eq/publish": (_u, b) => {
         body = b;
         return json(200, { entry: item("t.md"), created: true });
@@ -175,7 +171,7 @@ describe("knowledge", () => {
   });
 
   it("refuses --path for a thread, whose page --title names", async () => {
-    serve({ ...spaces });
+    serve({});
     const err = await run(["knowledge", "publish", "--thread", "abc", "--path", "q3", "--to", "kb-team-eq"]).catch((e) => e);
     expect(err).toBeInstanceOf(CliError);
     expect(err.message).toMatch(/--title, not --path/);
@@ -184,7 +180,6 @@ describe("knowledge", () => {
 
   it("says how to publish over or beside an entry whose name is taken", async () => {
     serve({
-      ...spaces,
       "POST /api/v1/knowledge/kb-team-eq/publish": () =>
         json(409, { detail: { type: "exists", message: "p.md is already an entry in this knowledge base.", path: "p.md" } }),
     });
