@@ -5,12 +5,9 @@
  * the OS sees a link, not that anything is reachable. That asymmetry is what
  * makes it worth acting on here — we use it to decide when NOT to bother
  * retrying, never to claim a request would have succeeded.
- *
- * SSR-safe: reports online when `navigator` is undefined, so a build-time
- * render never takes the offline branch.
  */
 export function isOnline(): boolean {
-  return typeof navigator === 'undefined' ? true : navigator.onLine;
+  return navigator.onLine;
 }
 
 /**
@@ -30,7 +27,6 @@ export const FAIL_FAST_OFFLINE = { networkMode: 'always' } as const;
  */
 export function waitForOnline(timeoutMs: number): Promise<boolean> {
   if (isOnline()) return Promise.resolve(true);
-  if (typeof window === 'undefined') return Promise.resolve(true);
 
   return new Promise((resolve) => {
     let done = false;

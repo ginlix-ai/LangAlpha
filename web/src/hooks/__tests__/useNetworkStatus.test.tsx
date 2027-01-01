@@ -45,17 +45,4 @@ describe('useNetworkStatus', () => {
     expect(events).toContain('online');
     expect(events).toContain('offline');
   });
-
-  it('returns true when navigator is undefined (SSR)', () => {
-    // Stub typeof navigator === 'undefined' branch by deleting it temporarily.
-    const realNav = globalThis.navigator;
-    // @ts-expect-error — deliberately remove for SSR path test
-    delete globalThis.navigator;
-    try {
-      const { result } = renderHook(() => useNetworkStatus());
-      expect(result.current.online).toBe(true);
-    } finally {
-      Object.defineProperty(globalThis, 'navigator', { configurable: true, value: realNav });
-    }
-  });
 });

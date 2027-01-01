@@ -184,7 +184,6 @@ html {
 
   --Labels-Secondary: rgba(255, 255, 255, 0.5);
   --Labels-Tertiary: rgba(255, 255, 255, 0.45);
-  --Labels-Quaternary: rgba(255, 255, 255, 0.4);
 
   /* Controls pair a solid graphite surface with a high-contrast foreground. */
   --color-graphite: var(--color-text-primary);
@@ -207,7 +206,6 @@ html {
   --color-profit: #3FB950;
   --color-profit-soft: rgba(63, 185, 80, 0.16);
   --color-profit-border: rgba(63, 185, 80, 0.3);
-  --color-profit-border-hover: rgba(63, 185, 80, 0.35);
   --color-profit-muted: rgba(63, 185, 80, 0.6);
   --color-loss: #F85149;
   --color-loss-soft: rgba(248, 81, 73, 0.12);
@@ -217,7 +215,6 @@ html {
   --color-warning: #D8B04C;
   --color-warning-soft: rgba(216, 176, 76, 0.12);
   --color-info: #6E9EF7;
-  --color-info-soft: rgba(110, 158, 247, 0.12);
   /* An extended-hours price as text: the hue of its chart line, held to 4.5:1. */
   --color-ext-pre: #FBBF24;
   --color-ext-post: #60A5FA;
@@ -255,7 +252,6 @@ html {
   --color-btn-stop-hover-bg: #EAD6D3;
   --color-btn-stop-hover-fg: #C22A20;
   --color-btn-danger: #dc2626;
-  --color-btn-danger-pressed: #991b1b;
   --color-icon-danger: #f87171;
   --color-danger-hover-bg: rgba(239, 68, 68, 0.2);
   /* Resting tint behind a danger glyph and its words (a failed status pill).
@@ -405,7 +401,6 @@ html {
   --bg-main: 0 0% 9.8%;
   --bg-panel: 220 4% 12.4% / 0.85;
   --border-light: 0 0% 100% / 0.08;
-  --border-card: 225 5% 17%;
   --color-up: 128 49% 49%;
   --color-up-soft: 128 49% 49% / 0.16;
   --color-down: 3 93% 63%;
@@ -480,7 +475,6 @@ html {
 
   --Labels-Secondary: rgba(31, 31, 30, 0.5);
   --Labels-Tertiary: rgba(31, 31, 30, 0.45);
-  --Labels-Quaternary: rgba(31, 31, 30, 0.4);
 
   --color-graphite: #363635;
   /* A progress bar can be the only sign of activity. The bright amber
@@ -492,7 +486,6 @@ html {
   --color-profit: #1A7F37;
   --color-profit-soft: rgba(26, 127, 55, 0.08);
   --color-profit-border: rgba(26, 127, 55, 0.15);
-  --color-profit-border-hover: rgba(26, 127, 55, 0.25);
   --color-profit-muted: rgba(26, 127, 55, 0.5);
   --color-loss: #CF222E;
   --color-loss-soft: rgba(207, 34, 46, 0.07);
@@ -502,7 +495,6 @@ html {
   --color-warning: #B45309;
   --color-warning-soft: rgba(180, 83, 9, 0.08);
   --color-info: #4477D4;
-  --color-info-soft: rgba(68, 119, 212, 0.08);
   --color-ext-pre: #B45309;
   --color-ext-post: #2563EB;
   --color-ext-overnight: #7C3AED;
@@ -530,7 +522,6 @@ html {
   --color-btn-stop-hover-bg: #3A211E;
   --color-btn-stop-hover-fg: #F87168;
   --color-btn-danger: #dc2626;
-  --color-btn-danger-pressed: #b91c1c;
   --color-icon-danger: #dc2626;
   --color-danger-hover-bg: rgba(220, 38, 38, 0.08);
   --color-danger-soft: rgba(220, 38, 38, 0.07);
@@ -609,7 +600,6 @@ html {
   --bg-main: 0 0% 100%;
   --bg-panel: 0 0% 100% / 0.92;
   --border-light: 60 2% 12% / 0.08;
-  --border-card: 0 0% 90%;
   --color-up: 137 66% 30%;
   --color-up-soft: 137 66% 30% / 0.08;
   --color-down: 356 72% 47%;
@@ -940,7 +930,6 @@ html {
   width: 52px;
   height: 52px;
   border-radius: 50%;
-  border: none;
   background: var(--color-bg-elevated);
   border: 1px solid var(--color-border-muted);
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.3);

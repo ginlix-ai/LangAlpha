@@ -26,7 +26,6 @@ import {
   ensureArtifact,
   ensureDriveLink,
   findArtifact,
-  getArtifact,
   getArtifactDestinations,
   getArtifactStatus,
   listArtifactComments,
@@ -81,10 +80,6 @@ export function artifactPathKey(path: string, root?: string | null): string {
   return workspaceRelativePath(path, root);
 }
 
-/**
- * Put a record the server answered into every entry that holds it: its
- * detail, its own path, and any other spelling a tab asked by.
- */
 /** What a read among a workspace's paths holds: one record, or a ticker's charts (`useSymbolCharts`). */
 type PathRead = Artifact | Artifact[] | null;
 
@@ -98,6 +93,10 @@ function patchRead(read: PathRead | undefined, artifactId: string, patch: (a: Ar
   return read?.artifact_id === artifactId ? patch(read) : read;
 }
 
+/**
+ * Put a record the server answered into every entry that holds it: its
+ * detail, its own path, and any other spelling a tab asked by.
+ */
 export function putArtifact(qc: QueryClient, artifact: Artifact): void {
   qc.setQueryData(queryKeys.artifacts.detail(artifact.artifact_id), artifact);
   if (artifact.drive) qc.setQueryData(queryKeys.artifacts.driveLink(artifact.drive.entry_id), artifact);
@@ -179,17 +178,6 @@ export function useSymbolCharts(
     queryKey: queryKeys.artifacts.chartsOf(workspaceId ?? '', symbol ?? ''),
     queryFn: () => listSymbolCharts(workspaceId!, symbol!),
     enabled: enabled && !!workspaceId && !!symbol,
-    staleTime: 30_000,
-    retry: retryUnlessClientError,
-  });
-}
-
-/** One record by id; 404 when it is not the caller's. */
-export function useArtifact(artifactId: string | null | undefined): UseQueryResult<Artifact, Error> {
-  return useQuery<Artifact, Error>({
-    queryKey: queryKeys.artifacts.detail(artifactId ?? ''),
-    queryFn: () => getArtifact(artifactId!),
-    enabled: !!artifactId,
     staleTime: 30_000,
     retry: retryUnlessClientError,
   });

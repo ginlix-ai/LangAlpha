@@ -9,15 +9,11 @@ import { isOnline } from '@/lib/network';
  * link," not "the network actually works." It still catches the common cases
  * (dropped wifi, airplane mode, ethernet unplug) which is the v1 target. DNS
  * failures, captive portals, and origin-specific outages aren't covered.
- *
- * SSR-safe: returns `true` when `navigator` is undefined so build-time render
- * doesn't crash. The effect bails on missing `window`.
  */
 export function useNetworkStatus(): { online: boolean } {
   const [online, setOnline] = useState<boolean>(isOnline);
 
   useEffect(() => {
-    if (typeof window === 'undefined') return;
     const goOnline = () => setOnline(true);
     const goOffline = () => setOnline(false);
     window.addEventListener('online', goOnline);

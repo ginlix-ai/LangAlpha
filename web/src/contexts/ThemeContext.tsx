@@ -8,7 +8,6 @@ export interface ThemeContextValue {
   theme: ResolvedTheme;
   preference: ThemePreference;
   setTheme: (value: ThemePreference) => void;
-  toggleTheme: () => void;
 }
 
 const ThemeContext = createContext<ThemeContextValue | null>(null);
@@ -69,16 +68,9 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
 
   const setTheme = useCallback((value: ThemePreference) => setPreference(value), []);
 
-  const toggleTheme = useCallback(() =>
-    setPreference((prev) => {
-      if (prev === 'dark') return 'light';
-      if (prev === 'light') return 'auto';
-      return 'dark';
-    }), []);
-
   const value = useMemo(
-    () => ({ theme, preference, setTheme, toggleTheme }),
-    [theme, preference, setTheme, toggleTheme],
+    () => ({ theme, preference, setTheme }),
+    [theme, preference, setTheme],
   );
 
   return (

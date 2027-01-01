@@ -38,7 +38,6 @@
     "nameTakenFix": "插件不能重名。卸载已安装的那个后，才能安装这个。"
   },
   "servers": {
-    "empty": "还没有服务器。添加一个服务器或导入 JSON 配置。",
     "toggleFailed": "无法更改服务器状态",
     "enabledWithWarnings": "服务器已启用，但存在警告",
     "deleteFailed": "无法删除服务器",
@@ -165,8 +164,6 @@
     "empty": "尚未存储密钥。添加连接器或代码需要的 API 密钥或令牌。"
   },
   "mcp": {
-    "platform": "平台服务器",
-    "yours": "你的服务器",
     "builtinLoadFailed": "无法加载随应用一起提供的服务器。"
   },
   "skills": {
@@ -247,7 +244,6 @@
   },
   "component": {
     "fromPlugin": "由 {{plugin}} 提供",
-    "customize": "自定义",
     "suppressed": "已停用：{{plugin}} 处于关闭状态",
     "suppressedBadge": "插件已关闭"
   },
@@ -627,7 +623,6 @@
     "oneWorkspace": "单个工作区",
     "builtIn": "内置",
     "fromCatalog": "来自目录",
-    "uploaded": "本地上传",
     "openPlugin": "打开插件",
     "pluginOff": "插件已关闭",
     "workspaces": "工作区…",

@@ -165,7 +165,6 @@
   "fileChangingTryAgain": "This file was changing as it opened for editing. Try Edit again in a moment.",
   "deleteFailed": "Delete failed",
   "deletePartialFail": "{{count}} file(s) failed to delete",
-  "backToFileList": "Back to file list",
   "backToAllFiles": "Back to all files",
   "selectAllVisible": "Select all",
   "selectFiles": "Select files",
