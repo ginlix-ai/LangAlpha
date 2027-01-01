@@ -159,18 +159,7 @@ class ThreadSearchSweeper:
         except TimeoutError:
             return False
 
-    async def sweep_once(self) -> int:
-        """One pass, if no other worker is sweeping; returns the turns
-        written."""
-        from src.config.settings import get_thread_search_config
-
-        tally = _Tally()
-        await self._sweep(get_thread_search_config(), tally)
-        return tally.written
-
-    async def _sweep(
-        self, config: ThreadSearchConfig, tally: _Tally | None = None
-    ) -> float | None:
+    async def _sweep(self, config: ThreadSearchConfig) -> float | None:
         """A pass, if no other worker holds the lock. Returns the seconds
         until the walk's next slice may run."""
         from src.server.database.search import index as db
@@ -178,7 +167,7 @@ class ThreadSearchSweeper:
 
         async with try_own_session_lock(LOCK_KEY) as held:
             if held:
-                return await self._pass(config, tally or _Tally())
+                return await self._pass(config, _Tally())
         # Another worker is sweeping; a due slice is likely its own, so look
         # again after one slice's length.
         walk = await db.read_walk()
