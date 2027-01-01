@@ -275,26 +275,6 @@ async def _decode_token(token: str) -> AuthInfo:
         raise HTTPException(status_code=401, detail="Invalid token")
 
 
-async def verify_jwt_token(
-    request: Request,
-    credentials: HTTPAuthorizationCredentials | None = Depends(_bearer_scheme),
-) -> str:
-    """FastAPI dependency — extracts Bearer token via HTTPBearer and verifies it.
-
-    Returns the Supabase user UUID (``sub`` claim) which is used directly
-    as ``user_id`` across all database tables.
-
-    When Supabase auth is disabled (``SUPABASE_URL`` unset), returns a
-    static local-dev user ID without requiring a token.
-    """
-    if HOST_MODE == "oss":
-        owner_requests.refuse_unless_owner(request.scope)
-        return LOCAL_DEV_USER_ID
-    if credentials is None:
-        raise HTTPException(status_code=401, detail="Missing Bearer token")
-    return (await _decode_token(credentials.credentials)).user_id
-
-
 async def get_current_auth_info(
     request: Request,
     credentials: HTTPAuthorizationCredentials | None = Depends(_bearer_scheme),

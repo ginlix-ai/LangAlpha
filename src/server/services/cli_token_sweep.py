@@ -47,6 +47,9 @@ class CliTokenSweeper(JitteredSweeper):
         await self._prune_calls()
         written = 0
         for _ in range(SWEEP_MAX_PAGES):
+            # A claimed row waits out its retry, so a stopping pass takes none.
+            if self._stop_event.is_set():
+                break
             rows = await db.claim_due(
                 refresh_below=cli_tokens.REFRESH_BELOW,
                 retry_after=RETRY_AFTER,
