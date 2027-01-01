@@ -96,12 +96,12 @@ def _tail_middleware() -> RowCarrierMiddleware:
     return RowCarrierMiddleware()
 
 
-async def _turn_rows(**kwargs) -> list:
+async def _turn_rows(now: datetime = NOW, **kwargs) -> list:
     """The turn's anchor row, exactly as the turn middleware writes it."""
     if isinstance(kwargs.get("origin"), str):
         kwargs["origin"] = TurnOrigin(kwargs["origin"])
     written = await TurnContextMiddleware(
-        now=NOW, timezone="US/Eastern", **kwargs
+        now=now, timezone="US/Eastern", **kwargs
     ).abefore_agent({})
     return list((written or {}).get("messages") or [])
 
@@ -321,7 +321,7 @@ class TestPromptCacheBreakpoint:
             datetime(2026, 4, 6, 17, 0, tzinfo=UTC),
         ]:
             runtime_mw = RowCarrierMiddleware()
-            rows = await _turn_rows()
+            rows = await _turn_rows(now=moment)
 
             captured = {}
 
