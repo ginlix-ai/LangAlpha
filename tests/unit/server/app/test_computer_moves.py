@@ -74,6 +74,22 @@ async def test_a_computer_out_of_reach_offers_its_last_backup(client):
 
 
 @pytest.mark.asyncio
+async def test_a_computer_no_credits_can_start_says_so_before_the_move(client):
+    """Its backup would start it, and that refused reads as out of reach."""
+    stopped = {"computer_id": HERE, "kind": "e2b", "user_id": "u", "status": "stopped", "is_primary": False}
+    no_credits = HTTPException(status_code=429, detail={"message": "No credits."})
+    claim = AsyncMock()
+    with (
+        patch("src.server.app.computers.owned_computer", AsyncMock(return_value=stopped)),
+        patch(f"{ASKS}.computer_allowance.admit_start", AsyncMock(side_effect=no_credits)),
+        patch(f"{ASKS}.claim_computer_move", claim),
+    ):
+        resp = await client.post(f"/api/v1/computers/{HERE}/move", json={"computer_id": THERE})
+    assert (resp.status_code, resp.json()["detail"]["message"]) == (429, "No credits.")
+    claim.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("asked", [
     {"move_id": MOVE, "without": 1},
     # Another tab's, with as many files unsaved.
@@ -115,7 +131,7 @@ async def test_room_on_the_plan_taken_while_they_read_stops_a_move_but_not_the_w
         "move_id": MOVE, "phase": "ready", "target_computer_id": None, "report": {"unsaved": []},
         "target": {"kind": "e2b", "resource_tier": "cpu2-mem4-disk50", "back": back},
     }
-    cloud = {"computer_id": HERE, "kind": "daytona_v2", "is_primary": False}
+    cloud = {"computer_id": HERE, "kind": "daytona_v2", "user_id": "u", "is_primary": False}
     full = AsyncMock(side_effect=HTTPException(status_code=429, detail={"message": "No disk left"}))
     begin = AsyncMock(return_value={
         **row, "source_computer_id": HERE, "phase": "moving", "created_at": AT, "runner_id": THERE,
@@ -134,6 +150,31 @@ async def test_room_on_the_plan_taken_while_they_read_stops_a_move_but_not_the_w
     else:
         begin.assert_not_awaited()
         assert (resp.status_code, resp.json()["detail"]["message"]) == (429, "No disk left")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("back", [False, True])
+async def test_a_running_computer_is_not_stopped_for_a_start_no_credits_allow(client, back):
+    row = {
+        "move_id": MOVE, "phase": "ready", "target_computer_id": None, "report": {"unsaved": []},
+        "target": {"kind": "e2b", "resource_tier": "standard", "back": back},
+    }
+    running = {"computer_id": HERE, "kind": "daytona_v2", "status": "running", "is_primary": False}
+    no_credits = HTTPException(status_code=429, detail={"message": "No credits."})
+    begin, stop_work = AsyncMock(), AsyncMock()
+    with (
+        patch("src.server.app.computers.owned_computer", AsyncMock(return_value=running)),
+        patch(f"{ASKS}.latest_computer_moves", AsyncMock(return_value={HERE: row})),
+        patch(f"{ASKS}.computer_allowance.admit_start", AsyncMock(side_effect=no_credits)),
+        patch(f"{ASKS}.stop_work_on_computer", stop_work),
+        patch(f"{ASKS}.begin_computer_move", begin),
+    ):
+        resp = await client.post(
+            f"/api/v1/computers/{HERE}/move/go", json={"move_id": MOVE, "without": 0, "stop_running": True}
+        )
+    assert (resp.status_code, resp.json()["detail"]["message"]) == (429, "No credits.")
+    stop_work.assert_not_awaited()
+    begin.assert_not_awaited()
 
 
 @pytest.mark.asyncio

@@ -8,11 +8,8 @@ from collections.abc import Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
-from functools import partial
 from typing import Any, Dict, Optional, TypeVar
 from uuid import uuid4
-
-from fastapi import HTTPException
 
 from harness.core.sandbox.providers import (
     MACHINE_KINDS,
@@ -100,7 +97,6 @@ from src.server.services.computer_manager._types import (
     _MACHINE_DECISION_LOCK_TIMEOUT_MS,
     ComputerBinding,
 )
-from src.server.database.shared_workspaces import is_holder
 
 logger = logging.getLogger(__name__)
 
@@ -1293,59 +1289,21 @@ class MachineLifecycleMixin:
                 note_start_failure(computer_id, recorded["code"])
             return
 
-    async def _claim_start_with_capacity(
+    async def _claim_start(
         self, computer_id: str, *, from_status: str, guard: Any = None,
     ) -> Optional[Dict[str, Any]]:
+        """Claim the start, once the platform lets its owner start one. What a
+        plan holds was asked when the computer was made or resized."""
         from src.server.services.platform_client import platform_gating_active
-        from src.server.dependencies.usage_limits import enforce_computer_limit
 
-        # Creating already consumes capacity; running replacements consume no
-        # additional slot. Stopped -> starting is the allocation boundary.
-        if from_status != "stopped" or not platform_gating_active():
-            return await try_claim_computer_for_start(
-                computer_id, from_status=from_status, guard=guard
-            )
-        computer = await get_computer(computer_id)
-        if computer is None:
-            return None
-        if not provider_class(computer["kind"]).metered:
-            return await try_claim_computer_for_start(
-                computer_id, from_status=from_status, guard=guard
-            )
-        if is_holder(computer["user_id"]):
-            # A shared workspace's computer counts for nobody's limit: its
-            # owner is no account of the auth service's, and the
-            # organization's cap on shared workspaces bounds them instead.
-            return await try_claim_computer_for_start(
-                computer_id, from_status=from_status, guard=guard
-            )
-        user_id = computer["user_id"]
-        # Ahead of the lock, which holds a connection this would wait beside.
-        held_to_totals = bool(await computer_allowance.applies(user_id))
-        async with computer_capacity_lock(user_id) as conn:
-            current = await get_computer(computer_id, conn=conn)
-            if current is None or current["status"] != from_status:
+        if from_status == "stopped" and platform_gating_active():
+            computer = await get_computer(computer_id)
+            if computer is None:
                 return None
-            admit = partial(
-                computer_allowance.admit, user_id, self.settings_of, computer=current,
-                start=True, held_to_totals=held_to_totals, conn=conn,
-            )
-            try:
-                admitted = await admit()
-            except HTTPException:
-                # One larger than its owner's plan is rebuilt at Small by this
-                # start (``_entitled_tier``), so that is the size to judge.
-                small = await self._size_to_reclaim_to(current, conn=conn)
-                if small is None:
-                    raise
-                admitted = await admit(small)
-            if not admitted:
-                await enforce_computer_limit(user_id)
-            # Autocommit publishes starting before the next admission can
-            # ask the platform, whose active count includes this claim.
-            return await try_claim_computer_for_start(
-                computer_id, from_status=from_status, guard=guard, conn=conn,
-            )
+            await computer_allowance.admit_start(computer)
+        return await try_claim_computer_for_start(
+            computer_id, from_status=from_status, guard=guard
+        )
 
     def _read_machine_facts_soon(self, computer_id: str, kind: str, runtime: Any) -> None:
         """Read what a whole machine (``MACHINE_KINDS``) says of itself (its
@@ -1409,7 +1367,7 @@ class MachineLifecycleMixin:
             await refuse_machine_use(computer["kind"], computer.get("user_id"))
 
             if status in CLAIMABLE_FOR_START:
-                claimed = await self._claim_start_with_capacity(
+                claimed = await self._claim_start(
                     computer_id, from_status=status, guard=claim_guard
                 )
                 if claimed is None:

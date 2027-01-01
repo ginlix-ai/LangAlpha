@@ -539,10 +539,9 @@ class ComputerSpecMixin:
         ):
             # No workspace on it: nothing to back up or restore, and the
             # rebuild is workspace-addressed. Its sandbox goes, and a start
-            # builds one at the new tier, here under the change's locks: one
-            # after them could find the running slot this machine held taken,
-            # and a failure there would reach no one. It replaces a running
-            # machine, so the start takes no new slot.
+            # builds one at the new tier, here under the change's locks: a
+            # failure after them would reach no one. It replaces a running
+            # machine, so the claim asks the plan nothing.
             await self._assert_spec_claim_owned(computer_id, claim_id)
             if not await self._drop_empty_machine_sandbox(computer, sandbox_id):
                 raise ComputerBusyError(

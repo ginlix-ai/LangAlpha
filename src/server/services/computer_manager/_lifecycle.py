@@ -238,7 +238,7 @@ class SessionLifecycleMixin:
         claim wrote; None when the claim was lost, or stands with no project
         to start it for, which it hands back."""
         workspace_id = binding.workspace_id
-        computer = await self._claim_start_with_capacity(
+        computer = await self._claim_start(
             binding.computer_id, from_status=from_status
         )
         if computer is None:

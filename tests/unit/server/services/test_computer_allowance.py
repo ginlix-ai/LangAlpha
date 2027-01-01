@@ -6,6 +6,7 @@ import pytest
 from fastapi import HTTPException
 
 from harness.config.core import E2BConfig, ResourceTier
+from src.server.database.shared_workspaces import HOLDER_PREFIX
 from src.server.services import computer_allowance as allowance
 
 LIMITS = {"vcpu": 4, "memory_gib": 8, "disk_gib": 50, "can_grow": True}
@@ -41,46 +42,72 @@ def asked(validate):
     return validate.await_args.kwargs["computer_totals"]
 
 
-async def admit(size=None, computer=None, start=False):
-    return await allowance.admit("u", lambda _row: SETTINGS, size, computer=computer, start=start)
+async def admit(size, computer=None):
+    return await allowance.admit("u", lambda _row: SETTINGS, size, computer=computer)
 
 
 OWN = ResourceTier(cpu=4, memory=6, disk=30)
+OWNED = {"kind": "e2b", "user_id": "u"}
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("size, computer, start, totals", [
-    # A new one runs and is kept beside the others.
-    (OWN, None, False, {"starting": True, "vcpu": 6, "memory_gib": 10, "disk_gib": 55}),
-    # A start keeps the disk it had, which is not judged again.
-    (None, ROWS[1], True, {"starting": True, "vcpu": 3, "memory_gib": 7}),
-    # A start at a smaller size is judged at that one.
-    (ResourceTier(cpu=1, memory=2, disk=5), ROWS[1], True,
-     {"starting": True, "vcpu": 3, "memory_gib": 6}),
-    # A running one gives up what it has for what it takes, and growing it
-    # takes credits as a start does.
-    (OWN, ROWS[0], False, {"starting": True, "vcpu": 4, "memory_gib": 6, "disk_gib": 45}),
-    # A stopped one runs nothing yet, so its vCPU and memory fit alone.
-    (OWN, ROWS[1], False, {"starting": False, "vcpu": 4, "memory_gib": 6, "disk_gib": 40}),
+@pytest.mark.parametrize("size, computer, totals", [
+    # A new one counts beside every other, the stopped one too.
+    (OWN, None, {"starting": True, "vcpu": 7, "memory_gib": 13, "disk_gib": 55}),
+    # One that changes gives up what it has for what it takes, running or not.
+    # Growing one that runs takes credits, as a start does.
+    (OWN, ROWS[0], {"starting": True, "vcpu": 5, "memory_gib": 9, "disk_gib": 45}),
+    (OWN, ROWS[1], {"starting": False, "vcpu": 6, "memory_gib": 10, "disk_gib": 40}),
     # What gets smaller or stays is not judged.
-    (ResourceTier(cpu=1, memory=4, disk=20), ROWS[0], False, {"starting": False, "disk_gib": 35}),
+    (ResourceTier(cpu=1, memory=4, disk=20), ROWS[0], {"starting": False, "disk_gib": 35}),
 ])
-async def test_the_totals_a_change_comes_to(platform, size, computer, start, totals):
-    assert await admit(size, computer, start) is True
+async def test_the_totals_a_change_comes_to(platform, size, computer, totals):
+    assert await admit(size, computer) is True
     assert asked(platform) == totals
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("sizes_their_own", [True, False])
+async def test_a_start_reports_no_total_whoever_starts_it(platform, sizes_their_own):
+    """So nothing someone has is refused for its size or for what else runs."""
+    platform.gate.return_value = {"computer_sizes": sizes_their_own}
+    await allowance.admit_start(OWNED)
+    assert asked(platform) == {"starting": True}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("computer", [
+    {"kind": "ssh", "user_id": "u"}, {"kind": "e2b", "user_id": f"{HOLDER_PREFIX}1"},
+])
+async def test_a_start_that_costs_its_owner_nothing_asks_nothing(platform, computer):
+    await allowance.admit_start(computer)
+    platform.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_start_is_refused_only_where_the_platform_says_so(platform):
+    platform.return_value = {"quota": {
+        "allowed": False, "limit_type": "computer_credit_limit", "message": "No credits.",
+        "allowance": LIMITS,
+    }}
+    with pytest.raises(HTTPException) as refused:
+        await allowance.admit_start(OWNED)
+    assert (refused.value.status_code, refused.value.detail["type"]) == (429, "computer_credit_limit")
+    platform.return_value = None
+    await allowance.admit_start(OWNED)
 
 
 @pytest.mark.asyncio
 async def test_a_refusal_carries_the_platforms_words(platform):
     platform.return_value = {"quota": {
-        "allowed": False, "limit_type": "computer_running_limit", "message": "Too much.",
+        "allowed": False, "limit_type": "computer_size_limit", "message": "Too much.",
         "allowance": LIMITS,
     }}
     with pytest.raises(HTTPException) as refused:
         await admit(OWN)
     assert refused.value.status_code == 429
     assert refused.value.detail == {
-        "message": "Too much.", "type": "computer_running_limit", "remaining": 0}
+        "message": "Too much.", "type": "computer_size_limit", "remaining": 0}
     assert await allowance.outgrown("u", OWN) is True
 
 
@@ -91,6 +118,19 @@ async def test_no_verdict_leaves_it_to_the_older_checks(platform, answer):
     assert await admit(OWN) is False
     assert await allowance.outgrown("u", OWN) is None
     assert await allowance.limits("u") is None
+
+
+@pytest.mark.asyncio
+async def test_a_move_reads_each_size_by_the_provider_it_is_on(platform):
+    """A size's name can stand for other numbers where the computer goes."""
+    small = E2BConfig(resource_tiers={
+        **SETTINGS.resource_tiers, "performance": ResourceTier(cpu=1, memory=2, disk=5)})
+    await allowance.assert_size_allowed(
+        "u", lambda c: SETTINGS if c["kind"] == "daytona_v2" else small, "performance",
+        computer=ROWS[0], kind="daytona_v2",
+    )
+    # Beside b's 1 vCPU, 3 and 15 GiB, read by the smaller numbers' provider.
+    assert asked(platform) == {"starting": True, "vcpu": 3, "memory_gib": 7, "disk_gib": 25}
 
 
 @pytest.mark.asyncio
@@ -113,9 +153,8 @@ async def test_who_it_applies_to_is_unknown_while_that_cannot_be_read(platform, 
 
 @pytest.mark.asyncio
 async def test_a_caller_holding_a_connection_brings_the_answer(platform):
-    small = {"computer": ROWS[1], "start": True}
-    assert await allowance.admit("u", lambda _: SETTINGS, held_to_totals=True, **small) is True
-    assert await allowance.admit("u", lambda _: SETTINGS, held_to_totals=False, **small) is False
+    assert await allowance.admit("u", lambda _: SETTINGS, OWN, held_to_totals=True) is True
+    assert await allowance.admit("u", lambda _: SETTINGS, OWN, held_to_totals=False) is False
     platform.gate.assert_not_awaited()
 
 

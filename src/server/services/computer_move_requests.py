@@ -48,7 +48,8 @@ async def ask_for_move(
 
     Raises:
         MoveRefused: It cannot go, with the code the client words.
-        HTTPException: The user's plan does not allow the new computer.
+        HTTPException: The user's plan does not allow the new computer, or has
+            no credits left to start this one.
     """
     computer_id = str(computer["computer_id"])
     if request.from_backup:
@@ -59,6 +60,9 @@ async def ask_for_move(
             raise MoveRefused("no_backup", name)
     elif await computer_unreachable(computer):
         raise MoveRefused("source_unavailable")
+    elif computer.get("status") == "stopped":
+        # Its backup starts it. Refused there, it would read as out of reach.
+        await computer_allowance.admit_start(computer)
     target: Optional[Dict[str, Any]] = None
     if request.back:
         target = _back_target(computer)
@@ -120,7 +124,7 @@ async def _admit_in_place(
     """The computer itself goes there, so its own share is the room it has."""
     if platform_gating_active():
         await computer_allowance.assert_size_allowed(
-            user_id, manager.settings_of, tier, computer={**computer, "kind": kind}
+            user_id, manager.settings_of, tier, computer=computer, kind=kind
         )
 
 
@@ -173,7 +177,8 @@ async def go_on_with_move(
     Raises:
         MoveRefused: ``not_ready`` where that is not the report that stands,
             or as the move itself would refuse.
-        HTTPException: The user's plan does not allow the new computer.
+        HTTPException: The user's plan does not allow the new computer, or has
+            no credits left to start it.
     """
     computer_id = str(computer["computer_id"])
     row = (await latest_computer_moves([computer_id], report=True)).get(computer_id)
@@ -196,11 +201,15 @@ async def go_on_with_move(
     if row["target_computer_id"] is None:
         if not provider_class(computer["kind"]).recreatable:
             created = await _create_target(manager, target, user_id)
-        elif not target.get("back"):
-            # Another computer may have taken the room while they read.
-            await _admit_in_place(
-                manager, computer, target["kind"], target["resource_tier"], user_id
-            )
+        else:
+            # It stops here to start there. With that start refused, one that
+            # ran would be left stopped, and could not be started again.
+            await computer_allowance.admit_start(computer)
+            if not target.get("back"):
+                # Another computer may have taken the room while they read.
+                await _admit_in_place(
+                    manager, computer, target["kind"], target["resource_tier"], user_id
+                )
     try:
         if request.stop_running:
             await stop_work_on_computer(computer_id)
