@@ -517,6 +517,22 @@ async def test_cancelled_exchange_cannot_send_the_same_code_again(hosted, monkey
     setup_token.mint.assert_awaited_once()
 
 
+async def test_failed_cleanup_does_not_mask_exchange_cancellation(hosted, monkeypatch, caplog):
+    hosted.computers.append(hosted.cloud)
+    home = saved.SavedHome("user")
+    await flow.start_sign_in(home)
+    stored, _, state = await home.sign_in.read()
+    claim = AsyncMock(side_effect=ConnectionError("Redis unavailable"))
+    monkeypatch.setattr(home.sign_in.cache, "claim", claim)
+    monkeypatch.setattr(setup_token, "mint", AsyncMock(side_effect=asyncio.CancelledError))
+    with pytest.raises(asyncio.CancelledError):
+        await flow.finish_sign_in(home, "code#" + state)
+    claim.assert_awaited_once_with(home.sign_in.key, stored)
+    setup_token.mint.assert_awaited_once()
+    assert "could not retire cancelled sign-in" in caplog.text
+    assert state not in caplog.text
+
+
 async def test_a_cooldown_set_while_another_request_prepares_the_cli_is_honored(hosted, monkeypatch):
     hosted.computers.append(hosted.cloud)
     first, second = saved.SavedHome("user"), saved.SavedHome("user")
