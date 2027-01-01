@@ -136,6 +136,16 @@ describe('ExportPreviewModal', () => {
     expect(screen.getByText('1.4')).toBeInTheDocument();
   });
 
+  it('offers every preset, and fonts of all three kinds', () => {
+    renderModal();
+
+    const [presets, fonts] = screen.getAllByRole('combobox') as HTMLSelectElement[];
+    expect([...presets.options].map((o) => o.value)).toEqual(['equityResearch', 'academic', 'technical', 'general']);
+    const kinds = [...fonts.querySelectorAll('optgroup')];
+    expect(kinds).toHaveLength(3);
+    for (const kind of kinds) expect(kind.querySelectorAll('option').length).toBeGreaterThan(0);
+  });
+
   it('preset change updates font, size, and line height', () => {
     renderModal();
 
