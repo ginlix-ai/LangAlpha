@@ -13,23 +13,14 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from httpx import ASGITransport, AsyncClient
 
-from src.server.utils.api import get_current_user_id
 from tests.conftest import create_test_app, pin_chat_limit
+from tests.unit.server.app.test_threads_stamp import _title_app as _app
 from tests.unit.server.app.test_threads_thread_model import USER as SENDER, _send_stubs
 
 from tests.unit.server.access_stub import as_owner  # noqa: E402
 
 THREADS_MOD = "src.server.app.threads.crud"
-AUTH_MOD = "src.server.utils.api"
 USER = "test-user-123"
-
-
-def _app(user=USER):
-    from src.server.app.threads import router
-
-    app = create_test_app(router)
-    app.dependency_overrides[get_current_user_id] = lambda: user
-    return app
 
 
 def _row(**overrides):

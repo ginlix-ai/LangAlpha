@@ -5,26 +5,14 @@ from unittest.mock import AsyncMock, patch
 
 import psycopg
 import pytest
-import pytest_asyncio
-from httpx import ASGITransport, AsyncClient
 
 from src.server.database.wakeups.cancel import CancelOutcome
-from tests.conftest import create_test_app
 from tests.unit.server.access_stub import owned_thread
 
 MOD = "src.server.app.threads.wakeups"
 THREAD_ID = "11111111-1111-1111-1111-111111111111"
 WAKEUP_ID = "22222222-2222-2222-2222-222222222222"
 OWNER_ID = "test-user-123"  # matches create_test_app's auth override
-
-
-@pytest_asyncio.fixture
-async def threads_client():
-    from src.server.app.threads import router
-
-    app = create_test_app(router)
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
-        yield c
 
 
 @pytest.mark.asyncio
