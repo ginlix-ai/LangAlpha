@@ -37,10 +37,11 @@ import { BriefGroup, ToolsGroup } from './BotBriefGroups';
 import { LookGroup } from './BotLookGroup';
 import { DescriptionRow, HandleRow, NameRow } from './aboutRows';
 import { BotMemoryGroup } from './BotMemoryGroup';
+import { BotMissing, BotSettingsPage } from './BotSettingsPage';
+import { useRowSaves } from './useRowSaves';
 
 export default function BotSettings() {
   const { botId = '' } = useParams<{ botId: string }>();
-  const { t } = useTranslation();
   // Read again on arrival: a bot that keeps its own description writes it
   // in its chat.
   const { bot, isPending, isError } = useBot(botId, { fresh: true });
@@ -56,26 +57,12 @@ export default function BotSettings() {
     return <Navigate to={botChatPath(bot)} replace state={{ workspaceId: bot.thread_workspace_id }} />;
   }
 
-  let body: ReactNode;
-  if (bot && !bot.shared) body = <BotSettingsBody key={bot.bot_id} bot={bot} />;
-  else if (bot?.shared) body = <SharedBotChatOnTheWay botId={bot.bot_id} />;
-  else if (isPending) body = <PageLoading variant="pane" />;
-  else {
-    body = (
-      <div className="settings-column">
-        <header className="settings-head">
-          <h1 className="page-head-title">{t(isError ? 'bots:settings.loadFailed' : 'bots:settings.notFound')}</h1>
-        </header>
-      </div>
-    );
-  }
   return (
-    <div className="settings-page">
-      <div className="chrome-drag-strip" aria-hidden="true" />
-      <div className="settings-body">
-        <div className="settings-scroll">{body}</div>
-      </div>
-    </div>
+    <BotSettingsPage isPending={isPending} isError={isError}>
+      {bot && (bot.shared
+        ? <SharedBotChatOnTheWay botId={bot.bot_id} />
+        : <BotSettingsBody key={bot.bot_id} bot={bot} />)}
+    </BotSettingsPage>
   );
 }
 
@@ -84,7 +71,6 @@ export default function BotSettings() {
  * asks for their chat once, and the bots list taking it sends them there.
  */
 function SharedBotChatOnTheWay({ botId }: { botId: string }) {
-  const { t } = useTranslation();
   const { mutate, isError } = useOpenWorkspaceBotChat();
   const asked = useRef<string | null>(null);
   useEffect(() => {
@@ -93,13 +79,7 @@ function SharedBotChatOnTheWay({ botId }: { botId: string }) {
     mutate(botId);
   }, [botId, mutate]);
   if (!isError) return <PageLoading variant="pane" />;
-  return (
-    <div className="settings-column">
-      <header className="settings-head">
-        <h1 className="page-head-title">{t('bots:settings.loadFailed')}</h1>
-      </header>
-    </div>
-  );
+  return <BotMissing failed />;
 }
 
 function BotSettingsBody({ bot }: { bot: Bot }) {
@@ -109,30 +89,10 @@ function BotSettingsBody({ bot }: { bot: Bot }) {
   const remove = useDeleteBot();
   const { data: options } = useBotOptions();
   const [confirmingDelete, setConfirmingDelete] = useState(false);
-  const [rowErrors, setRowErrors] = useState<Readonly<Record<string, string>>>({});
-  const setRowError = (row: string, message: string | null) => setRowErrors(({ [row]: _, ...rest }) => (
-    message ? { ...rest, [row]: message } : rest
-  ));
-
-  /** Saves one row; the list shows the new value at once (useUpdateBot). A
-   *  row given `onTaken` says a taken handle itself. Each save is answered
-   *  on its own promise: a later save made meanwhile would take over the
-   *  mutation's per-call callbacks, and only the latest save of a row may
-   *  leave its error. Resolves whether it was saved. */
-  const latest = useRef<Record<string, number>>({});
-  const save = (row: string, patch: BotPatch, onTaken?: () => void): Promise<boolean> => {
-    setRowError(row, null);
-    const mine = (latest.current[row] ?? 0) + 1;
-    latest.current[row] = mine;
-    return update.mutateAsync(patch).then(() => true, (err: unknown) => {
-      // An older save's refusal says nothing of a row a newer save took over.
-      if (latest.current[row] !== mine) return false;
-      if (botRefusal(err)?.field === 'handle' && onTaken) onTaken();
-      else setRowError(row, refusalLine(err, t));
-      return false;
-    });
-  };
-  const errorFor = (row: string) => rowErrors[row] ?? null;
+  const { save, errorFor, setRowError } = useRowSaves<BotPatch>(
+    (patch) => update.mutateAsync(patch),
+    (err) => botRefusal(err)?.field === 'handle',
+  );
   const openChat = () => navigate(botChatPath(bot), { state: { workspaceId: bot.thread_workspace_id } });
 
   return (

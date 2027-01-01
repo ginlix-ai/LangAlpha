@@ -1,5 +1,5 @@
 import { cleanDrivePath } from '@/lib/driveLinks';
-import { nameCollator } from '@/lib/format';
+import { byteLength, nameCollator } from '@/lib/format';
 import { classifyAgentPath, parseAgentPath } from '@/pages/ChatAgent/utils/agentPaths';
 import { CASEFOLD_EXCEPTIONS } from '@/pages/ChatAgent/utils/agentPaths.generated';
 import type { DriveEntry } from '@/types/drive';
@@ -17,9 +17,6 @@ export function nameOf(path: string): string {
 /** The server's limits on a name and on a whole path, in bytes of UTF-8. */
 const MAX_NAME_BYTES = 255;
 const MAX_PATH_BYTES = 1024;
-
-const utf8 = new TextEncoder();
-const byteLength = (text: string) => utf8.encode(text).length;
 
 /** `text` cut to at most `budget` bytes of UTF-8, on a character. */
 function cutToBytes(text: string, budget: number): string {

@@ -5,17 +5,12 @@ import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 import { useLocale } from '@/hooks/useLocale';
 import { useNow } from '@/hooks/useNow';
-import { relativeTime } from '@/lib/format';
+import { byteLength, relativeTime } from '@/lib/format';
 import { MEMORY_FILE_MAX_BYTES } from '@/types/botMemory';
 import { RowError } from './rowParts';
 import type { MemoryDraft } from './useMemoryDraft';
 
 const MAX_KB = MEMORY_FILE_MAX_BYTES / 1024;
-
-/** The bytes `text` takes as the server stores it. */
-function byteSize(text: string): number {
-  return new TextEncoder().encode(text).length;
-}
 
 /**
  * The draft in a field, with when the text changed, Save and Cancel under it.
@@ -41,7 +36,7 @@ export function MemoryEditor({ id, state, savedAt, label, testId, placeholder, h
   const now = useNow();
   const noteId = useId();
   const { draft, dirty, error, saving } = state;
-  const tooLarge = byteSize(draft) > MEMORY_FILE_MAX_BYTES;
+  const tooLarge = byteLength(draft) > MEMORY_FILE_MAX_BYTES;
   const changed = savedAt ? relativeTime(savedAt, locale, now) : '';
   const errorLine = error === 'moved' ? movedLine
     : error === 'changed' ? t('bots:memory.changedSince')

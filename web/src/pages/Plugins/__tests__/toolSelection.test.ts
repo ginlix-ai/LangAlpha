@@ -7,7 +7,6 @@ import {
   commonBinding,
   filterSections,
   isSelectable,
-  matchesToolFilter,
   permitsBinding,
   planBulkBinding,
   planBulkReset,
@@ -113,17 +112,6 @@ describe('toolSections', () => {
 });
 
 describe('the name filter', () => {
-  it('matches a substring in any case', () => {
-    expect(matchesToolFilter(QUOTE, 'GET_PR')).toBe(true);
-    expect(matchesToolFilter(QUOTE, ' quote ')).toBe(true);
-    expect(matchesToolFilter(QUOTE, 'order')).toBe(false);
-  });
-
-  it('matches everything on an empty query', () => {
-    expect(matchesToolFilter(QUOTE, '')).toBe(true);
-    expect(matchesToolFilter(QUOTE, '   ')).toBe(true);
-  });
-
   // The count beside a group header is the bucket's length, so narrowing the
   // list has to narrow the buckets rather than hide rows underneath a stale
   // number. A group with nothing left drops out entirely.

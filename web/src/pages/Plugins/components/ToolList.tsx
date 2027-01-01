@@ -143,6 +143,8 @@ export function ToolList({
     if (plan.patch) onBulkPatch?.(plan.patch);
   }
 
+  const toggleAll = () => selection?.onToggleMany(movableShown.map((tool) => tool.name), allState !== 'all');
+
   return (
     <div className="flex flex-col gap-2.5">
       {/* A list with nothing movable draws no control, so it has no words to
@@ -177,21 +179,11 @@ export function ToolList({
           <SelectCheckbox
             state={allState}
             label={t('plugins:detail.bulkSelectAllAria')}
-            onToggle={() =>
-              selection.onToggleMany(
-                movableShown.map((tool) => tool.name),
-                allState !== 'all',
-              )
-            }
+            onToggle={toggleAll}
           />
           <button
             type="button"
-            onClick={() =>
-              selection.onToggleMany(
-                movableShown.map((tool) => tool.name),
-                allState !== 'all',
-              )
-            }
+            onClick={toggleAll}
             className="text-xs hover:underline underline-offset-2"
             style={{ color: 'var(--color-text-tertiary)' }}
           >

@@ -6,6 +6,7 @@
  * owns the title and the footer, so the computer step can show it too.
  */
 import { BRAND_NAME } from '@/config/brand';
+import { formatClock } from '@/lib/elapsed';
 import { useHereT } from '@/lib/hereT';
 import { AlertTriangle, Check, Laptop } from 'lucide-react';
 import { CreateRefusal } from '@/pages/ChatAgent/components/addComputer';
@@ -31,8 +32,6 @@ const STEP_STATES: Record<Exclude<PairStage, 'ask' | 'confirm' | 'restart'>, { l
   failed: { login: 'done', pair: 'failed' },
   paired: { login: 'done', pair: 'done' },
 };
-
-const elapsed = (seconds: number) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
 
 function Points({ account }: { account: string }) {
   const t = useHereT();
@@ -97,7 +96,7 @@ export function ThisMacPairingBody({ pairing, status }: { pairing: ThisMacPairin
         <ProgressStep n={3} state={pair} title={t(`${T}.step.pairing`)}>
           {stage === 'failed' ? refusal : (
             <p role="status" className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
-              {t(`${T}.step.pairingDetail`, { elapsed: elapsed(pairing.elapsedSeconds) })}
+              {t(`${T}.step.pairingDetail`, { elapsed: formatClock(pairing.elapsedSeconds * 1000) })}
             </p>
           )}
         </ProgressStep>
