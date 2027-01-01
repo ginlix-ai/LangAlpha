@@ -41,6 +41,14 @@ async function openWhileDrawing() {
   return { ...finish, rerender };
 }
 
+it('draws an empty file as an empty page', async () => {
+  render(modal(() => Promise.resolve({ content: '' })));
+  await waitFor(() => expect(paged).toHaveBeenCalledWith({ pictures: 0, text: '' }));
+  await aWhile();
+  await waitFor(() => expect(save()).toHaveProperty('disabled', false));
+  expect(document.querySelector('.export-preview-skeleton')).toBeNull();
+});
+
 describe('exporting a report with a diagram', () => {
   beforeEach(() => {
     vi.clearAllMocks();
