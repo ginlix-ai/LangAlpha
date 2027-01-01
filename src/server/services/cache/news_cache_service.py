@@ -17,17 +17,12 @@ _TICKER_TTL = 180  # 3 min for ticker-specific news
 _MAX_ARTICLE_ID_LENGTH = 256
 
 
-def _cache_key(tickers: list[str] | None, limit: int, provider: str | None = None) -> str:
+def news_cache_key(tickers: list[str] | None, limit: int, provider: str | None = None) -> str:
     prefix = f"news:{provider}" if provider else "news"
     if tickers:
         tag = ",".join(sorted(t.upper() for t in tickers))
         return f"{prefix}:tickers:{tag}:{limit}"
     return f"{prefix}:general:{limit}"
-
-
-# Public alias — the news router and refresh poller derive lock / single-flight
-# keys from this, so it's part of the module's intentional surface, not private.
-news_cache_key = _cache_key
 
 
 def news_article_key(article_id: str) -> str:
@@ -52,7 +47,7 @@ class NewsCacheService:
     ) -> dict[str, Any] | None:
         try:
             cache = get_cache_client()
-            key = _cache_key(tickers, limit, provider)
+            key = news_cache_key(tickers, limit, provider)
             # RedisCacheClient.get already JSON-decodes — the value is a dict.
             return await cache.get(key)
         except Exception:
@@ -103,7 +98,7 @@ class NewsCacheService:
     ) -> None:
         try:
             cache = get_cache_client()
-            key = _cache_key(tickers, limit, provider)
+            key = news_cache_key(tickers, limit, provider)
             ttl = _TICKER_TTL if tickers else _GENERAL_TTL
             # The list and its articles in one pipeline. An article is
             # immutable, so it keeps the longest list TTL whichever list wrote

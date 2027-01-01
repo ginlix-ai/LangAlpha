@@ -175,11 +175,6 @@ def _met(output: str, error: str) -> bool:
     )
 
 
-def _off(computer_id: str, reason: str) -> MountState:
-    logger.info("livefs off for computer %s: %s", computer_id, reason)
-    return MountState(False, reason=reason)
-
-
 def _usable(sandbox: Any, user_id: str | None) -> bool:
     return (
         sandbox is not None
@@ -352,7 +347,8 @@ async def serve(
             False, reason="this machine does not mount", error=MountError.UNSUPPORTED
         )
     if not _usable(sandbox, user_id):
-        return _off(computer_id, "no sandbox or owner")
+        logger.info("livefs off for computer %s: no sandbox or owner", computer_id)
+        return MountState(False, reason="no sandbox or owner")
     base_url = effective_relay_base_url(provider)
     try:
         started = await _start(sandbox, computer_id, user_id, base_url, adopt=adopt)

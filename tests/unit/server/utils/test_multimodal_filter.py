@@ -5,7 +5,7 @@ import pytest
 
 from src.server.models.additional_context import MultimodalContext
 from src.server.models.chat_attachment import NATIVE_MAX_BYTES
-from src.server.services.chat_attachment_turns import save_attachments
+from src.server.services.chat_attachment_turns import write_unsaved
 from src.server.utils.multimodal_context import (
     _ext_from_desc,
     build_file_reminder,
@@ -101,7 +101,7 @@ class TestRouteFor:
         assert route_for(att, ["text", "image"]) == "file"
 
 
-# -- save_attachments ------------------------------------------------------------
+# -- write_unsaved ---------------------------------------------------------------
 
 
 class TestSaveAttachments:
@@ -109,7 +109,7 @@ class TestSaveAttachments:
     async def test_image_is_saved_at_a_relative_path(self):
         sandbox = _mock_sandbox()
         [att] = files = [_image()]
-        await save_attachments(files, sandbox, project=None)
+        await write_unsaved(files, sandbox, project=None)
         assert att.path is not None
         assert not att.path.startswith("/")  # must be relative
         assert att.path.startswith("work/uploads/")
@@ -119,7 +119,7 @@ class TestSaveAttachments:
     async def test_extensions_come_from_the_type(self):
         sandbox = _mock_sandbox()
         files = [_pdf(), _csv()]
-        await save_attachments(files, sandbox, project=None)
+        await write_unsaved(files, sandbox, project=None)
         assert files[0].path.endswith(".pdf") and files[1].path.endswith(".csv")
 
     @pytest.mark.asyncio
@@ -127,7 +127,7 @@ class TestSaveAttachments:
         sandbox = _mock_sandbox()
         sandbox.aupload_file_bytes = AsyncMock(side_effect=Exception("upload failed"))
         [att] = files = [_image()]
-        await save_attachments(files, sandbox, project=None)
+        await write_unsaved(files, sandbox, project=None)
         assert att.path is None
 
     @pytest.mark.asyncio
@@ -135,7 +135,7 @@ class TestSaveAttachments:
         sandbox = _mock_sandbox()
         sandbox.aupload_file_bytes = AsyncMock(return_value=False)
         [att] = files = [_image()]
-        await save_attachments(files, sandbox, project=None)
+        await write_unsaved(files, sandbox, project=None)
         assert att.path is None
 
 

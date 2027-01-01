@@ -200,15 +200,6 @@ async def read_for_model(att: TurnAttachment) -> bytes | None:
 # --- saving --------------------------------------------------------------------
 
 
-async def save_attachments(
-    files: list[TurnAttachment], sandbox: Any, *, project: ProjectContext | None
-) -> None:
-    """Save each file under the workspace's ``work/uploads`` and set its
-    ``path``; one that could not be saved keeps none."""
-    await pull_attachments(files, sandbox, project=project)
-    await write_unsaved(files, sandbox, project=project)
-
-
 async def pull_attachments(
     files: list[TurnAttachment], sandbox: Any, *, project: ProjectContext | None
 ) -> None:

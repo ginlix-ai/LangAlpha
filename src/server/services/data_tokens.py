@@ -178,10 +178,7 @@ async def revoke(
         return True
     computer_id = str(computer_id)
     try:
-        if workspace_revision is not None:
-            revocation = await db.revoke(computer_id, member=member, workspace_revision=workspace_revision)
-        else:
-            revocation = await db.revoke(computer_id, **({"member": member} if member else {}))
+        revocation = await db.revoke(computer_id, member=member, workspace_revision=workspace_revision)
     except Exception as e:
         logger.warning(
             "Market-data token row not revoked for computer %s (%s)",

@@ -456,18 +456,7 @@ class ChannelsFile(_GatewayFile[Snapshot, Written, tuple[str, dict[str, Any]] | 
                 for p in data.get("problems") or []
                 if isinstance(p, dict)
             ]
-            raise _refused(
-                problems
-                or [
-                    (
-                        "",
-                        str(
-                            data.get("message")
-                            or "the messaging service refused the save"
-                        ),
-                    )
-                ]
-            )
+            raise _refused(problems or [("", said or "the messaging service refused the save")])
         if answer.status == 503:
             if partly := _saved_in_part(data):
                 raise SavedInPart(partly)

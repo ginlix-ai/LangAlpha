@@ -1,7 +1,7 @@
 """Integration tests for the attachment save + route + inject pipeline.
 
 Exercises the full flow against a real Sandbox (MemoryProvider):
-  inline_attachment → save_attachments → route_for
+  inline_attachment → write_unsaved → route_for
   → inject_multimodal_context / build_file_reminder / build_unsupported_reminder
 
 No mocks: files are actually written to the sandbox filesystem and read back.
@@ -17,7 +17,7 @@ import pytest
 
 from src.server.models.additional_context import MultimodalContext
 from src.server.models.chat_attachment import TurnAttachment, TurnAttachments
-from src.server.services.chat_attachment_turns import save_attachments
+from src.server.services.chat_attachment_turns import write_unsaved
 from src.server.utils.multimodal_context import (
     build_file_reminder,
     build_unsupported_reminder,
@@ -113,7 +113,7 @@ class TestMultimodalUploadPipeline:
     )
     async def test_each_type_is_written_at_a_relative_path(self, shared_sandbox, make, ext, raw):
         [att] = files = [make()]
-        await save_attachments(files, shared_sandbox, project=None)
+        await write_unsaved(files, shared_sandbox, project=None)
         assert att.path is not None
         assert att.path.startswith("work/uploads/") and att.path.endswith(ext)
         content = await shared_sandbox.adownload_file_bytes(shared_sandbox.normalize_path(att.path))
@@ -121,7 +121,7 @@ class TestMultimodalUploadPipeline:
 
     async def test_several_files_get_unique_paths(self, shared_sandbox):
         files = [_make_image(), _make_pdf(), _make_xlsx(), _make_csv()]
-        await save_attachments(files, shared_sandbox, project=None)
+        await write_unsaved(files, shared_sandbox, project=None)
         paths = [a.path for a in files]
         assert all(paths) and len(set(paths)) == 4
 
@@ -129,7 +129,7 @@ class TestMultimodalUploadPipeline:
 
     async def test_claude_image_merged_with_path(self, shared_sandbox):
         files = [_make_image()]
-        await save_attachments(files, shared_sandbox, project=None)
+        await write_unsaved(files, shared_sandbox, project=None)
         _routed(files, ["text", "image", "pdf"])
 
         messages = inject_multimodal_context([{"role": "user", "content": "describe this chart"}], files)
@@ -142,7 +142,7 @@ class TestMultimodalUploadPipeline:
 
     async def test_deepseek_image_unsupported_reminder(self, shared_sandbox):
         files = [_make_image()]
-        await save_attachments(files, shared_sandbox, project=None)
+        await write_unsaved(files, shared_sandbox, project=None)
         _routed(files, ["text"])
         assert [a.route for a in files] == ["unsupported"]
 
@@ -154,7 +154,7 @@ class TestMultimodalUploadPipeline:
         """All saved; the image gets a block, the saved PDF a note naming its
         path, the xlsx a file note."""
         files = [_make_image(), _make_pdf(), _make_xlsx()]
-        await save_attachments(files, shared_sandbox, project=None)
+        await write_unsaved(files, shared_sandbox, project=None)
         _routed(files, ["text", "image", "pdf"])
         assert [a.route for a in files] == ["native", "native", "file"]
 
@@ -193,5 +193,5 @@ class TestMultimodalUploadPipeline:
         assert [c.type for c in contexts] == ["image", "pdf", "file"]
 
         files = [inline_attachment(c) for c in contexts]
-        await save_attachments(files, shared_sandbox, project=None)
+        await write_unsaved(files, shared_sandbox, project=None)
         assert [a.path.rsplit(".", 1)[1] for a in files] == ["png", "pdf", "csv"]

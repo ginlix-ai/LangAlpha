@@ -463,18 +463,11 @@ class InsightService:
         )
 
         now_et = datetime.now(self._tz)
-        next_job = self._next_job(now_et)
-        if next_job:
-            run_at, job_type = next_job
-            logger.info(
-                f"[MARKET_INSIGHT] Service started, "
-                f"next job: {job_type} at {run_at.strftime('%H:%M')} ET"
-            )
-        else:
-            logger.info(
-                "[MARKET_INSIGHT] Service started, "
-                "no more jobs today"
-            )
+        run_at, job_type = self._next_job(now_et)
+        logger.info(
+            f"[MARKET_INSIGHT] Service started, "
+            f"next job: {job_type} at {run_at.strftime('%H:%M')} ET"
+        )
 
     async def shutdown(self) -> None:
         """Gracefully stop the schedule loop."""
@@ -710,29 +703,18 @@ class InsightService:
         jobs.sort(key=lambda x: x[0])
         return jobs
 
-    def _remaining_jobs(
-        self, now_et: datetime
-    ) -> list[tuple[datetime, str]]:
-        """Return today's jobs that are still in the future (>= now)."""
-        return [
-            (t, jtype) for t, jtype in self._todays_schedule(now_et) if t >= now_et
-        ]
-
-    def _next_job(
-        self, now_et: datetime
-    ) -> Optional[tuple[datetime, str]]:
+    def _next_job(self, now_et: datetime) -> tuple[datetime, str]:
         """Return the next job to run (today or tomorrow)."""
-        remaining = self._remaining_jobs(now_et)
-        if remaining:
-            return remaining[0]
+        for job in self._todays_schedule(now_et):
+            if job[0] >= now_et:
+                return job
 
         # No more jobs today — return first job tomorrow
         tomorrow = now_et.date() + timedelta(days=1)
         tomorrow_start = datetime.combine(
             tomorrow, datetime.min.time(), tzinfo=self._tz
         )
-        tomorrow_jobs = self._todays_schedule(tomorrow_start)
-        return tomorrow_jobs[0] if tomorrow_jobs else None
+        return self._todays_schedule(tomorrow_start)[0]
 
     # ------------------------------------------------------------------
     # Main loop
@@ -776,19 +758,7 @@ class InsightService:
 
         while not self._shutdown_event.is_set():
             now_et = datetime.now(self._tz)
-            next_job = self._next_job(now_et)
-
-            if not next_job:
-                logger.warning(
-                    "[MARKET_INSIGHT] No scheduled jobs found, retrying in 1h"
-                )
-                if await self._sleep_until_or_shutdown(
-                    datetime.now(self._tz) + timedelta(hours=1)
-                ):
-                    return
-                continue
-
-            run_at, job_type = next_job
+            run_at, job_type = self._next_job(now_et)
             wait_seconds = (run_at - datetime.now(self._tz)).total_seconds()
 
             if wait_seconds > 0:
