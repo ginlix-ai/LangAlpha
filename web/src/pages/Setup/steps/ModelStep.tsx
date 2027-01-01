@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Navigate, useLocation, useNavigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { KeyRound } from 'lucide-react';
@@ -19,6 +19,10 @@ import { subscriptionKey } from '@/api/oauth';
 import { CLAUDE_CODE } from '@/lib/claudeCode';
 import { useTurnOnClaudeCode } from '@/hooks/useTurnOnClaudeCode';
 import { cn } from '@/lib/utils';
+import { withCopy } from '@/i18n';
+import { useComputerStatusFanout } from '@/pages/ChatAgent/hooks/useComputers';
+import { cloudCanCheckToken } from '@/hooks/useClaudeCodeSteps';
+import { openComputersPanel, useCloseComputersOnLeave, useComputersPanel } from '@/pages/ChatAgent/hooks/computerPanelStore';
 import { SetupFooter } from '../SetupFooter';
 import { useAnswerFlow, useChangeAnswers } from '../answers/flow';
 import { useSaveConnectedDefault } from '../answers/connectedDefault';
@@ -26,6 +30,14 @@ import { AnswersStrip, RowButton, SetupNote, StepError, StepKicker, StepLoadFail
 import { QUIET_LINK, connectedProviders, useProviderPick } from './connectStep/shared';
 
 const S = 'modelAccess.claudeCode.setup';
+const ComputersDialogHost = lazy(withCopy(() => import('@/pages/ChatAgent/components/ComputersDialogHost'), ['chatView', 'computers', 'filePanel', 'org', 'settings']));
+
+/** Keep watching a start after the user closes the dialog. */
+function SetupComputers() {
+  useComputerStatusFanout();
+  useCloseComputersOnLeave();
+  return <Suspense fallback={null}><ComputersDialogHost planInPlace /></Suspense>;
+}
 
 /**
  * The model the answers call for: Claude Code's setup token, for the own
@@ -64,7 +76,7 @@ export default function ModelStep() {
         />
       );
     case 'open':
-      return <ClaudeCodeTokenStep flow={flow} askConsent={step.askConsent} />;
+      return <ClaudeCodeTokenStep flow={flow} askConsent={step.askConsent} needsComputer={step.needsComputer} />;
   }
 }
 
@@ -82,7 +94,7 @@ type ClaudeCodeStepState =
    *  Claude Code on no cloud computer (`helper` says which). */
   | { kind: 'refused'; helper: string; values?: Record<string, string> }
   /** The sheet, asking first for the user's agreement to the token being stored (`askConsent`). */
-  | { kind: 'open'; askConsent: boolean };
+  | { kind: 'open'; askConsent: boolean; needsComputer?: boolean };
 
 /**
  * Where the Claude Code answer's step stands. The token saved for the cloud
@@ -112,10 +124,16 @@ function useClaudeCodeStep(flow: Flow): ClaudeCodeStepState {
   if (!saved) return { kind: 'open', askConsent: false };
   if (custodyLoading) return { kind: 'loading' };
   if (custodyUnread) return { kind: 'failed', retry };
-  if (!custody) return isPlatformMode ? { kind: 'refused', helper: BLOCKED } : { kind: 'open', askConsent: false };
-  if (custody.refusal === 'needs_own_computer') return { kind: 'refused', helper: 'models:modelAccess.claudeCode.hosted.paused' };
-  if (custody.mode !== 'stored' && !custody.offered.includes('stored')) return { kind: 'refused', helper: BLOCKED };
-  return { kind: 'open', askConsent: true };
+  if (!custody && isPlatformMode) return { kind: 'refused', helper: BLOCKED };
+  if (custody?.refusal === 'needs_own_computer') return { kind: 'refused', helper: 'models:modelAccess.claudeCode.hosted.paused' };
+  if (custody && custody.mode !== 'stored' && !custody.offered.includes('stored')) return { kind: 'refused', helper: BLOCKED };
+  // A cloud answer can arrive before the first VM exists. The server also
+  // accepts a connected personal computer without its own setup token.
+  const needsComputer = setup.cli_in_sandbox
+    && !setup.computers.some((c) => c.state === 'no_token' && !c.own_file)
+    && !flow.computers.some((c) => cloudCanCheckToken(c)
+      && !setup.too_small?.some((small) => small.computer_id === c.computer_id));
+  return { kind: 'open', askConsent: !!custody, needsComputer };
 }
 
 const BLOCKED = 'models:modelAccess.claudeCode.hosted.blocked';
@@ -146,7 +164,8 @@ function AnswersDeadEnd({ flow, testId, title, helper }: { flow: Flow; testId: s
  * asks for it over the ways to add the token, and the lead leaves the terms
  * to say how it is kept.
  */
-function ClaudeCodeTokenStep({ flow, askConsent }: { flow: Flow; askConsent: boolean }) {
+function ClaudeCodeTokenStep({ flow, askConsent, needsComputer }: { flow: Flow; askConsent: boolean; needsComputer?: boolean }) {
+  const { panel, specComputerId } = useComputersPanel();
   const { t } = useTranslation();
   const headingId = useId();
   const target = flow.tokenTarget;
@@ -159,6 +178,8 @@ function ClaudeCodeTokenStep({ flow, askConsent }: { flow: Flow; askConsent: boo
 
   const cloudDetail = t(isPlatformMode ? S + '.savedDetailCloud' : S + '.savedDetailServer');
   const hasToken = !!flow.facts?.claudeCodeToken && !replacing;
+  const waitingForComputer = needsComputer && !hasToken;
+  const create = waitingForComputer && !flow.computers.some((c) => c.status !== 'deleted');
   const lead = target.kind === 'computer'
     ? t('setup:answers.model.tokenForComputer', { name: target.name })
     : askConsent && !hasToken ? cloudDetail
@@ -180,7 +201,12 @@ function ClaudeCodeTokenStep({ flow, askConsent }: { flow: Flow; askConsent: boo
     <div>
       {flow.first && flow.answers && <AnswersStrip answers={flow.answers} />}
       <StepKicker>Claude Code</StepKicker>
-      <WizardStepHeader titleId={headingId} title={t('setup:answers.model.tokenTitle')} helper={lead} />
+      {(waitingForComputer || panel || specComputerId) && <SetupComputers />}
+      <WizardStepHeader
+        titleId={headingId}
+        title={t(waitingForComputer ? 'setup:answers.model.computerTitle' : 'setup:answers.model.tokenTitle')}
+        helper={waitingForComputer ? t('setup:answers.model.computerLead') : lead}
+      />
       {hasToken ? (
         <Group title={t('models:modelAccess.claudeCode.savedTag')}>
           <AccessRow
@@ -194,26 +220,32 @@ function ClaudeCodeTokenStep({ flow, askConsent }: { flow: Flow; askConsent: boo
           />
         </Group>
       ) : (
-        <ClaudeCodeTokenSheet
-          // A new destination (Home moved) starts the sheet over, so a token
-          // pasted or a sign-in begun for one never lands on another.
-          key={target.kind === 'computer' ? target.computerId : 'saved'}
-          target={target}
-          askConsent={askConsent}
-          onSaved={() => setReplacing(false)}
-          onSavingChange={setSaving}
-        />
+        // Keep a pending code or pasted token if the VM stops mid-sign-in.
+        <div hidden={waitingForComputer}>
+          <ClaudeCodeTokenSheet
+            // A new destination (Home moved) starts the sheet over, so a token
+            // pasted or a sign-in begun for one never lands on another.
+            key={target.kind === 'computer' ? target.computerId : 'saved'}
+            target={target}
+            askConsent={askConsent}
+            onSaved={() => setReplacing(false)}
+            onSavingChange={setSaving}
+          />
+        </div>
       )}
       {replacing && (
         <div className="mt-3">
           <RowButton onClick={() => setReplacing(false)} disabled={saving}>{t('common.cancel')}</RowButton>
         </div>
       )}
-      <SetupNote>{t('setup:answers.model.planOutNote')}</SetupNote>
+      {!waitingForComputer && <SetupNote>{t('setup:answers.model.planOutNote')}</SetupNote>}
       {flow.finishFailed && <StepError>{t('setup:answers.saveFailed')}</StepError>}
       <SetupFooter
         back={flow.back ? { label: t('setup:back'), onClick: flow.back } : null}
-        primary={{
+        primary={waitingForComputer ? {
+          label: t(create ? 'computer.newComputer' : 'workspace.manageComputers'),
+          onClick: () => openComputersPanel(create ? { view: 'create', returnTo: 'claudeCode' } : { view: 'list' }),
+        } : {
           label: t('setup:continue'),
           onClick: () => void next(),
           disabled: !flow.facts?.claudeCodeToken || flow.finishing || defaults.saving,

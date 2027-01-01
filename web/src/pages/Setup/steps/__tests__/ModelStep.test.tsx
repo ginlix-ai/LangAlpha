@@ -16,6 +16,7 @@ const h = vi.hoisted(() => ({
   models: 'claude_code',
   providers: [] as object[],
   tokenTarget: null as null | object,
+  computers: [] as object[],
   facts: null as null | object,
   custody: null as null | object,
   choose: vi.fn(),
@@ -35,6 +36,18 @@ const h = vi.hoisted(() => ({
   retrySetup: vi.fn(),
   featuresLoading: false,
   policy: null as null | object,
+}));
+vi.mock('@/pages/ChatAgent/components/ComputersDialogHost', async () => {
+  const { useComputersPanel, closeComputersPanel } = await import('@/pages/ChatAgent/hooks/computerPanelStore');
+  function Panel() {
+    const { panel } = useComputersPanel();
+    return panel ? <button onClick={closeComputersPanel}>{panel.view}</button> : null;
+  }
+  return { default: Panel };
+});
+vi.mock('@/pages/ChatAgent/hooks/useComputers', async (original) => ({
+  ...(await original<object>()),
+  useComputerStatusFanout: vi.fn(),
 }));
 vi.mock('@/hooks/useAccount', async () => {
   const { allows } = await import('@/lib/accountRules');
@@ -101,6 +114,7 @@ vi.mock('../../answers/flow', () => ({
     answers: { models: h.models, runsOn: 'own_computer' },
     first: false,
     tokenTarget: h.tokenTarget,
+    computers: h.computers,
     facts: h.facts,
     finish: h.finish,
     finishing: false,
@@ -346,6 +360,7 @@ describe('ModelStep, Claude Code on the cloud computer', () => {
     h.models = 'claude_code';
     h.setup = { on: true };
     h.tokenTarget = { kind: 'saved' };
+    h.computers = [];
     h.facts = { claudeCodeToken: false };
     h.custody = { mode: 'local', offered: ['stored'] };
     h.choose = vi.fn(async () => ({}));
@@ -358,6 +373,37 @@ describe('ModelStep, Claude Code on the cloud computer', () => {
     h.platform = true;
     h.refetchFeatures = vi.fn();
     vi.mocked(startClaudeCodeSignIn).mockClear();
+  });
+
+  it('offers computer setup before consent, then opens sign-in when the VM can check the token', async () => {
+    const home = { computer_id: 'home', kind: 'docker', status: 'running', resource_tier: 'performance' };
+    const setup = { on: true, cli_in_sandbox: true, computers: [] };
+    h.setup = setup;
+    renderStep();
+    await userEvent.click(screen.getByRole('button', { name: 'New computer' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'create' }));
+    expect(screen.queryByRole('checkbox')).toBeNull();
+    h.computers = [{ ...home, status: 'stopped' }];
+    act(() => setCustody({ ...h.custody }));
+    await userEvent.click(screen.getByRole('button', { name: /Manage computers/ }));
+    await userEvent.click(screen.getByRole('button', { name: 'list' }));
+    h.computers = [{ ...home, resource_tier: 'standard' }];
+    act(() => setCustody({ ...h.custody }));
+    expect(screen.queryByRole('checkbox')).toBeNull();
+    h.computers = [home];
+    h.setup = { ...setup, too_small: [home] };
+    act(() => setCustody({ ...h.custody }));
+    expect(screen.queryByRole('checkbox')).toBeNull();
+    h.setup = setup;
+    act(() => setCustody({ ...h.custody }));
+    expect(agree()).toBeVisible();
+    expect(startClaudeCodeSignIn).not.toHaveBeenCalled();
+  });
+
+  it('can check the saved token on a connected personal computer with no separate token', () => {
+    h.setup = { on: true, cli_in_sandbox: true, computers: [{ state: 'no_token' }] };
+    renderStep();
+    expect(agree()).toBeVisible();
   });
 
   /** A consent write the test answers when it chooses. */
@@ -394,6 +440,16 @@ describe('ModelStep, Claude Code on the cloud computer', () => {
     expect(screen.getByTestId('setup-token-refused')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Sign in with Claude' })).toBeNull();
     expect(screen.getByRole('button', { name: 'Change my answers' })).toBeInTheDocument();
+  });
+
+  it('requires a computer for a self-hosted sandbox even without a storage choice', async () => {
+    h.platform = false;
+    h.custody = null;
+    h.setup = { on: true, cli_in_sandbox: true, computers: [] };
+    renderStep();
+    expect(screen.queryByRole('button', { name: 'Sign in with Claude' })).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'New computer' }));
+    expect(await screen.findByRole('button', { name: 'create' })).toBeVisible();
   });
 
   it('opens the sheet with no agreement asked on a self-hosted server that offers no choice', () => {
