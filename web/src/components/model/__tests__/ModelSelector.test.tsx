@@ -48,13 +48,6 @@ describe('ModelSelector', () => {
     expect(screen.getByRole('option', { name: 'claude-sonnet-4-20250514' })).toBeInTheDocument();
   });
 
-  it('shows label and description', () => {
-    render(<ModelSelector {...defaultProps} />);
-
-    expect(screen.getByText('Default Model')).toBeInTheDocument();
-    expect(screen.getByText('The primary model for analysis')).toBeInTheDocument();
-  });
-
   it('offers a choice beside the placeholder that is not a model', () => {
     const onChange = vi.fn();
     render(

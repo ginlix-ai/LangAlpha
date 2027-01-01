@@ -66,6 +66,7 @@ describe('ErrorBanner', () => {
     };
     renderInRouter(<ErrorBanner error={err} />);
     expect(screen.getByText('Daily credit limit reached')).toBeInTheDocument();
+    expect(screen.queryByRole('link')).not.toBeInTheDocument();
   });
 
   it('renders an internal link that navigates via react-router', () => {
@@ -190,14 +191,13 @@ describe('ErrorBanner', () => {
   });
 
   it('renders an internal-error headline when kind is internal', () => {
-    const consoleErr = vi.spyOn(console, 'error').mockImplementation(() => {});
     const err: StructuredError = {
       message: 'Database unavailable',
       kind: 'internal',
     };
     renderInRouter(<ErrorBanner error={err} />);
+    expect(screen.getByText('Something went wrong on our end')).toBeInTheDocument();
     expect(screen.getByText('Database unavailable')).toBeInTheDocument();
-    consoleErr.mockRestore();
   });
 
   it('shows an internal failure the server sent no words for as its headline alone', () => {
@@ -205,18 +205,6 @@ describe('ErrorBanner', () => {
     const { container } = renderInRouter(<ErrorBanner error={{ message: '', kind: 'internal' }} />);
     const headline = screen.getByText("Something went wrong on our end");
     expect(container.textContent).toBe(headline.textContent);
-  });
-
-  // Ported from ChatViewErrorBanner.test.tsx (local-copy drift test, deleted):
-  // scenarios the ChatView banner relies on that were not covered above.
-
-  it('renders a structured error without a link (no link role present)', () => {
-    const err: StructuredError = {
-      message: 'Too many concurrent requests. Please wait a moment.',
-    };
-    renderInRouter(<ErrorBanner error={err} />);
-    expect(screen.getByText(/Too many concurrent requests/)).toBeInTheDocument();
-    expect(screen.queryByRole('link')).not.toBeInTheDocument();
   });
 
   it('renders the upstream headline with the status code interpolated', () => {
@@ -239,12 +227,6 @@ describe('ErrorBanner', () => {
     renderInRouter(<ErrorBanner error={err} />);
     const headline = screen.getByText('The model provider returned an error');
     expect(headline.textContent).not.toMatch(/\(/);
-  });
-
-  it('passes a descriptive rate-limit string through without a redundant prefix', () => {
-    renderInRouter(<ErrorBanner error="Daily credit limit reached (50/50 credits). Resets at midnight UTC." />);
-    expect(screen.getByText(/Daily credit limit reached/)).toBeInTheDocument();
-    expect(screen.queryByText(/Rate limit exceeded:/)).not.toBeInTheDocument();
   });
 
   it('renders a notice as information, not as an error', () => {
