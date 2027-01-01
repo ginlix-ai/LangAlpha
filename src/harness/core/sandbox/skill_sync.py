@@ -14,7 +14,7 @@ file.
 
 The reconciler's operations:
 
-- :func:`report` — scan every skill dir and ledger entry, compute content
+- :func:`scan`: walk every skill dir and ledger entry, compute content
   tree hashes (with a git-index-style stat cache so unchanged trees cost one
   ``lstat`` per file), and return the full picture for the server's decision
   matrix. Read-only except the stat cache, janitorial GC of orphaned
@@ -89,8 +89,6 @@ _CLEANUP_TIMEOUT_SECONDS = 5
 #: arguments, which grow with the ledger, stay out of the command.
 _SCRIPT = Path(__file__).with_name("_skill_sync_script.py").read_text(encoding="utf-8")
 _COMMAND = "python3 -I -c " + shlex.quote(_SCRIPT)
-_ARGS_ENV = ARGS_ENV
-_ARGS_FILE_ENV = ARGS_FILE_ENV
 # One environment string must fit the kernel's per-string limit (128 KiB on
 # Linux); larger arguments go up as a file.
 _MAX_ENV_ARGS = 96 * 1024
@@ -202,11 +200,6 @@ async def scan(
         args["shared"] = shared
     payload = await _run(sandbox, args, retry_policy=RetryPolicy.SAFE)
     return TierReport(payload["skills"], int(payload.get("kept") or 0))
-
-
-async def report(sandbox: "Sandbox", *, base: str | None = None) -> dict[str, Any]:
-    """:func:`scan`'s skills alone."""
-    return (await scan(sandbox, base=base)).skills
 
 
 async def apply_actions(

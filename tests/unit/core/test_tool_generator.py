@@ -60,7 +60,7 @@ def _info(**overrides) -> dict:
 
 
 class TestAnnotation:
-    """Tests for _annotation / _base_annotation (resolved schema → Python type)."""
+    """Tests for _annotation (resolved schema → Python type)."""
 
     def test_scalar_types(self):
         gen = ToolFunctionGenerator()

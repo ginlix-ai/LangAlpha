@@ -4,7 +4,6 @@ This package provides:
 - Core infrastructure (sandbox, MCP, sessions)
 - Agent implementations (AgentBuilder, tools, middleware)
 - Configuration system
-- Utility functions
 
 Quick start:
     from harness import AgentBuilder, AgentConfig

@@ -192,10 +192,6 @@ async def _publish_changed_vault(
     return True
 
 
-async def _no_vault_digest() -> None:
-    return None
-
-
 async def publish_vault_secrets(
     sandbox: "Sandbox", vault_secrets: Mapping[str, str]
 ) -> bool:
@@ -683,7 +679,7 @@ async def sync_sandbox_assets(
             _tool_snapshot(sandbox) if not defer_tools else asyncio.sleep(0, result=(None, None)),
             _read_vault_digest(sandbox)
             if vault_secrets is not None
-            else _no_vault_digest(),
+            else asyncio.sleep(0),
             return_exceptions=True,
         )
         for result in snapshot:

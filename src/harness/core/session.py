@@ -654,27 +654,3 @@ class SessionManager:
                 "Session cleaned up (replacement retained)",
                 session_key=session_key,
             )
-
-    @classmethod
-    async def cleanup_all(cls) -> None:
-        """Clean up all active sessions."""
-        logger.info("Cleaning up all sessions", count=len(cls._sessions))
-
-        for session_key in list(cls._sessions.keys()):
-            await cls.cleanup_session(session_key)
-
-        logger.info("All sessions cleaned up")
-
-    @classmethod
-    def get_active_sessions(cls) -> list[str]:
-        """Get list of active session keys."""
-        return list(cls._sessions.keys())
-
-    @classmethod
-    def get_session_count(cls) -> int:
-        """Get count of active sessions.
-
-        Returns:
-            Number of active sessions
-        """
-        return len(cls._sessions)

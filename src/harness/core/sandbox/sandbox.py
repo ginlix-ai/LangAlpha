@@ -558,8 +558,6 @@ class Sandbox:
         value, and a non-secret left off the list costs one var instead of
         every sandbox create.
         """
-        import os
-
         from harness.agent.parts import sandbox_env
 
         withhold_credentials = platform_secrets_required()
@@ -815,12 +813,6 @@ class Sandbox:
         await self._wait_ready(timeout)
 
         assert self.runtime is not None
-        # Only set from config default when _work_dir is unset (fresh sandbox).
-        # reconnect() may have already fetched the real dir from the sandbox
-        # API — don't clobber it with the config default which can differ
-        # (e.g. /home/workspace vs /home/daytona after a config change).
-        if not self._work_dir:
-            self._work_dir = self.runtime.working_dir
 
     async def refresh_tools(self, **kwargs: Any) -> dict[str, Any]:
         """Force-rebuild all sandbox tool modules and packages.
@@ -832,16 +824,6 @@ class Sandbox:
         kwargs.setdefault("reusing_sandbox", True)
         result = await self.sync_sandbox_assets(**kwargs)
         return {"success": True, "refreshed_modules": result.refreshed_modules}
-
-    async def setup(self) -> None:
-        """Set up the sandbox environment.
-
-        For async initialization, use setup_sandbox_workspace() and
-        setup_tools_and_mcp() separately via Session.initialize().
-        """
-        await self.setup_sandbox_workspace()
-        await self.setup_tools_and_mcp()
-        logger.info("Sandbox setup complete", sandbox_id=self.sandbox_id)
 
     async def reconnect(
         self,
@@ -1069,15 +1051,6 @@ class Sandbox:
         )
         return replaced
 
-    # ── Unified manifest helpers ────────────────────────────────────────
-
-
-    # ── Unified manifest I/O ─────────────────────────────────────────
-
-
-    # ── Unified sync entry point ─────────────────────────────────────
-
-
     async def _ensure_sandbox_connected(self) -> None:
         await _reconnect.ensure_connected(self)
 
@@ -1243,12 +1216,6 @@ class Sandbox:
         return self.runtime.proxy_domain
 
 
-    @staticmethod
-    def _extract_sandbox_id(sandbox: object) -> str:
-        """Extract a stable ID string from a sandbox object."""
-        return sandbox.id if hasattr(sandbox, "id") else str(id(sandbox))
-
-
     def release_for_removal(self) -> None:
         """Let cleanup delete a sandbox it otherwise keeps: one no reconnect
         completed on, or a computer on its owner's machine. One left for
@@ -1325,20 +1292,6 @@ class Sandbox:
             await self.provider.close()
         except Exception as e:
             logger.debug("Failed to close provider", error=str(e))
-
-    async def __aenter__(self) -> "Sandbox":
-        """Async context manager entry."""
-        await self.setup()
-        return self
-
-    async def __aexit__(
-        self,
-        exc_type: type[BaseException] | None,
-        exc_val: BaseException | None,
-        exc_tb: TracebackType | None,
-    ) -> None:
-        """Async context manager exit."""
-        await self.cleanup()
 
     # ------------------------------------------------------------------
     # Delegators — implementations live in the sibling function modules
@@ -1436,7 +1389,7 @@ class Sandbox:
         self,
         local_skills_dirs: list[str],
         *,
-        manifest: dict[str, Any] | None = None,
+        manifest: dict[str, Any],
         existing_lock: dict[str, Any] | None = None,
         skills: SkillDelivery | None = None,
         baselines: Mapping[str, Mapping[str, Any]] | None = None,
@@ -1607,10 +1560,6 @@ class Sandbox:
 
     async def get_preview_server_logs(self, port: int) -> dict[str, Any]:
         return await _sessions.get_preview_server_logs(self, port)
-
-    async def stop_preview_server(self, port: int) -> bool:
-        return await _sessions.stop_preview_server(self, port)
-
 
     # -- files --
 

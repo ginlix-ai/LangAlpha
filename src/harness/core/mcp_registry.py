@@ -332,19 +332,16 @@ class MCPServerConnector:
             return base_env
 
         for key, value in self.config.env.items():
-            if isinstance(value, str):
-                expanded_value = os.path.expandvars(value)
-                base_env[key] = expanded_value
+            expanded_value = os.path.expandvars(value)
+            base_env[key] = expanded_value
 
-                if "${" in value and expanded_value != value:
-                    logger.debug(
-                        "Expanded environment variable",
-                        server=self.config.name,
-                        var=key,
-                        from_placeholder=value,
-                    )
-            else:
-                base_env[key] = value
+            if "${" in value and expanded_value != value:
+                logger.debug(
+                    "Expanded environment variable",
+                    server=self.config.name,
+                    var=key,
+                    from_placeholder=value,
+                )
 
         return base_env
 
@@ -358,7 +355,7 @@ class MCPServerConnector:
         url = self.backend_url or self.config.url
         if not url:
             return None
-        if "${" in url and self._operator_declared:
+        if "${" in url and _operator_declared(self.config):
             # The variables, not the url: an operator's server may sit at an
             # address the log's readers should not learn.
             logger.warning(
@@ -440,20 +437,9 @@ class MCPServerConnector:
         if task.done() and not task.cancelled():
             task.exception()  # retrieved; the attempt records its own failure
 
-    @property
-    def _operator_declared(self) -> bool:
-        return _operator_declared(self.config)
-
-    @property
-    def _pinned(self) -> bool:
-        return _pinned(self.config)
-
     async def _discovery_headers(self) -> dict[str, str] | None:
         headers, self._lent = await discovery_headers(self.config, host().mcp_discovery)
         return headers
-
-    def _resolve_headers(self) -> dict[str, str] | None:
-        return _configured_headers(self.config)
 
     def _tracks(self, request: httpx2.Request) -> bool:
         # Streamable HTTP's GET listen stream and DELETE teardown are optional
@@ -555,7 +541,7 @@ class MCPServerConnector:
                 # Custom headers ride on a preconfigured httpx client;
                 # streamable_http_client takes no headers of its own.
                 headers = await self._discovery_headers()
-                pinned = await self._pin(url) if self._pinned else None
+                pinned = await self._pin(url) if _pinned(self.config) else None
                 async with self._http_client(headers=headers, pinned=pinned) as http_client:
                     async with Client(
                         # Room for a whole list in one streamed reply, which
