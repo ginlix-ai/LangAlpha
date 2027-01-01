@@ -49,6 +49,7 @@ FROM python:3.13-slim-trixie
 ENV PYTHONUNBUFFERED=1
 
 # Install minimal system dependencies (patchright will install its own browser + deps).
+# ripgrep answers a Grep of past conversations on the server (transcript_rg.py).
 # tini is required so `init: true` in compose reaps orphaned browser subprocesses;
 # without it python (PID 1) leaks Chrome helpers on every cancelled scrapling fetch.
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -56,6 +57,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     fonts-liberation \
     curl \
     postgresql-client \
+    ripgrep \
     tini \
     && rm -rf /var/lib/apt/lists/*
 

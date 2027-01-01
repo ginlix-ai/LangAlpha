@@ -1,7 +1,9 @@
 """Past threads for the file tools on a machine the mount never serves.
 
-Where the mount serves, the tools reach transcripts through its links and a
-search runs in the sandbox. A machine it never serves (one brought over SSH)
+Where the mount serves, the tools reach transcripts through its links, and a
+Grep inside one transcripts folder is answered here as rg would
+(``search_as_rg``), since the mount paces its reads at one request a file. A
+machine it never serves (one brought over SSH)
 gets the same files as read-only filesystem routes over the mount's own
 routes, so Read and Grep see what Bash would there, from the rows. Grep then
 runs here: the files are fetched a batch at a time and matched off the event
@@ -18,8 +20,10 @@ turn alone.
 from __future__ import annotations
 
 import asyncio
+import functools
 import logging
 import posixpath
+import time
 from collections.abc import AsyncIterator, Callable, Iterator, Sequence
 from typing import Any
 
@@ -28,6 +32,7 @@ from harness.agent.backends.text_grep import PageGrep, compile_grep, grep_texts
 from harness.agent.backends.results import GrepAnswer
 from harness.agent.transcript import TranscriptTarget
 from harness.core.paths import THREAD_DIR_NAME, SandboxLayout, WorkspaceLayout
+from harness.core.sandbox import TranscriptSearch
 from src.server.database.thread_transcripts import ON_COMPUTER, Scope, own_thread
 from src.server.services import transcripts
 from src.server.services.livefs.history import (
@@ -37,6 +42,8 @@ from src.server.services.livefs.history import (
     read_file_with_digest,
     transcript_dir,
 )
+from src.server.services.livefs.transcript_rg import Stop, answerable, run_rg
+from src.server.services.transcript_files import run_held
 
 logger = logging.getLogger(__name__)
 
@@ -62,6 +69,16 @@ _BATCH_BYTES = 16 * 1024 * 1024
 # Files one search asks storage for at once, so that searches side by side
 # take turns at the download threads.
 _FETCHES = 8
+# Searches answered for rg at once in this process, and the bytes each holds
+# at a time: together they bound what searches side by side keep in memory.
+_AS_RG = asyncio.Semaphore(2)
+_AS_RG_BATCH_BYTES = 4 * 1024 * 1024
+# A file longer than this is the sandbox's to search: it is a batch of its own.
+_AS_RG_FILE_BYTES = 16 * 1024 * 1024
+# Seconds one batch has to be fetched: storage that hangs is told by the first.
+_AS_RG_BATCH_S = 2.0
+# Output one collects at most before the sandbox's rg runs instead.
+_AS_RG_CHARS = 8 * 1024 * 1024
 # Lines one content search of a folder's transcripts collects at most when
 # the Grep sets no lower limit; past this many, paging further finds nothing
 # more.
@@ -95,6 +112,20 @@ def _within(files: list[Any], budget: int) -> list[Any]:
         taken.append(f)
         size += f.byte_len
     return taken
+
+
+def _batches(files: list[Any], limit: int) -> Iterator[list[Any]]:
+    """``files`` in order, about ``limit`` bytes at a time."""
+    batch: list[Any] = []
+    size = 0
+    for f in files:
+        if batch and size + f.byte_len > limit:
+            yield batch
+            batch, size = [], 0
+        batch.append(f)
+        size += f.byte_len
+    if batch:
+        yield batch
 
 
 class _ReadOnlyFiles:
@@ -137,14 +168,19 @@ class TranscriptFiles(_ReadOnlyFiles):
         self.root_prefix = self._route.root_prefix
 
     async def _listed(self, path: str, *, newest_first: bool = False) -> list[Any]:
+        return (await self._listing(path, newest_first=newest_first))[0]
+
+    async def _listing(self, path: str, *, newest_first: bool) -> tuple[list[Any], bool]:
+        """The files at ``path``, and whether more were kept than one listing
+        reads, some of which may be there too."""
         from src.server.database import thread_transcripts as db
 
         relative = self._route._relative(path)
         if relative is None:
-            return []
+            return [], False
         short_id = relative.partition("/")[0]
         if short_id and not THREAD_DIR_NAME.match(short_id):
-            return []
+            return [], False
         listed = await db.list_transcript_tree(
             self._workspace_id,
             short_id or None,
@@ -152,13 +188,14 @@ class TranscriptFiles(_ReadOnlyFiles):
             newest_first=newest_first,
             scope=self._route.scope,
         )
-        return [
+        found = [
             f
             for f in listed
             if not relative
             or f"{f.short_id}/{f.path}" == relative
             or f"{f.short_id}/{f.path}".startswith(relative + "/")
         ]
+        return found, len(listed) >= _MAX_FILES
 
     def _absolute(self, listed: Any) -> str:
         return f"{self._route.root_prefix}{listed.short_id}/{listed.path}"
@@ -237,21 +274,9 @@ class TranscriptFiles(_ReadOnlyFiles):
             listed = await asyncio.to_thread(self._searched, listed, searches)
         taken = _within(listed, _SEARCH_BYTES)
 
-        def batches() -> Iterator[list[Any]]:
-            batch: list[Any] = []
-            size = 0
-            for f in taken:
-                if batch and size + f.byte_len > _BATCH_BYTES:
-                    yield batch
-                    batch, size = [], 0
-                batch.append(f)
-                size += f.byte_len
-            if batch:
-                yield batch
-
         async def pages() -> AsyncIterator[list[tuple[str, bytes]]]:
             # Fetched a batch at a time, a few blobs at once.
-            for batch in batches():
+            for batch in _batches(taken, _BATCH_BYTES):
                 held = await self._contents(batch)
                 yield [(self._absolute(f), held[f]) for f in batch if f in held]
 
@@ -279,6 +304,61 @@ class TranscriptFiles(_ReadOnlyFiles):
             len(listed),
         )
         return GrepAnswer(found, [note])
+
+    async def search_as_rg(self, search: TranscriptSearch, deadline: float) -> str | None:
+        """What rg prints for ``search`` through the mount's link to this
+        folder, the newest few megabytes of conversations first and in path
+        order among those; None where the sandbox's rg has to run, as it does
+        for one that cannot be done by ``deadline``.
+        A page is answered from a folder of any size where it fills in time."""
+        if not answerable(search):
+            return None
+        async with _AS_RG:
+            # Listed once it is this search's turn: a chat made private while it
+            # waited is not read.
+            files, cut = await self._listing(search.path, newest_first=True)
+            total = sum(f.byte_len for f in files)
+            whole = not cut and total <= _SEARCH_BYTES
+            if (
+                # A missing folder is rg's to report, and one file is one request.
+                not files
+                or any(self._absolute(f) == search.path for f in files)
+                or not (whole or search.bound)
+                or any(f.byte_len > _AS_RG_FILE_BYTES for f in files)
+            ):
+                return None
+            began, read = time.monotonic(), 0
+            entries: list[str] = []
+            size = 0
+            for batch in _batches(files, _AS_RG_BATCH_BYTES):
+                # One that will not finish leaves the search to the sandbox now,
+                # not at the deadline. The first second's rate says too little.
+                spent = time.monotonic() - began
+                if whole and spent > 1 and began + spent * total / read > deadline:
+                    return None
+                read += sum(f.byte_len for f in batch)
+                if read > _SEARCH_BYTES:
+                    return None
+                async with asyncio.timeout(_AS_RG_BATCH_S):
+                    held = await self._contents(batch)
+                stop = Stop()
+                found = await run_held(
+                    functools.partial(
+                        run_rg,
+                        search,
+                        [(self._absolute(f), held[f]) for f in batch if f in held],
+                        deadline - time.monotonic(),
+                        stop,
+                    ),
+                    on_cancel=stop.ask,
+                )
+                entries += found
+                size += sum(map(len, found))
+                if size > _AS_RG_CHARS:
+                    return None
+                if search.bound is not None and len(entries) >= search.bound:
+                    return "\n".join(entries[: search.bound])
+            return "\n".join(entries) if whole else None
 
 
 class ThreadFiles(TranscriptFiles):
@@ -417,20 +497,29 @@ class ComputerHistory:
         self._folders = tuple(folders)
         self._user_id = user_id
 
-    def routes(self, sandbox: Any) -> list[Any]:
+    def _transcripts(self, root: str) -> list[TranscriptFiles]:
         from src.server.database.home_workspace import acting_for
 
-        root = sandbox.computer_root.rstrip("/")
         machine = SandboxLayout.for_root(root)
         # Home's stand-in serves Home's transcripts, as the mount's tree does.
-        routes: list[Any] = [
+        return [
             TranscriptFiles(
                 acting_for(self._user_id, workspace_id), machine.for_workspace(folder)
             )
             for workspace_id, folder in self._folders
         ]
-        routes.append(IndexFile(self._computer_id, root))
-        return routes
+
+    def routes(self, sandbox: Any) -> list[Any]:
+        root = sandbox.computer_root.rstrip("/")
+        return [*self._transcripts(root), IndexFile(self._computer_id, root)]
+
+    def folder_at(self, root: str, path: str) -> tuple[str, TranscriptFiles] | None:
+        """The workspace whose transcripts folder holds ``path``, or is it,
+        with that folder's files, on a computer whose root is ``root``."""
+        for (workspace_id, _), route in zip(self._folders, self._transcripts(root)):
+            if f"{path}/".startswith(route.root_prefix):
+                return workspace_id, route
+        return None
 
     def serves(self, workspace_id: str | None) -> bool:
         return workspace_id is not None and any(

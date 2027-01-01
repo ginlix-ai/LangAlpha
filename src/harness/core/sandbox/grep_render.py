@@ -97,7 +97,8 @@ def render_grep_json(
     """
     events = []
     errors: list[str] = []
-    for raw in output.splitlines():
+    # Not ``splitlines``: a JSON string may hold U+2028 or U+0085 as it is.
+    for raw in output.split("\n"):
         try:
             event = json.loads(raw)
         except ValueError:

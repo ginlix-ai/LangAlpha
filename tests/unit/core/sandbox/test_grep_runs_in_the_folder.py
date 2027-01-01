@@ -394,3 +394,19 @@ async def test_a_cut_inside_the_first_match_is_no_match_found_but_a_cut(tmp_path
     )
 
     assert found.entries == [] and found.cut_after == 0
+
+
+@pytest.mark.skipif(shutil.which("rg") is None, reason="needs ripgrep")
+@pytest.mark.asyncio
+async def test_a_line_holding_another_line_end_comes_back_whole(tmp_path):
+    """rg's JSON holds U+2028 and U+0085 as they are, which are no end of its
+    event."""
+    folder = tmp_path / "root" / "Home"
+    folder.mkdir(parents=True)
+    (folder / "a.txt").write_text("one\u2028needle\x85two\n")
+
+    found = await agrep_content(
+        _sandbox(_LocalRuntime(folder.parent), folder), "needle", str(folder), "content"
+    )
+
+    assert found == [f"{folder}/a.txt:1:one\u2028needle\x85two"]

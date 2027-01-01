@@ -39,6 +39,7 @@ from harness.core.sandbox import path_locks as _path_locks
 from harness.core.sandbox.grep_render import render_grep_json
 from harness.core.sandbox.livefs_runtime.drive_protocol import MOUNT as DRIVE_MOUNT
 from harness.core.sandbox.livefs_runtime.protocol import MOUNT
+from harness.core.sandbox.livefs_mount import TranscriptSearch
 from harness.core.sandbox.path_resolution import held_back, rg_excluded
 from harness.core.sandbox.retry import RetryPolicy
 from harness.core.sandbox.runtime import (
@@ -932,7 +933,9 @@ async def agrep_content(
             root=sandbox._work_dir,
         )
         cmd.extend(rg_excluded(held_back(), cwd))
-        cmd.extend([pattern, search_path])
+        options = tuple(cmd[1:])
+        # A pattern may begin with a dash, as an option does.
+        cmd.extend(["-e", pattern, "--", search_path])
         cmd_str = (
             f"lost=; cd {shlex.quote(cwd)} 2>/dev/null || lost={_GREP_CWD_MISSING}; "
             + " ".join(shlex.quote(c) for c in cmd)
@@ -950,15 +953,21 @@ async def agrep_content(
         elif bound:
             cmd_str += f" | head -n {bound}"
         cmd_str += "; exit ${lost:-$?}"
-        result = await read_search(sandbox, cmd_str, timeout=60)
-        if getattr(result, "exit_code", None) == _GREP_CWD_MISSING:
-            logger.warning(
-                "Grep ran outside its directory, which is missing",
-                cwd=logged_path(cwd),
-                path=logged_path(path),
+        output, cut = None, False
+        mount = getattr(sandbox, "livefs", None)
+        if mount is not None and not held_back():
+            output = await mount.search_transcripts(
+                TranscriptSearch(options, pattern, search_path, cwd, output_mode, bound)
             )
-
-        output, cut = search_output(result)
+        if output is None:
+            result = await read_search(sandbox, cmd_str, timeout=60)
+            if getattr(result, "exit_code", None) == _GREP_CWD_MISSING:
+                logger.warning(
+                    "Grep ran outside its directory, which is missing",
+                    cwd=logged_path(cwd),
+                    path=logged_path(path),
+                )
+            output, cut = search_output(result)
         if cut:
             refused(
                 _guard_log,

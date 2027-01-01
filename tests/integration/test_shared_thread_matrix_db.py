@@ -338,6 +338,102 @@ async def test_a_threads_transcript(patched_get_db_connection, cleanup_tables, s
             assert reads == want, (who, thread)
 
 
+async def test_a_grep_of_a_computers_transcripts(patched_get_db_connection, cleanup_tables):
+    """The server's own answer to a Grep finds the files the mount serves
+    that computer and no other's, though all the folders have one path, and
+    follows a thread made private and a workspace moved, at the next Grep."""
+    from harness.core.paths import SandboxLayout
+    from harness.core.sandbox.livefs_mount import TranscriptSearch
+    from src.server.services.livefs.mount import Handle
+    from src.server.services.livefs.tokens import LivefsIdentity
+    from src.server.services.livefs.tree import LivefsError, LivefsTree
+
+    async with patched_get_db_connection() as conn:
+        s = await _seed(conn)
+        # Lee's own workspace, beside Pat's and the Semis desk.
+        lees, lees_thread, computers = str(uuid.uuid4()), str(uuid.uuid4()), {}
+        await conn.execute(
+            "INSERT INTO workspaces (workspace_id, user_id, name, status)"
+            " VALUES (%s, %s, 'lees', 'running')", (lees, LEE),
+        )
+        await conn.execute(
+            "INSERT INTO conversation_threads (conversation_thread_id, workspace_id,"
+            " current_status, thread_index) VALUES (%s, %s, 'completed', 0)", (lees_thread, lees),
+        )
+        await conn.execute(
+            "INSERT INTO thread_transcripts (conversation_thread_id, prefix, fingerprint)"
+            " VALUES (%s, 'turns', 'f')", (lees_thread,),
+        )
+        await conn.execute(
+            "INSERT INTO thread_transcript_files (conversation_thread_id, prefix, path,"
+            " user_id, sha256, byte_len, content) VALUES (%s, 'turns', 'turns/0001.jsonl',"
+            " %s, %s, 2, '{}')", (lees_thread, LEE, "0" * 64),
+        )
+        for ws, owner in ((s.ws, HOLDER), (s.mine, PAT), (lees, LEE), (None, PAT)):
+            computer = str(uuid.uuid4())
+            await conn.execute(
+                "INSERT INTO computers (computer_id, user_id, name, status, root_dir)"
+                " VALUES (%s, %s, %s, 'running', %s)", (computer, owner, computer, ROOT),
+            )
+            await conn.execute(
+                "UPDATE workspaces SET computer_id = %s, dir_name = 'work' WHERE workspace_id = %s",
+                (computer, ws),
+            )
+            computers[ws] = computer, owner
+
+    folder = SandboxLayout.for_root(ROOT).for_workspace("work").transcripts
+    # Whatever its links, so that only the rows decide.
+    tracker = SimpleNamespace(
+        starting=lambda: False, serving=lambda _: True, serves=lambda *_: True
+    )
+
+    async def found(of) -> set[str]:
+        """The threads a Grep on ``of``'s computer finds, the same as its
+        mount serves."""
+        computer, owner = computers[of]
+        handle = Handle(
+            computer, tracker, SimpleNamespace(layout=SandboxLayout(ROOT)), serve=None, link=None, renew=None
+        )
+        threads = (s.private, s.shared, s.own, lees_thread)
+
+        async def grep(path: str) -> set[str]:
+            answer = await handle.search_transcripts(TranscriptSearch(
+                options=("-l",), pattern=r"\{", path=path, cwd=ROOT, output_mode="files_with_matches"
+            ))
+            return {t for t in threads if f"/{t[:8]}/" in (answer or "")}
+
+        # Named outright, a thread answers as it does in its folder.
+        each = [await grep(f"{folder}/{t[:8]}") for t in threads]
+        tree, mounted = LivefsTree(LivefsIdentity(computer, owner, ROOT), None), set()
+        for ws in (s.ws, s.mine, lees):
+            try:
+                listing = await tree.list(f"workspaces/{ws}/transcripts")
+            except LivefsError:
+                continue
+            mounted |= {t for t in threads for e in listing.entries if e["name"] == t[:8]}
+        whole = await grep(folder)
+        assert whole == mounted == set().union(*each), of
+        return whole
+
+    async def change(query: str, *params) -> None:
+        async with patched_get_db_connection() as conn:
+            await conn.execute(query, params)
+
+    assert [await found(c) for c in (s.ws, s.mine, lees, None)] == [
+        {s.shared}, {s.own}, {lees_thread}, set()
+    ]
+    set_shared = "UPDATE conversation_threads SET workspace_shared_at = {} WHERE conversation_thread_id = %s"
+    await change(set_shared.format("NULL"), s.shared)
+    assert await found(s.ws) == set()
+    await change(set_shared.format("now()"), s.shared)
+    await change(
+        "UPDATE workspaces SET computer_id = %s WHERE workspace_id = %s", computers[None][0], s.mine
+    )
+    assert [await found(c) for c in (s.mine, None)] == [set(), {s.own}]
+    await change("UPDATE workspaces SET status = 'deleted' WHERE workspace_id = %s", lees)
+    assert [await found(c) for c in (lees, s.ws)] == [set(), {s.shared}]
+
+
 @pytest.fixture
 def published(monkeypatch):
     """Every event put on a Redis channel, as each feed connection would
