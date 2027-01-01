@@ -50,6 +50,7 @@ from harness.agent.middleware.tool.argument_parsing import parse_tool_args, text
 from harness.agent.middleware.tool.error_handling import format_tool_error
 from harness.agent.pending_calls import runnable_calls
 from harness.agent.wire import USER_REPLIED
+from src.packs.finance import order_rationale
 
 # What the interrupt payload calls itself, and the artifact key a receipt
 # rides under. Both are read by the client.
@@ -150,8 +151,12 @@ class OrderLedger(Protocol):
         tool_name: str,
         stamp: Mapping[str, Any],
         args: Mapping[str, Any],
+        rationale: Any = None,
     ) -> Proposed:
         """Record the attempt for this call, or return the one already there.
+
+        ``args`` is the call as the vendor gets it, and ``rationale`` what the
+        agent sent beside it on what the order rests on, unread.
 
         A call is the message that made it and its id together: a provider may
         repeat a call id in a later message.
@@ -312,6 +317,7 @@ class OrderGovernanceMiddleware(AgentMiddleware):
             if stamp and _order_of(stamp):
                 self._stamps[tool.name] = stamp
                 self._text_args[tool.name] = text_args(tool)
+                order_rationale.offer(tool, _order_of(stamp).get("action"))
         # Per-turn execution context, rebuilt by the node that proposes: which
         # attempt each call in flight belongs to. Never truth about whether a
         # call may run -- that answer is the guarded consume, on the row. A
@@ -395,15 +401,18 @@ class OrderGovernanceMiddleware(AgentMiddleware):
         # row stores, so all four agree on one form. Parsed into copies: the
         # message keeps the args as the model sent them, since every later
         # request carries it and its thinking was produced behind that form.
-        calls = [
-            {**call, "args": call_args(call, self._text_args[call["name"]])}
+        # What the order rests on is ours, so it comes off here, before the
+        # rest of the call is read as the order the vendor is sent.
+        split = [
+            order_rationale.split(call_args(call, self._text_args[call["name"]]))
             for call in calls
         ]
+        calls = [{**call, "args": args} for call, (args, _) in zip(calls, split)]
         proposals: dict[str, Proposed] = {}
-        for call in calls:
+        for call, (_, rationale) in zip(calls, split):
             stamp = self._stamps[call["name"]]
             proposed = await self._ledger.propose(
-                last_ai.id, call["id"], call["name"], stamp, call["args"]
+                last_ai.id, call["id"], call["name"], stamp, call["args"], rationale
             )
             proposals[call["id"]] = proposed
             self._attempts[call["id"]] = proposed.attempt_id
@@ -539,6 +548,11 @@ class OrderGovernanceMiddleware(AgentMiddleware):
                 f"Refused: this order ({_order_phrase(stamp)}) has no approved "
                 "execution on this turn.",
             )
+
+        call = request.tool_call
+        if order_rationale.ARGUMENT in (call.get("args") or ()):
+            args, _ = order_rationale.split(call["args"])
+            request = request.override(tool_call={**call, "args": args})
 
         grant = await self._ledger.consume(attempt_id)
         if isinstance(grant, Refusal):

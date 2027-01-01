@@ -22,6 +22,7 @@ from src.server.services import activity
 from src.server.services.activity import Action
 from src.server.services.trading_permission import (
     TRADING_AGREEMENT_VERSION,
+    RationaleRule,
     TradingPermission,
 )
 from src.server.utils.api import CurrentUserId, handle_api_exceptions
@@ -36,6 +37,9 @@ class TradingPermissionResponse(BaseModel):
     level: TradingPermission
     #: The level for orders in a brokerage's simulated account.
     paper_level: TradingPermission
+    #: Whether a real-money order says what it rests on, and a paper one.
+    rationale_rule: RationaleRule
+    paper_rationale_rule: RationaleRule
     #: The agreement a client must send back to choose a level that needs one.
     agreement_version: int = TRADING_AGREEMENT_VERSION
     agreed_at: Optional[datetime] = None
@@ -43,17 +47,19 @@ class TradingPermissionResponse(BaseModel):
 
 
 class TradingPermissionUpdate(BaseModel):
-    #: Either level, or both; one left out stays as it is.
+    #: Any of the four; one left out stays as it is.
     level: Optional[TradingPermission] = None
     paper_level: Optional[TradingPermission] = None
+    rationale_rule: Optional[RationaleRule] = None
+    paper_rationale_rule: Optional[RationaleRule] = None
     #: Required, and must be the current version, for a live level that lets
     #: an order out with no approval of its own; ignored for one that asks.
     agreement_version: Optional[int] = None
 
     @model_validator(mode="after")
-    def _names_a_level(self) -> "TradingPermissionUpdate":
-        if self.level is None and self.paper_level is None:
-            raise ValueError("name a level or a paper_level")
+    def _names_a_change(self) -> "TradingPermissionUpdate":
+        if not (self.level or self.paper_level or self.rationale_rule or self.paper_rationale_rule):
+            raise ValueError("name a level, a paper_level, a rationale_rule or a paper_rationale_rule")
         return self
 
 
@@ -62,6 +68,8 @@ def _response(row: dict | None) -> TradingPermissionResponse:
     return TradingPermissionResponse(
         level=levels.live,
         paper_level=levels.paper,
+        rationale_rule=levels.live_rationale,
+        paper_rationale_rule=levels.paper_rationale,
         # A stale acceptance granted nothing, so it is not shown as agreed.
         agreed_at=row["agreed_at"] if row and levels.live.needs_agreement else None,
         updated_at=row["updated_at"] if row else None,
@@ -101,9 +109,11 @@ async def update_trading_permission(
         user_id,
         live=body.level,
         paper=body.paper_level,
+        live_rationale=body.rationale_rule,
+        paper_rationale=body.paper_rationale_rule,
     )
     levels = levels_of_row(row)
-    if levels != previous:
+    if (levels.live, levels.paper) != (previous.live, previous.paper):
         activity.record(
             user_id, Action.TRADING_PERMISSION_CHANGED,
             detail={

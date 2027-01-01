@@ -16,8 +16,17 @@ from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, ConfigDict
 
 from src.packs.finance.database import trading_plans as db
-from src.packs.finance.trading_plan_gate import plan_view, was_edited
-from src.packs.finance.trading_plans import PlanStatus, PlanTerms, in_words, left_words, plain
+from src.packs.finance.trading_plan_gate import plan_view
+from src.packs.finance.trading_plans import (
+    PlanStatus,
+    PlanTerms,
+    ending,
+    in_words,
+    left_words,
+    plain,
+    plan_words,
+    was_edited,
+)
 from src.server.pack_api.http import (
     CallWorkspaceId,
     CurrentUserId,
@@ -38,15 +47,11 @@ class PlanChange(BaseModel):
     status: Literal["active", "paused", "stopped"]
 
 
-def _ending(account: str) -> str:
-    return f"ending {account[-4:]}"
-
-
 def _masked(terms: PlanTerms) -> PlanTerms:
     """For what lands in a command's output, which a shared chat shows."""
     if not terms.account:
         return terms
-    return terms.model_copy(update={"account": _ending(terms.account)})
+    return terms.model_copy(update={"account": ending(terms.account)})
 
 
 def _out(row: dict[str, Any], *, to_agent: bool = False) -> dict[str, Any]:
@@ -54,10 +59,7 @@ def _out(row: dict[str, Any], *, to_agent: bool = False) -> dict[str, Any]:
     used = row.get("used")
     view = plan_view(row)
     if to_agent:
-        # The agent's own words can name the account as well, and still name
-        # the one it asked for once the user picks another.
-        for account in filter(None, {terms.account, row["proposed_terms"].get("account")}):
-            view |= {k: view[k].replace(account, _ending(account)) for k in ("name", "reason")}
+        view |= plan_words(row)
     return {
         **view,
         "terms": _masked(terms).to_json() if to_agent else row["terms"],

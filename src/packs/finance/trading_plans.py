@@ -898,3 +898,33 @@ def left_words(terms: PlanTerms, used: Used) -> str | None:
         left = max(terms.max_value - used.value, Decimal(0))
         parts.append(f"{plain(left)} of {plain(terms.max_value)} {terms.currency} left")
     return ", ".join(parts) or None
+
+
+def asked_short(row: Mapping[str, Any]) -> bool:
+    """Whether the agent asked for short sales, which the user alone turns on."""
+    return bool(row["proposed_terms"].get("allow_short"))
+
+
+def was_edited(row: Mapping[str, Any]) -> bool:
+    """Whether the user changed the limits, which leaves ``reason`` telling of
+    others. Leaving short sales off is an answer, not a change."""
+    asked, holds = row["proposed_terms"], row["terms"]
+    if asked_short(row):
+        asked, holds = ({**t, "allow_short": None} for t in (asked, holds))
+    return asked != holds
+
+
+def ending(account: str) -> str:
+    """An account as words that are not the user's own screen name it."""
+    return f"ending {account[-4:]}"
+
+
+def plan_words(row: Mapping[str, Any]) -> dict[str, str]:
+    """A plan's name and reason with its account masked. They are the agent's
+    words, which can name it, and still name the one it asked for once the
+    user picks another."""
+    words = {"name": row["name"], "reason": row["reason"]}
+    for terms in (row["terms"], row["proposed_terms"]):
+        if account := terms.get("account"):
+            words = {k: v.replace(account, ending(account)) for k, v in words.items()}
+    return words

@@ -54,7 +54,7 @@ _COLUMNS = ", ".join(
     vendor tool action mode account_ref order_json approval_required
     decided_at decision_message executed_at dispatched_at
     vendor_order_id route action_url parent_attempt_id failure created_at
-    unlisted_at plan_id plan
+    unlisted_at plan_id plan rationale
     """.split()
 )
 
@@ -256,7 +256,8 @@ _READ = f"""
                AND r.conversation_thread_id = page.thread_id) AS turn_index,
            (SELECT jsonb_agg(jsonb_build_object(
                        'attempt_id', call.attempt_id, 'action', call.action,
-                       'order_json', call.order_json, 'dispatched_at', call.dispatched_at
+                       'order_json', call.order_json, 'dispatched_at', call.dispatched_at,
+                       'plan', call.plan, 'rationale', call.rationale
                    ) ORDER BY call.dispatched_at, call.created_at, call.attempt_id)
               FROM order_attempts AS placed JOIN order_attempts AS call ON {_TOLD_BY_ORDER}
              WHERE placed.attempt_id = page.attempt_id
@@ -317,6 +318,7 @@ async def list_orders(
     mode: str | None = None,
     state: OrderState | None = None,
     asset_class: str | None = None,
+    symbol: str | None = None,
     cursor: str | None = None,
     limit: int = PAGE_SIZE,
 ) -> tuple[list[dict[str, Any]], str | None]:
@@ -344,6 +346,25 @@ async def list_orders(
     if asset_class:
         # An amend names no instrument, so its class is its order's.
         where.append(f"COALESCE({_TARGET}, call.order_json) ->> 'asset_class' = %(asset_class)s")
+    if symbol:
+        # An option goes by its underlying, as a reader asks for it, and a
+        # combo by its legs': a symbol, or a code such as
+        # ``US.AAPL260116C00150000``. Legs that give only the vendor's contract
+        # ids name no ticker to match.
+        where.append(
+            f"""(%(symbol)s IN (
+                COALESCE({_TARGET}, call.order_json) #>> '{{instrument,symbol}}',
+                COALESCE({_TARGET}, call.order_json) #>> '{{instrument,underlying}}',
+                COALESCE({_TARGET}, call.order_json) #>> '{{instrument,pair}}')
+                OR EXISTS (
+                    SELECT 1 FROM jsonb_path_query(
+                        COALESCE({_TARGET}, call.order_json), '$.instrument.legs[*]') AS leg
+                     WHERE %(symbol)s IN (
+                        leg ->> 'symbol',
+                        regexp_replace(
+                            regexp_replace(leg ->> 'code', '^[^.]+[.]', ''),
+                            '[0-9]{{6}}[CP][0-9]+$', ''))))"""
+        )
     if after:
         where.append(
             f"({_IS_OPEN}, call.created_at, call.attempt_id)"
@@ -372,6 +393,7 @@ async def list_orders(
                     "vendor": vendor,
                     "mode": mode,
                     "asset_class": asset_class,
+                    "symbol": symbol,
                     "limit": limit + 1,
                     **(after._asdict() if after else {}),
                 },

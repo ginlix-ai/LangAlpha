@@ -42,6 +42,8 @@ TRADING_KEYS = (
     "trading_permission",
     "trading_paper_permission",
     "trading_asks_on",
+    "trading_rationale",
+    "trading_paper_rationale",
     "trading_settings_url",
     "trading_order_skill",
 )
@@ -86,6 +88,8 @@ class _FinanceProfile:
                     level=profile["trading_permission"],
                     paper_level=profile.get("trading_paper_permission"),
                     asks_on=profile.get("trading_asks_on"),
+                    rationale=profile.get("trading_rationale"),
+                    paper_rationale=profile.get("trading_paper_rationale"),
                     trading_settings_url=profile.get("trading_settings_url"),
                     order_skill=bool(profile.get("trading_order_skill")),
                 ).split()

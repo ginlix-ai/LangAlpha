@@ -42,7 +42,7 @@ logger = logging.getLogger(__name__)
 _COLUMNS = """
     plan_id, user_id, workspace_id, thread_id, name, reason, mode, terms,
     proposed_terms, expires_at, status, status_reason, decision_message,
-    decided_at, created_at, updated_at
+    decided_at, created_at, updated_at, files
 """
 
 #: The most ended plans one listing reads, newest first. One an order can still
@@ -89,6 +89,7 @@ async def propose_plan(
     workspace_id: str | None,
     thread_id: str | None,
     run_id: str | None,
+    files: Sequence[Mapping[str, Any]] = (),
 ) -> dict[str, Any]:
     """Write the plan one call proposes, or return the one already there: the
     node that proposes runs again on every resume.
@@ -105,8 +106,8 @@ async def propose_plan(
                 INSERT INTO trading_plans
                     (user_id, message_id, tool_call_id, name, reason, mode, terms,
                      proposed_terms, expires_at, workspace_id, thread_id,
-                     conversation_response_id)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                     conversation_response_id, files)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                 ON CONFLICT ON CONSTRAINT trading_plans_call_key
                 DO UPDATE SET updated_at = trading_plans.updated_at
                 RETURNING {_COLUMNS}
@@ -124,6 +125,7 @@ async def propose_plan(
                     workspace_id,
                     thread_id,
                     run_id,
+                    SafeJson(list(files)) if files else None,
                 ),
             )
             return _row(await cur.fetchone())  # type: ignore[return-value]
@@ -285,6 +287,14 @@ async def get_plan(user_id: str, plan_id: str) -> dict[str, Any] | None:
             )
             row = _row(await cur.fetchone())
             return (await _with_used(cur, [row]))[0] if row else None
+
+
+async def plan_row(cur, plan_id: str) -> dict[str, Any] | None:
+    """A plan as stored, in the caller's transaction."""
+    await cur.execute(
+        f"SELECT {_COLUMNS} FROM trading_plans WHERE plan_id = %s", (plan_id,)
+    )
+    return _row(await cur.fetchone())
 
 
 async def find_plan(

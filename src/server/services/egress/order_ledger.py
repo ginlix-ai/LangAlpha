@@ -11,12 +11,14 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Sequence
+from dataclasses import replace
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any, Mapping
 
 from langchain_core.messages import ToolMessage
 from psycopg.rows import dict_row
 
+from src.packs.finance import order_rationale
 from src.packs.finance.order_governance import (
     ExecutionGrant,
     Proposed,
@@ -42,14 +44,16 @@ from src.packs.finance.database.order_attempts import (
     refuse_attempt,
     trading_disabled,
 )
+from src.packs.finance.database.trading_permission import current_levels
 from src.packs.finance.database.trading_plans import (
     Answer,
     Held,
     ask_plans,
     lock_order_approval,
     plan_left,
+    plan_row,
 )
-from src.packs.finance.trading_plans import left_words, miss_words
+from src.packs.finance.trading_plans import WITHDRAWING, left_words, miss_words
 from src.packs.finance.database.order_reconciliation import refuse_cut_off_proposal
 from src.server.models.orders import (
     attempt_row_to_response,
@@ -79,7 +83,7 @@ from src.server.services.egress.execution_token import (
 if TYPE_CHECKING:
     from src.server.services.orders.status_read import StatusReader
 from src.server.services.tool_binding import inputs_from_row
-from src.server.services.trading_permission import level_of
+from src.server.services.trading_permission import RationaleRule, level_of
 from src.server.services.wakeups.placed import placed_note
 from src.utils import refusals
 
@@ -132,12 +136,14 @@ class OrderAttemptLedger:
         thread_id: str | None = None,
         run_id: str | None = None,
         turn_index: int | None = None,
+        runs_in: str | None = None,
     ) -> None:
         self._user_id = user_id
         self._workspace_id = workspace_id
         self._thread_id = thread_id
         self._run_id = run_id
         self._turn_index = turn_index
+        self._runs_in = runs_in
 
     @property
     def ids(self) -> dict[str, str | None]:
@@ -147,6 +153,7 @@ class OrderAttemptLedger:
             "workspace_id": self._workspace_id,
             "thread_id": self._thread_id,
             "run_id": self._run_id,
+            "runs_in": self._runs_in,
         }
 
     # -- proposal ------------------------------------------------------------
@@ -158,6 +165,7 @@ class OrderAttemptLedger:
         tool_name: str,
         stamp: Mapping[str, Any],
         args: Mapping[str, Any],
+        rationale: Any = None,
     ) -> Proposed:
         vendor = str(stamp.get("vendor") or "")
         tool = str(stamp.get("tool") or tool_name)
@@ -199,8 +207,16 @@ class OrderAttemptLedger:
             "order": parsed,
             "parent_id": parent,
         }
-        # Read outside the transaction: a brokerage's answer can take seconds.
-        held = await self._held(asking) if may_ask_plans else None
+        kept, unkept = order_rationale.Kept(), None
+        # Nothing holds back a withdrawal, so nothing is read for one.
+        if problem is None and action not in WITHDRAWING:
+            try:
+                kept = await self._rationale(message_id, tool_call_id, rationale, judged_as)
+            except order_rationale.Refused as e:
+                unkept = str(e)
+        # Read outside the transaction, as the files are: a brokerage's answer
+        # can take seconds.
+        held = await self._held(asking) if may_ask_plans and problem is None else None
         # One transaction from what the user has set to the attempt it lets
         # out: a level, a switch or a plan changed in between, or another
         # order taking the same room in a plan, waits for this one.
@@ -214,6 +230,24 @@ class OrderAttemptLedger:
                 if problem is None and levels.of(judged_as).blocks:
                     if problem := trading_disabled(action):
                         problem_code = TRADING_DISABLED
+                rule = levels.rationale_of(judged_as)
+                # A call already recorded keeps the rationale of its first pass, and
+                # was held to the rule then: the user may have approved it since.
+                if rule is RationaleRule.OFF or await find_attempt_id(
+                    self._user_id, message_id, tool_call_id, conn=conn
+                ):
+                    kept = order_rationale.Kept()
+                elif problem is None and unkept:
+                    problem = unkept
+                    problem_code = "rationale_refused"
+                elif (
+                    problem is None
+                    and rule is RationaleRule.REQUIRED
+                    and not kept.reason
+                    and action in order_rationale.NEW_ORDERS
+                ):
+                    problem = order_rationale.REASON_REQUIRED
+                    problem_code = "reason_required"
                 said: Answer | None = None
                 if (
                     problem is None
@@ -223,6 +257,8 @@ class OrderAttemptLedger:
                     said = await ask_plans(cur, **asking, held=held)
                 if said is not None and said.miss is None:
                     approval_required = False
+                    if rule is not RationaleRule.OFF and action not in WITHDRAWING:
+                        kept = await self._under(cur, said.plan_id, kept)
             row = await insert_attempt(
                 user_id=self._user_id,
                 message_id=message_id,
@@ -249,30 +285,28 @@ class OrderAttemptLedger:
                 parent_attempt_id=parent,
                 plan_id=said.plan_id if said and said.miss is None else None,
                 plan=said.to_json() if said else None,
+                rationale=kept.to_json(),
                 conn=conn,
             )
-        attempt = attempt_row_to_response(row)
-        # Written first and refused after, so the call still has the attempt
-        # it is settled by: an order the card could show one way and the
-        # vendor run another is never put to the user, and its execution finds
-        # it refused. A row a resume finds already decided is left alone.
-        if problem is not None and attempt.status in (
-            AttemptStatus.PROPOSED,
-            AttemptStatus.APPROVED,
-        ):
+            # Written first and refused after, so the call still has the attempt
+            # it is settled by: an order the card could show one way and the
+            # vendor run another is never put to the user, and its execution
+            # finds it refused. In the one transaction, so no replay meets it
+            # waiting. A row a resume finds already decided is left alone.
+            refused = problem and await refuse_attempt(
+                str(row["attempt_id"]),
+                f"{REFUSAL_PREFIX} {problem}. The order was not sent.",
+                code=problem_code,
+                conn=conn,
+            )
+        if refused:
             refusals.refused(
                 logger, "orders.arguments",
                 "[ORDERS] brokerage %s tool %r: attempt %s refused before approval: %s",
-                vendor, tool, attempt.attempt_id, problem,
+                vendor, tool, refused["attempt_id"], problem,
                 key=(self._user_id, vendor, tool),
             )
-            refused = await refuse_attempt(
-                attempt.attempt_id,
-                f"{REFUSAL_PREFIX} {problem}. The order was not sent.",
-                code=problem_code,
-            )
-            if refused is not None:
-                attempt = attempt_row_to_response(refused)
+        attempt = attempt_row_to_response(refused or row)
         return Proposed(
             attempt_id=attempt.attempt_id,
             # Off the row the insert returned, never a second read: the
@@ -284,6 +318,34 @@ class OrderAttemptLedger:
             ),
             summary=order_summary(attempt),
         )
+
+    async def _rationale(
+        self, message_id: str, tool_call_id: str, rationale: Any, mode: Any
+    ) -> order_rationale.Kept:
+        """What the order rests on, its files copied. Nothing is copied for a
+        call already recorded, nor where the user turned rationales off."""
+        sent = order_rationale.parse(rationale)
+        if not (sent.files or sent.plan_id):
+            return order_rationale.Kept(sent.reason)
+        if (await current_levels(self._user_id)).rationale_of(mode) is RationaleRule.OFF:
+            return order_rationale.Kept()
+        if await self.find(message_id, tool_call_id):
+            return order_rationale.Kept()
+        return await order_rationale.keep(
+            sent,
+            user_id=self._user_id,
+            workspace_id=self._workspace_id,
+            runs_in=self._runs_in,
+        )
+
+    @staticmethod
+    async def _under(cur, plan_id: str, kept: order_rationale.Kept) -> order_rationale.Kept:
+        """``kept`` with the plan that let the order out, unless the agent
+        named another: that one is why, and ``plan_id`` still says which let it."""
+        if kept.plan and kept.plan["plan_id"] != plan_id:
+            return kept
+        row = await plan_row(cur, plan_id)
+        return replace(kept, plan=order_rationale.of_plan(row)) if row else kept
 
     async def _held(self, asking: Mapping[str, Any]) -> Held | None:
         """What the account holds of what this order sells, read from the

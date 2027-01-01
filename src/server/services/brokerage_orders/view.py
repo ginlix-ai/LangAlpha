@@ -100,12 +100,24 @@ def _instrument_text(ref: Any) -> str:
     return ""
 
 
+def order_size(order: BrokerOrder) -> Optional[str]:
+    """The quantity, or the amount of money for an order sized by that:
+    ``100`` or ``$500.00``."""
+    if order.qty is not None:
+        return plain(order.qty)
+    if order.notional is None:
+        return None
+    return fmt_price(
+        float(order.notional.amount), order.notional.currency or order.currency or "USD", group=True
+    )
+
+
 def _summary(attempt: Mapping[str, Any], order: BrokerOrder, *, with_mode: bool) -> str:
     parts = []
     side = (order.side or "").replace("_", " ")
-    qty = plain(order.qty) if order.qty is not None else None
+    size = order_size(order)
     parts.append(
-        " ".join(x for x in (side, qty, _instrument_text(order.instrument)) if x)
+        " ".join(x for x in (side, size, _instrument_text(order.instrument)) if x)
     )
     if order.order_type:
         words = order.order_type.replace("_", " ")
