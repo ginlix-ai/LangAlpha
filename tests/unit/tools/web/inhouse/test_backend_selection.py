@@ -12,10 +12,6 @@ class TestBackendSelection:
         wrapper = SafeCrawlerWrapper()
         assert wrapper._backend == "scrapling"
 
-    def test_explicit_scrapling_backend(self):
-        wrapper = SafeCrawlerWrapper(backend="scrapling")
-        assert wrapper._backend == "scrapling"
-
     @pytest.mark.asyncio
     async def test_get_crawler_scrapling(self):
         wrapper = SafeCrawlerWrapper(backend="scrapling")
@@ -28,8 +24,9 @@ class TestBackendSelection:
             SafeCrawlerWrapper(backend="nonexistent")
 
     @pytest.mark.asyncio
-    async def test_crawler_is_cached(self):
-        wrapper = SafeCrawlerWrapper(backend="scrapling")
+    @pytest.mark.parametrize("backend", ["scrapling", "router"])
+    async def test_crawler_is_cached(self, backend):
+        wrapper = SafeCrawlerWrapper(backend=backend)
         crawler1 = await wrapper._get_crawler()
         crawler2 = await wrapper._get_crawler()
         assert crawler1 is crawler2
@@ -40,10 +37,3 @@ class TestBackendSelection:
         crawler = await wrapper._get_crawler()
         from src.tools.web.inhouse.content_router import ContentRouter
         assert isinstance(crawler, ContentRouter)
-
-    @pytest.mark.asyncio
-    async def test_router_backend_cached(self):
-        wrapper = SafeCrawlerWrapper(backend="router")
-        crawler1 = await wrapper._get_crawler()
-        crawler2 = await wrapper._get_crawler()
-        assert crawler1 is crawler2

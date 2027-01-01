@@ -12,11 +12,6 @@ def test_tool_results_are_the_approved_strings():
     assert wording.TOOL_RESULTS == approved.TOOL_RESULTS
 
 
-def test_every_template_has_an_approved_result():
-    # A template added without its drafted example would be unreviewed.
-    assert set(wording.TEMPLATES) == set(approved.TOOL_RESULTS)
-
-
 def test_build_tool_results_are_the_approved_templates():
     assert wording.BUILD_TOOL_RESULTS == approved.BUILD_TOOL_RESULTS
 

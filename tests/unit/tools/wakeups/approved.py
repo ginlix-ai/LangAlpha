@@ -96,14 +96,6 @@ CONFIRM_RESULTS = {
     "for the user).\n"
     "- w_5d1e (Morning brief): at Wed 2026-10-21 08:30 CST in Asia/Shanghai, the user's "
     "timezone, in 10 h 33 min.",
-    "pending": "Pending wakeups (the user is in Asia/Shanghai, now Tue 22:31):\n"
-    "- w_3f2a (NVDA pullback entry): cron */5 10-15 * * 1-5 in America/New_York. 7 of 24 "
-    "checks done; next Tue 2026-10-20 10:35 EDT, in 4 min (Tue 22:35 for the user); last "
-    "Tue 2026-10-20 11:55 EDT (Tue 23:55 for the user), the 24-check limit.\n"
-    "- w_91c0 (NVDA breakdown): NVDA below $198.00; lapses Wed 2026-10-21 16:00 EDT (Thu "
-    "04:00 for the user).\n"
-    "- w_0be7 (NVDA entry order): order 7712045 (buy 100 NVDA, limit $200.00, at moomoo) "
-    "fills or ends; lapses Tue 2026-10-27 10:12 EDT if it does neither.",
 }
 
 WAKE_LINES = {

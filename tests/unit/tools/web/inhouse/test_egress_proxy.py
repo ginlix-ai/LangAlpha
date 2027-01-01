@@ -654,8 +654,6 @@ async def test_a_redirect_inward_at_tier1_spawns_no_browser(public_test):
 
 @pytest.mark.asyncio
 async def test_an_unresolvable_host_reads_as_unreachable(monkeypatch):
-    import socket
-
     def getaddrinfo(host, port, **kwargs):
         raise socket.gaierror("Name or service not known")
 
@@ -701,7 +699,6 @@ async def test_a_host_refusing_the_connection_still_skips_the_browsers(public_te
     """Behind the proxy curl never sees the refusal itself, only the proxy's
     502; it still reads as an unreachable host, as a direct dial's did."""
     pytest.importorskip("curl_cffi")
-    import socket
 
     crawler = ScraplingCrawler()
     with (

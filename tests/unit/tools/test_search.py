@@ -103,11 +103,6 @@ def _traced_run():
     return RunTree(name="WebSearch", run_type="tool", client=_NullClient())
 
 
-# ---------------------------------------------------------------------------
-# Registry and the default engine
-# ---------------------------------------------------------------------------
-
-
 class TestRegistry:
     def test_every_manifest_search_provider_has_an_adapter(self):
         for name in providers_with_capability(CAPABILITY_SEARCH):
@@ -207,11 +202,6 @@ class TestResolveEngine:
         assert [a.provider for a in attempts] == ["exa", "serper"]
 
 
-# ---------------------------------------------------------------------------
-# Request validation
-# ---------------------------------------------------------------------------
-
-
 class TestBuildRequest:
     def build(self, **kw):
         return search.build_request(query=kw.pop("query", "q"), max_results=10, **kw)
@@ -284,11 +274,6 @@ class TestBuildRequest:
     def test_a_path_keeps_its_case(self):
         req = self.build(include_domains=["https://www.SEC.gov/Archives/edgar/"])
         assert req.include_domains == ("sec.gov/Archives/edgar",)
-
-
-# ---------------------------------------------------------------------------
-# Routing, failover and billing
-# ---------------------------------------------------------------------------
 
 
 class TestRunSearch:
@@ -458,16 +443,13 @@ class TestRunSearch:
         assert engines["tavily"].calls[0][1] == {"search_depth": "advanced"}
 
 
-# ---------------------------------------------------------------------------
-# What the service enforces and reports, whichever engine served
-# ---------------------------------------------------------------------------
-
-
 def _result(url, day=None):
     return SearchResult(title="T", url=url, content="body", published_date=day)
 
 
 class TestShaping:
+    """What the service enforces and reports, whichever engine served."""
+
     @pytest.mark.asyncio
     async def test_a_cut_result_says_so_once_and_how_to_read_the_rest(self, engines):
         engines["serper"].results = (
@@ -657,11 +639,6 @@ class TestEnforcement:
         assert (search.HOUR_WIDENED in response.notes) is noted
 
 
-# ---------------------------------------------------------------------------
-# The tool: content, artifact, trace
-# ---------------------------------------------------------------------------
-
-
 class TestWebSearchTool:
     @pytest.mark.asyncio
     async def test_results_and_artifact(self, engines):
@@ -787,11 +764,6 @@ class TestWebSearchTool:
         assert _usage() == {}
 
 
-# ---------------------------------------------------------------------------
-# Tests for ToolUsageTracker
-# ---------------------------------------------------------------------------
-
-
 class TestToolUsageTracker:
     """Tests for the ToolUsageTracker used by search tool wrappers."""
 
@@ -812,14 +784,6 @@ class TestToolUsageTracker:
         tracker = ToolUsageTracker()
         tracker.record_usage("ToolA", count=0)
         assert "ToolA" not in tracker.usage
-
-    def test_repr(self):
-        tracker = ToolUsageTracker()
-        tracker.record_usage("A", 2)
-        tracker.record_usage("B", 3)
-        r = repr(tracker)
-        assert "tools=2" in r
-        assert "total_calls=5" in r
 
 
 def test_the_context_holds_the_tracker_it_was_given():

@@ -433,17 +433,8 @@ class TestStop:
             "Stopped bg-000000000001. It does not report back. What it wrote is in "
             ".agents/threads/00000000/commands/bg-000000000001.log."
         )
-
-    @pytest.mark.asyncio
-    async def test_a_stop_names_its_command_for_a_view_that_missed_the_call(self, db):
-        """A view reconnected since the call began never saw it, and re-reads
-        the thread's commands on the command a result's artifact names."""
-        db.stop_thread_command.return_value = StopResult(
-            "stopped", _row("bg-000000000001", "stopped", stopped_by="agent")
-        )
-
-        message = await _call(stop="bg-000000000001")
-
+        # A view reconnected since the call began never saw it, and re-reads
+        # the thread's commands on the command a result's artifact names.
         assert message.artifact == {"command_id": "bg-000000000001"}
 
     @pytest.mark.asyncio
