@@ -411,14 +411,10 @@ def safe_span(name: str, attributes: dict | None = None):
 
 @contextlib.asynccontextmanager
 async def safe_aspan(name: str, attributes: dict | None = None):
-    """Async equivalent of ``safe_span``."""
+    """A span around an async block. ``start_as_current_span`` itself records an
+    exception that leaves the block and sets ERROR, so nothing here does."""
     with tracer.start_as_current_span(name, attributes=attributes or {}) as span:
-        try:
-            yield span
-        except Exception as exc:
-            span.record_exception(exc)
-            span.set_status(Status(StatusCode.ERROR))
-            raise
+        yield span
 
 
 __all__ = [
