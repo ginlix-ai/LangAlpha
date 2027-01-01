@@ -67,6 +67,14 @@ async def publish_cleared_wake(thread_id: str) -> None:
         )
 
 
+async def wake_on_report_closed(job: dict) -> None:
+    """The ``on_closed`` of a report-back job whose pendingness is its open
+    row: watchers reconcile now that it closed."""
+    thread_id = job.get("conversation_thread_id")
+    if thread_id:
+        await publish_cleared_wake(str(thread_id))
+
+
 async def publish_cleared_wake_if_no_open_job(thread_id: str) -> None:
     """Settled-watch reconciliation for the subagent collectors.
 

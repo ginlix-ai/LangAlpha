@@ -214,25 +214,12 @@ async def execute_command_report_back(job: dict) -> None:
 # ---------------------------------------------------------------------------
 
 
-async def _exec_command_report_back(job: dict) -> None:
-    await execute_command_report_back(job)
-
-
-async def _on_command_report_back_closed(job: dict) -> None:
-    # Pendingness is the open row; tell watchers to reconcile now that it
-    # closed, as the subagent pipeline does.
-    from src.server.services.report_back.subagent import publish_cleared_wake
-
-    thread_id = job.get("conversation_thread_id")
-    if thread_id:
-        await publish_cleared_wake(str(thread_id))
-
-
 def register_outbox_executors() -> None:
     from src.server.ports.outbox import register_hook_executor
+    from src.server.services.report_back.subagent import wake_on_report_closed
 
     register_hook_executor(
         HOOK_TYPE,
-        _exec_command_report_back,
-        on_closed=_on_command_report_back_closed,
+        execute_command_report_back,
+        on_closed=wake_on_report_closed,
     )

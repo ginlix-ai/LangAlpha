@@ -431,5 +431,5 @@ def test_the_executor_and_its_quota_are_registered():
     from src.server.services import hook_outbox
 
     cmd.register_outbox_executors()
-    assert outbox_port._EXECUTORS["command_report_back"] is cmd._exec_command_report_back
+    assert outbox_port._EXECUTORS["command_report_back"] is cmd.execute_command_report_back
     assert hook_outbox._INFLIGHT_QUOTAS["command_report_back"] == 3
