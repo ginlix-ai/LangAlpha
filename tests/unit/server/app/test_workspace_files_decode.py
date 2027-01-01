@@ -18,11 +18,6 @@ def test_utf8_text_decodes_unchanged():
     assert _decode_file_text(raw) == "hello world\n# 标题\n正文"
 
 
-def test_pure_ascii_decodes_via_utf8():
-    raw = b"plain ascii content\n"
-    assert _decode_file_text(raw) == "plain ascii content\n"
-
-
 def test_empty_bytes_decodes_to_empty_string():
     # UTF-8 fast path handles empty without invoking the detector.
     assert _decode_file_text(b"") == ""

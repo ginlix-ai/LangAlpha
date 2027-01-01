@@ -18,8 +18,6 @@ Three spellings reach for B, and each has a different mechanism:
   computer root, so only a check anchored on A's folder denies it.
 * a symlink inside A pointing at ``../B`` is the one the lexical checks cannot
   see at all, which is why the canonical path is what every gate runs on.
-
-Written against WP7 and red until it lands.
 """
 
 from __future__ import annotations
@@ -464,7 +462,6 @@ async def test_shared_listing_never_names_the_sibling(computer, requested) -> No
         try:
             result = await list_shared_files("tok", path=requested)
         except HTTPException as exc:
-            assert exc.value.status_code == 404 if hasattr(exc, "value") else True
             assert exc.status_code == 404
         else:
             assert all("secret.txt" not in f for f in result["files"]), result
