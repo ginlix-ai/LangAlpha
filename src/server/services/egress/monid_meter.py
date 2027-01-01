@@ -30,7 +30,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import math
 from collections.abc import Mapping
 from typing import Any
 
@@ -44,19 +43,6 @@ _PROVIDER = "Monid"
 #: queries, two pages) stay two sources.
 _IDENT_INPUTS_MAX = 6
 _IDENT_LIST_CHARS = 120
-
-
-def _cost(value: Any) -> float | None:
-    """A reported cost in micro-dollars, else None. A negative or non-finite
-    one is unreadable and settles at the estimate: taken as is, it would
-    settle the call free."""
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return None
-    try:
-        number = float(value)
-    except OverflowError:
-        return None
-    return number if math.isfinite(number) and number >= 0 else None
 
 
 def _inputs(arguments: Mapping[str, Any]) -> Mapping[str, Any]:
@@ -153,8 +139,7 @@ class MonidMeter:
     def charge(
         self, tool: str, arguments: Mapping[str, Any], result: Mapping[str, Any]
     ) -> Charge | None:
-        cost = _cost(result.get("cost_micro_usd"))
-        return None if cost is None else Charge(cost)
+        return Charge.from_reported(result.get("cost_micro_usd"))
 
     def job_ref(
         self, tool: str, arguments: Mapping[str, Any], result: Mapping[str, Any]

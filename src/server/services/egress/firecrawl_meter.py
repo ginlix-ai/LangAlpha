@@ -29,7 +29,7 @@ from harness.agent.provenance.types import redact_args
 from src.server.services.egress import firecrawl_catalog
 from src.server.services.egress.errors import RelayError, RelayRejection
 from src.server.services.egress.firecrawl_catalog import Capability, Provider
-from src.server.services.egress.metering import Charge, MeteredSource
+from src.server.services.egress.metering import Charge, MeteredSource, finite_number
 from src.utils.hosts import canonical_host
 
 _PROVIDER = "firecrawl"
@@ -62,22 +62,9 @@ _DISCOVERY = "alexandria_library_search"
 _IDENT_OPTIONS_MAX = 6
 
 
-def _number(value: Any) -> float | None:
-    """``value`` as a finite number, else None. JSON reads ``1e999`` as
-    infinity, Python's parser takes ``NaN``, and an integer too long for a
-    float would raise."""
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return None
-    try:
-        number = float(value)
-    except OverflowError:
-        return None
-    return number if math.isfinite(number) else None
-
-
 def _count(value: Any) -> int | None:
     """``value`` as a count of at least one, else None."""
-    number = _number(value)
+    number = finite_number(value)
     return math.ceil(number) if number is not None and number > 0 else None
 
 
@@ -85,13 +72,6 @@ def _shown(value: Any) -> str:
     """A name the caller sent, as a refusal repeats it: short."""
     text = str(value)
     return text if len(text) <= 80 else text[:77] + "..."
-
-
-def _charge(value: Any) -> Charge | None:
-    """A reported cost, else None. A negative one is unreadable, which settles
-    at the estimate: taken as is, it would settle the call free."""
-    credits = _number(value)
-    return None if credits is None or credits < 0 else Charge(credits)
 
 
 def _mapping(value: Any) -> Mapping[str, Any]:
@@ -352,7 +332,7 @@ class _Catalog(_Call):
         return total
 
     def charge(self, arguments, result):
-        return _charge(_mapping(result.get("data")).get("creditsCost"))
+        return Charge.from_reported(_mapping(result.get("data")).get("creditsCost"))
 
     def sources(self, arguments, result, catalog, call_cost):
         runs = self._runs(arguments)
@@ -413,7 +393,7 @@ class _Page(_Call):
         return _page_price(arguments, arguments.get("url"))
 
     def charge(self, arguments, result):
-        return _charge(_mapping(result.get("metadata")).get("creditsUsed"))
+        return Charge.from_reported(_mapping(result.get("metadata")).get("creditsUsed"))
 
     def sources(self, arguments, result, catalog, call_cost):
         return _page_source(result, arguments, call_cost, arguments.get("url"))
@@ -442,7 +422,7 @@ class _Search(_Call):
         return cost
 
     def charge(self, arguments, result):
-        return _charge(result.get("creditsUsed"))
+        return Charge.from_reported(result.get("creditsUsed"))
 
     def sources(self, arguments, result, catalog, call_cost):
         data = _mapping(result.get("data")) or result
@@ -485,7 +465,7 @@ class _Crawl(_Call):
         self._starts = starts
 
     def refusal(self, arguments):
-        limit = _number(arguments.get("limit"))
+        limit = finite_number(arguments.get("limit"))
         if self._starts and (limit is None or not 0 < limit <= CRAWL_PAGE_CAP):
             return RelayRejection(
                 400,
@@ -509,7 +489,7 @@ class _Crawl(_Call):
         return f"crawl:{job}" if job else None
 
     def charge(self, arguments, result):
-        charge, job_ref = _charge(result.get("creditsUsed")), self.job_ref(arguments, result)
+        charge, job_ref = Charge.from_reported(result.get("creditsUsed")), self.job_ref(arguments, result)
         return None if charge is None or job_ref is None else replace(charge, job_ref=job_ref)
 
     def sources(self, arguments, result, catalog, call_cost):
