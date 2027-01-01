@@ -28,6 +28,33 @@ def _make_service(**kwargs):
     return UsagePersistenceService(**defaults)
 
 
+def _priced(platform_cost, total_cost=0.0):
+    return {
+        "by_model": {},
+        "total_cost": total_cost,
+        "platform_cost": platform_cost,
+        "cost_breakdown": {},
+        "per_call_costs": [],
+    }
+
+
+async def _persisted_row(svc, **kwargs) -> dict:
+    """Run persist_usage and return the row handed to create_usage_record."""
+    mock_create = AsyncMock()
+
+    @asynccontextmanager
+    async def mock_get_conn():
+        yield MagicMock()
+
+    with patch(f"{DB_MODULE}.create_usage_record", mock_create), patch(
+        "src.server.database.pool.get_db_connection", mock_get_conn
+    ):
+        await svc.persist_usage(response_id="resp-1", **kwargs)
+
+    assert mock_create.called, "create_usage_record should have been called"
+    return mock_create.call_args[0][0]
+
+
 # ===================================================================
 # Test 3: UsagePersistenceService credit computation
 # ===================================================================
@@ -40,17 +67,9 @@ class TestTrackLlmUsageBilling:
     async def test_token_credits_from_platform_cost(self):
         svc = _make_service()
 
-        mock_result = {
-            "by_model": {"m": {}},
-            "total_cost": 0.10,       # $0.10 total
-            "platform_cost": 0.04,    # $0.04 platform only
-            "cost_breakdown": {},
-            "per_call_costs": [],
-        }
-
         with patch(
             f"{CORE_MODULE}.calculate_cost_from_per_call_records",
-            return_value=mock_result,
+            return_value=_priced(0.04, total_cost=0.10),
         ):
             await svc.track_llm_usage([{"dummy": "record"}])
 
@@ -62,17 +81,9 @@ class TestTrackLlmUsageBilling:
     async def test_has_platform_calls_true_when_platform_cost_positive(self):
         svc = _make_service()
 
-        mock_result = {
-            "by_model": {},
-            "total_cost": 0.10,
-            "platform_cost": 0.06,
-            "cost_breakdown": {},
-            "per_call_costs": [],
-        }
-
         with patch(
             f"{CORE_MODULE}.calculate_cost_from_per_call_records",
-            return_value=mock_result,
+            return_value=_priced(0.06, total_cost=0.10),
         ):
             await svc.track_llm_usage([{"dummy": "record"}])
 
@@ -82,40 +93,13 @@ class TestTrackLlmUsageBilling:
     async def test_has_platform_calls_false_when_every_call_is_own_key(self):
         svc = _make_service()
 
-        mock_result = {
-            "by_model": {},
-            "total_cost": 0.10,
-            "platform_cost": 0.0,   # all BYOK/OAuth
-            "cost_breakdown": {},
-            "per_call_costs": [],
-        }
-
         with patch(
             f"{CORE_MODULE}.calculate_cost_from_per_call_records",
-            return_value=mock_result,
+            return_value=_priced(0.0, total_cost=0.10),
         ):
             await svc.track_llm_usage([{"billing_type": "byok"}])
 
         assert svc._has_platform_calls is False
-
-    @pytest.mark.asyncio
-    async def test_token_credits_zero_when_all_byok(self):
-        svc = _make_service()
-
-        mock_result = {
-            "by_model": {},
-            "total_cost": 0.50,
-            "platform_cost": 0.0,
-            "cost_breakdown": {},
-            "per_call_costs": [],
-        }
-
-        with patch(
-            f"{CORE_MODULE}.calculate_cost_from_per_call_records",
-            return_value=mock_result,
-        ):
-            await svc.track_llm_usage([{"dummy": "record"}])
-
         assert svc._token_credits == Decimal("0.0")
 
 
@@ -131,22 +115,7 @@ class TestPersistUsageEffectiveByok:
             svc._token_usage = None
             svc._has_per_call_data = False
 
-        mock_create = AsyncMock()
-
-        @asynccontextmanager
-        async def mock_get_conn():
-            yield MagicMock()
-
-        with patch(
-            f"{DB_MODULE}.create_usage_record", mock_create
-        ), patch(
-            "src.server.database.pool.get_db_connection", mock_get_conn
-        ):
-            await svc.persist_usage(response_id="resp-1", is_byok=is_byok)
-
-        assert mock_create.called, "create_usage_record should have been called"
-        usage_data = mock_create.call_args[0][0]
-        return usage_data
+        return await _persisted_row(svc, is_byok=is_byok)
 
     @pytest.mark.asyncio
     async def test_effective_byok_true_when_no_platform_calls(self):
@@ -194,20 +163,8 @@ class TestPersistUsageEffectiveByok:
         await svc.track_llm_usage([])
         assert svc._token_usage, "the zeroed payload is truthy -- that is the trap"
 
-        mock_create = AsyncMock()
-
-        @asynccontextmanager
-        async def mock_get_conn():
-            yield MagicMock()
-
-        with patch(
-            f"{DB_MODULE}.create_usage_record", mock_create
-        ), patch(
-            "src.server.database.pool.get_db_connection", mock_get_conn
-        ):
-            await svc.persist_usage(response_id="resp-1", is_byok=False)
-
-        assert mock_create.call_args[0][0]["is_byok"] is False
+        data = await _persisted_row(svc, is_byok=False)
+        assert data["is_byok"] is False
 
 
 class TestPersistUsageProducer:
@@ -221,20 +178,8 @@ class TestPersistUsageProducer:
     )
     async def test_row_names_its_producer(self, named, stored):
         svc = _make_service()
-        mock_create = AsyncMock()
-
-        @asynccontextmanager
-        async def mock_get_conn():
-            yield MagicMock()
-
-        with patch(
-            f"{DB_MODULE}.create_usage_record", mock_create
-        ), patch(
-            "src.server.database.pool.get_db_connection", mock_get_conn
-        ):
-            await svc.persist_usage(response_id="resp-1", **named)
-
-        assert mock_create.call_args[0][0]["msg_type"] == stored
+        data = await _persisted_row(svc, **named)
+        assert data["msg_type"] == stored
 
 
 class TestTrackLlmUsageErrorPath:
@@ -270,20 +215,7 @@ class TestTrackLlmUsageErrorPath:
             await svc.track_llm_usage([{"dummy": "record"}])
 
         # Platform user: is_byok=False should be preserved
-        mock_create = AsyncMock()
-
-        @asynccontextmanager
-        async def mock_get_conn():
-            yield MagicMock()
-
-        with patch(
-            f"{DB_MODULE}.create_usage_record", mock_create
-        ), patch(
-            "src.server.database.pool.get_db_connection", mock_get_conn
-        ):
-            await svc.persist_usage(response_id="resp-1", is_byok=False)
-
-        usage_data = mock_create.call_args[0][0]
+        usage_data = await _persisted_row(svc, is_byok=False)
         # Should be False (caller hint), not True (_has_platform_calls=False)
         assert usage_data["is_byok"] is False
 
@@ -308,30 +240,8 @@ class TestByokStampFromRealRecords:
         ):
             await svc.track_llm_usage(records)
 
-        mock_create = AsyncMock()
-
-        @asynccontextmanager
-        async def mock_get_conn():
-            yield MagicMock()
-
-        with patch(
-            f"{DB_MODULE}.create_usage_record", mock_create
-        ), patch(
-            "src.server.database.pool.get_db_connection", mock_get_conn
-        ):
-            await svc.persist_usage(response_id="resp-1", is_byok=is_byok)
-
-        return svc, mock_create.call_args[0][0]["is_byok"]
-
-    @staticmethod
-    def _priced(platform_cost, total_cost=0.0):
-        return {
-            "by_model": {},
-            "total_cost": total_cost,
-            "platform_cost": platform_cost,
-            "cost_breakdown": {},
-            "per_call_costs": [],
-        }
+        data = await _persisted_row(svc, is_byok=is_byok)
+        return svc, data["is_byok"]
 
     @pytest.mark.asyncio
     async def test_zero_priced_platform_call_is_not_byok(self):
@@ -341,7 +251,7 @@ class TestByokStampFromRealRecords:
         free call as the user's own, and a caller hint of True went unchallenged.
         """
         svc, is_byok = await self._stamp(
-            [{"billing_type": "platform"}], self._priced(0.0), is_byok=True
+            [{"billing_type": "platform"}], _priced(0.0), is_byok=True
         )
 
         assert svc._has_per_call_data is True
@@ -353,7 +263,7 @@ class TestByokStampFromRealRecords:
         """One platform call anywhere in the turn settles it, whatever the rest cost."""
         svc, is_byok = await self._stamp(
             [{"billing_type": "byok"}, {"billing_type": "platform"}],
-            self._priced(0.02, total_cost=0.30),
+            _priced(0.02, total_cost=0.30),
             is_byok=True,
         )
 
@@ -370,7 +280,7 @@ class TestByokStampFromRealRecords:
         """
         svc, is_byok = await self._stamp(
             [{"billing_type": "byok"}, {"billing_type": "oauth"}],
-            self._priced(0.0, total_cost=0.30),
+            _priced(0.0, total_cost=0.30),
             is_byok=False,
         )
 
@@ -391,24 +301,12 @@ class TestByokStampFromRealRecords:
         # Priced fine, then the credit conversion trips on a non-numeric cost.
         with patch(
             f"{CORE_MODULE}.calculate_cost_from_per_call_records",
-            return_value=self._priced("not-a-number"),
+            return_value=_priced("not-a-number"),
         ):
             await svc.track_llm_usage([{"billing_type": "platform"}])
 
         assert svc._token_usage, "pricing returned, so the payload is set"
         assert svc._has_per_call_data is False, "but nothing past it ran"
 
-        mock_create = AsyncMock()
-
-        @asynccontextmanager
-        async def mock_get_conn():
-            yield MagicMock()
-
-        with patch(
-            f"{DB_MODULE}.create_usage_record", mock_create
-        ), patch(
-            "src.server.database.pool.get_db_connection", mock_get_conn
-        ):
-            await svc.persist_usage(response_id="resp-1", is_byok=False)
-
-        assert mock_create.call_args[0][0]["is_byok"] is False
+        data = await _persisted_row(svc, is_byok=False)
+        assert data["is_byok"] is False
