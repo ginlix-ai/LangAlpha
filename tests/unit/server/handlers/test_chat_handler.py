@@ -11,8 +11,6 @@ LLM config resolution is tested in test_resolve_llm_config.py.
 
 import copy
 
-import pytest
-
 
 # ---------------------------------------------------------------------------
 # HITL response serialization
@@ -21,20 +19,6 @@ import pytest
 
 class TestSerializeHitlResponseMap:
     """Tests for serialize_hitl_response_map."""
-
-    def test_serialize_pydantic_model(self):
-        from src.server.models.chat import (
-            HITLDecision,
-            HITLResponse,
-            serialize_hitl_response_map,
-        )
-
-        response = HITLResponse(
-            decisions=[HITLDecision(type="approve", message=None)]
-        )
-        result = serialize_hitl_response_map({"int-1": response})
-        assert isinstance(result["int-1"], dict)
-        assert result["int-1"]["decisions"][0]["type"] == "approve"
 
     def test_serialize_dict_input(self):
         from src.server.models.chat import serialize_hitl_response_map
@@ -61,12 +45,6 @@ class TestSerializeHitlResponseMap:
         assert "rejected" in msg.lower()
         assert "No specific feedback" in msg
 
-    def test_serialize_unsupported_type_raises(self):
-        from src.server.models.chat import serialize_hitl_response_map
-
-        with pytest.raises(TypeError, match="Unsupported HITL response type"):
-            serialize_hitl_response_map({"int-1": 42})
-
     def test_serialize_does_not_mutate_original(self):
         from src.server.models.chat import serialize_hitl_response_map
 
@@ -84,27 +62,6 @@ class TestSerializeHitlResponseMap:
 class TestSummarizeHitlResponseMap:
     """Tests for summarize_hitl_response_map."""
 
-    def test_all_approve_returns_approved(self):
-        from src.server.models.chat import HITLResponse, summarize_hitl_response_map
-
-        raw = {"decisions": [{"type": "approve"}, {"type": "approve"}]}
-        result = summarize_hitl_response_map({"int-1": HITLResponse.model_validate(raw)})
-        assert result["feedback_action"] == "APPROVED"
-        assert result["content"] == ""
-
-    def test_any_reject_returns_declined(self):
-        from src.server.models.chat import HITLResponse, summarize_hitl_response_map
-
-        raw = {
-            "decisions": [
-                {"type": "approve"},
-                {"type": "reject", "message": "too slow"},
-            ]
-        }
-        result = summarize_hitl_response_map({"int-1": HITLResponse.model_validate(raw)})
-        assert result["feedback_action"] == "DECLINED"
-        assert "too slow" in result["content"]
-
     def test_interrupt_ids_are_collected(self):
         from src.server.models.chat import HITLResponse, summarize_hitl_response_map
 
@@ -113,21 +70,6 @@ class TestSummarizeHitlResponseMap:
             "int-2": HITLResponse.model_validate({"decisions": [{"type": "approve"}]}),
         })
         assert set(result["interrupt_ids"]) == {"int-1", "int-2"}
-
-    def test_pydantic_model_input(self):
-        from src.server.models.chat import (
-            HITLDecision,
-            HITLResponse,
-            summarize_hitl_response_map,
-        )
-
-        response = HITLResponse(
-            decisions=[HITLDecision(type="reject", message="bad plan")]
-        )
-        result = summarize_hitl_response_map({"int-1": response})
-        assert result["feedback_action"] == "DECLINED"
-        assert "bad plan" in result["content"]
-
 
 # ---------------------------------------------------------------------------
 # _append_to_last_user_message

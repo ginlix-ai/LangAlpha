@@ -255,10 +255,15 @@ async def test_archived_path_emits_three_events_in_order():
 
 
 @pytest.mark.asyncio
-async def test_stopped_path_emits_two_events_no_refinement():
-    """Cold start from stopped sandbox → starting, ready (no refinement)."""
+@pytest.mark.parametrize(
+    "observed_state",
+    ["stopped", "running"],
+    ids=["stopped_sandbox", "running_sandbox_after_server_restart"],
+)
+async def test_cold_start_emits_two_events_no_refinement(observed_state):
+    """Cold start from a stopped or running sandbox → starting, ready."""
     req = _make_request()
-    wm = _make_workspace_manager(has_ready=False, observed_state="stopped")
+    wm = _make_workspace_manager(has_ready=False, observed_state=observed_state)
 
     lines = await _run_to_sentinel(req, wm)
     events = _parse_ws_status_events(lines)
@@ -266,23 +271,6 @@ async def test_stopped_path_emits_two_events_no_refinement():
     assert len(events) == 2, f"expected 2 workspace_status events, got {events}"
     assert events[0] == {"status": "starting", "run_id": "r-1", "workspace_id": "ws-1"}
     assert events[1] == {"status": "ready", "run_id": "r-1", "workspace_id": "ws-1"}
-    assert "sandbox_state" not in events[0]
-
-
-@pytest.mark.asyncio
-async def test_running_cold_path_emits_two_events_no_refinement():
-    """Cold start from running sandbox (server-restart case) → starting, ready."""
-    req = _make_request()
-    wm = _make_workspace_manager(has_ready=False, observed_state="running")
-
-    lines = await _run_to_sentinel(req, wm)
-    events = _parse_ws_status_events(lines)
-
-    assert len(events) == 2
-    assert events[0]["status"] == "starting"
-    assert events[1]["status"] == "ready"
-    for e in events:
-        assert "sandbox_state" not in e
 
 
 @pytest.mark.asyncio

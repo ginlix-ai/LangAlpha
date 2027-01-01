@@ -69,14 +69,14 @@ def _checkpointer(*newest_first):
     return checkpointer
 
 
-async def _turns(checkpointer):
+async def _turns(checkpointer, branch_tip_checkpoint_id=None):
     from src.server.handlers.checkpoint_handler import get_thread_turns
 
     with patch(
         "src.server.services.history.branch.get_checkpointer",
         return_value=checkpointer,
     ):
-        return await get_thread_turns("t1")
+        return await get_thread_turns("t1", branch_tip_checkpoint_id)
 
 
 # A thread whose turn 1 ran and failed before its first checkpoint: turns 0, 2
@@ -108,27 +108,7 @@ class TestGetThreadTurns:
     @pytest.mark.asyncio
     async def test_empty_checkpoints_returns_empty_response(self, persisted_turns):
         persisted_turns.return_value = []
-        mock_checkpointer = AsyncMock()
-
-        async def empty_alist(config):
-            return
-            yield  # noqa: unreachable — makes this an async generator
-
-        mock_checkpointer.alist = empty_alist
-
-        with (
-            patch(
-                "src.server.services.history.branch.get_checkpointer",
-                return_value=mock_checkpointer,
-            ),
-            patch(
-                "src.server.handlers.checkpoint_handler.build_checkpoint_config",
-                return_value={"configurable": {"thread_id": "t1"}},
-            ),
-        ):
-            from src.server.handlers.checkpoint_handler import get_thread_turns
-
-            result = await get_thread_turns("t1")
+        result = await _turns(_checkpointer())
 
         assert result.thread_id == "t1"
         assert result.turns == []
@@ -140,26 +120,7 @@ class TestGetThreadTurns:
         persisted_turns.return_value = [0]
         cp1 = _make_cp_tuple("cp-1", source="input")  # Turn 0
 
-        mock_checkpointer = AsyncMock()
-
-        async def alist(config):
-            yield cp1
-
-        mock_checkpointer.alist = alist
-
-        with (
-            patch(
-                "src.server.services.history.branch.get_checkpointer",
-                return_value=mock_checkpointer,
-            ),
-            patch(
-                "src.server.handlers.checkpoint_handler.build_checkpoint_config",
-                return_value={"configurable": {"thread_id": "t1"}},
-            ),
-        ):
-            from src.server.handlers.checkpoint_handler import get_thread_turns
-
-            result = await get_thread_turns("t1")
+        result = await _turns(_checkpointer(cp1))
 
         assert len(result.turns) == 1
         assert result.turns[0].turn_index == 0
@@ -179,27 +140,7 @@ class TestGetThreadTurns:
         cp2 = _make_cp_tuple("cp-2", parent_checkpoint_id="cp-1", source="loop")
         cp1 = _make_cp_tuple("cp-1", source="input")
 
-        mock_checkpointer = AsyncMock()
-
-        async def alist(config):
-            for cp in [cp4, cp3, cp2, cp1]:
-                yield cp
-
-        mock_checkpointer.alist = alist
-
-        with (
-            patch(
-                "src.server.services.history.branch.get_checkpointer",
-                return_value=mock_checkpointer,
-            ),
-            patch(
-                "src.server.handlers.checkpoint_handler.build_checkpoint_config",
-                return_value={"configurable": {"thread_id": "t1"}},
-            ),
-        ):
-            from src.server.handlers.checkpoint_handler import get_thread_turns
-
-            result = await get_thread_turns("t1")
+        result = await _turns(_checkpointer(cp4, cp3, cp2, cp1))
 
         assert len(result.turns) == 2
         assert result.turns[0].turn_index == 0
@@ -222,27 +163,7 @@ class TestGetThreadTurns:
         )
         cp1 = _make_cp_tuple("cp-1", source="input")
 
-        mock_checkpointer = AsyncMock()
-
-        async def alist(config):
-            for cp in [cp2, cp1]:
-                yield cp
-
-        mock_checkpointer.alist = alist
-
-        with (
-            patch(
-                "src.server.services.history.branch.get_checkpointer",
-                return_value=mock_checkpointer,
-            ),
-            patch(
-                "src.server.handlers.checkpoint_handler.build_checkpoint_config",
-                return_value={"configurable": {"thread_id": "t1"}},
-            ),
-        ):
-            from src.server.handlers.checkpoint_handler import get_thread_turns
-
-            result = await get_thread_turns("t1")
+        result = await _turns(_checkpointer(cp2, cp1))
 
         # Two turns: source=input at cp-1 and HITL resume at cp-2
         assert len(result.turns) == 2
@@ -283,28 +204,8 @@ class TestGetThreadTurns:
         cp2 = _make_cp_tuple("cp-2", parent_checkpoint_id="cp-1", source="input")
         cp1 = _make_cp_tuple("cp-1", source="input")
 
-        mock_checkpointer = AsyncMock()
-
-        async def alist(config):
-            for cp in [cp3, cp2, cp1]:
-                yield cp
-
-        mock_checkpointer.alist = alist
-
-        with (
-            patch(
-                "src.server.services.history.branch.get_checkpointer",
-                return_value=mock_checkpointer,
-            ),
-            patch(
-                "src.server.handlers.checkpoint_handler.build_checkpoint_config",
-                return_value={"configurable": {"thread_id": "t1"}},
-            ),
-        ):
-            from src.server.handlers.checkpoint_handler import get_thread_turns
-
-            # Use cp-2 as branch tip (skips cp-3)
-            result = await get_thread_turns("t1", branch_tip_checkpoint_id="cp-2")
+        # Use cp-2 as branch tip (skips cp-3)
+        result = await _turns(_checkpointer(cp3, cp2, cp1), branch_tip_checkpoint_id="cp-2")
 
         # retry_checkpoint_id should be the branch tip, not the newest
         assert result.retry_checkpoint_id == "cp-2"
