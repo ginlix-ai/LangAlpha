@@ -189,11 +189,6 @@ class PromptLoader:
         """Get formatted session datetime (YYYY-MM-DD HH:MM:SS)."""
         return self._session_start_time.strftime("%Y-%m-%d %H:%M:%S")
 
-    @property
-    def session_start_time(self) -> datetime:
-        """Get the raw session start time."""
-        return self._session_start_time
-
     def _load_config(self) -> dict:
         """Load configuration from prompts.yaml."""
         config_path = Path(__file__).parent / "config" / "prompts.yaml"

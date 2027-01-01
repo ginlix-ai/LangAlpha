@@ -7,12 +7,6 @@ This package contains all tools available to the agent:
 - glob: File pattern matching
 - grep: Content search (ripgrep-based)
 - think: Strategic reflection for research
-
-Note: Web search tools are provided via src/tools/search.py (configurable: Tavily, Bocha, Serper).
-
-Note: With deepagent, most filesystem tools (ls, read_file, write_file, edit_file,
-glob, grep) are provided by the FilesystemMiddleware. These LangChain tool wrappers
-are available for alternative agent configurations.
 """
 
 from .bash import create_execute_bash_tool
