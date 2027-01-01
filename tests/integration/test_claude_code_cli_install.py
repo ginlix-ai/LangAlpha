@@ -83,11 +83,6 @@ class Machine:
 
 
 @pytest.fixture(scope="module")
-def cache_dir(tmp_path_factory):
-    return tmp_path_factory.mktemp("cli-cache")
-
-
-@pytest.fixture(scope="module")
 def served(tmp_path_factory):
     """A local release host the containers reach at the bridge's gateway."""
     directory = tmp_path_factory.mktemp("served")
@@ -147,46 +142,42 @@ async def timed(coro) -> tuple[str, float]:
     return result, round(time.monotonic() - started, 2)
 
 
-async def test_the_installer_on_a_real_machine(glibc_machine, cache_dir, served):
+async def test_the_installer_on_a_real_machine(glibc_machine, served):
     m, platform = glibc_machine, PLATFORM
     pin = cli_install.pinned()
     want = pin.platforms[platform]
     directory, local_url = served
     report: dict[str, object] = {"machine": m.name, "platform": platform}
 
-    path, report["first_s"] = await timed(ensure_cli(m.link, ROOT, cache_dir=cache_dir))
+    path, report["first_s"] = await timed(ensure_cli(m.link, ROOT))
     assert path == f"{ROOT}/_internal/claude-code/cli/{pin.version}/{platform}/claude"
     assert m.curls() == 1
     assert (await m.dev(f"sha256sum {path}")).split()[0] == want.sha256
     report["version"] = await m.dev(f"{path} --version")
     assert report["version"].startswith(pin.version)
 
-    again, report["reuse_s"] = await timed(ensure_cli(m.link, ROOT, cache_dir=cache_dir))
+    again, report["reuse_s"] = await timed(ensure_cli(m.link, ROOT))
     assert again == path and m.curls() == 1, "a ready copy is reused without a download"
 
     await m.dev(f"printf tampered >> {path}")
-    _, report["wrong_size_s"] = await timed(ensure_cli(m.link, ROOT, cache_dir=cache_dir))
+    _, report["wrong_size_s"] = await timed(ensure_cli(m.link, ROOT))
     assert m.curls() == 2
     assert (await m.dev(f"sha256sum {path}")).split()[0] == want.sha256
 
     await m.dev(f"rm {path}.verified && printf X | dd of={path} bs=1 seek=4096 conv=notrunc 2>/dev/null")
-    _, report["same_size_unmarked_s"] = await timed(ensure_cli(m.link, ROOT, cache_dir=cache_dir))
+    _, report["same_size_unmarked_s"] = await timed(ensure_cli(m.link, ROOT))
     assert m.curls() == 3, "an unmarked copy is hashed, and one that fails is fetched again"
     assert (await m.dev(f"sha256sum {path}")).split()[0] == want.sha256
 
-    # No curl: the backend downloads the release itself and sends it over SFTP.
+    # A remote download failure must never ask the worker to fetch a copy.
     m.root("mv /usr/bin/curl /usr/bin/curl.off")
-    fallback_root = "/home/dev/other-root"
-    sent, report["fallback_s"] = await timed(ensure_cli(m.link, fallback_root, cache_dir=cache_dir))
-    assert m.curls() == 3
-    assert (await m.dev(f"sha256sum {sent}")).split()[0] == want.sha256
-    assert (await m.dev(f"{sent} --version")).startswith(pin.version)
-    assert (cache_dir / pin.version / platform / "claude").stat().st_size == want.size
-    assert await m.dev(f"ls -A {fallback_root}/_internal/claude-code/cli/{pin.version}/{platform}") == "claude\nclaude.verified"
+    with pytest.raises(CliInstallError, match="no curl"):
+        await ensure_cli(m.link, "/home/dev/other-root")
     m.root("mv /usr/bin/curl.off /usr/bin/curl")
 
-    # A pin bump installs beside the copy in use; the next one prunes the oldest.
-    cached = cache_dir / pin.version / platform / "claude"
+    # Serve the verified copy from this test's own machine under two new pins.
+    cached = directory / "claude"
+    sh("docker", "cp", f"{m.name}:{path}", str(cached))
     for version in ("9.9.1-test", "9.9.2-test"):
         target = directory / version / platform / "claude"
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -194,17 +185,17 @@ async def test_the_installer_on_a_real_machine(glibc_machine, cache_dir, served)
             os.link(cached, target)
     cli = f"{ROOT}/_internal/claude-code/cli"
     bump = CliPin("9.9.1-test", pin.platforms)
-    bumped, report["bump_s"] = await timed(ensure_cli(m.link, ROOT, pin=bump, base_url=local_url, cache_dir=cache_dir))
+    bumped, report["bump_s"] = await timed(ensure_cli(m.link, ROOT, pin=bump, base_url=local_url))
     assert bumped == f"{cli}/9.9.1-test/{platform}/claude" and m.curls() == 4
     assert (await m.dev(f"ls {cli}")).split() == [pin.version, "9.9.1-test"]
-    await ensure_cli(m.link, ROOT, pin=CliPin("9.9.2-test", pin.platforms), base_url=local_url, cache_dir=cache_dir)
+    await ensure_cli(m.link, ROOT, pin=CliPin("9.9.2-test", pin.platforms), base_url=local_url)
     assert (await m.dev(f"ls {cli}")).split() == ["9.9.1-test", "9.9.2-test"]
 
-    # A release that does not match its pin is never installed, on the machine or from the backend.
+    # The computer rejects a download that does not match its pin.
     wrong = CliPin("9.9.2-test", {**pin.platforms, platform: PlatformPin(hashlib.sha256(b"x").hexdigest(), want.size)})
     await m.dev(f"rm -rf {cli}/9.9.2-test")
     with pytest.raises(CliInstallError, match="does not match its pinned SHA-256"):
-        await ensure_cli(m.link, ROOT, pin=wrong, base_url=local_url, cache_dir=cache_dir)
+        await ensure_cli(m.link, ROOT, pin=wrong, base_url=local_url)
     assert await m.dev(f"ls -A {cli}/9.9.2-test/{platform}") == ""
 
     # The machine's own Claude Code is never touched.

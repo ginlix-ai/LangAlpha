@@ -276,9 +276,11 @@
       "lead": "The script lets {{brand}} sign in, and reports where to reach the computer. This page ticks off each step."
     },
     "model": {
+      "computerTitle": "Get a computer ready for Claude Code",
+      "computerLead": "Create or start a Medium or larger cloud computer. Claude Code connects to Anthropic from that computer to sign you in and check your setup token.",
       "tokenTitle": "Add your Claude setup token",
       "tokenForComputer": "For {{name}}. The token stays on that computer, and {{brand}} doesn't keep it.",
-      "tokenForCloud": "For your cloud computer. {{brand}} keeps it encrypted and uses it only to run Claude Code for your threads.",
+      "tokenForCloud": "Claude Code connects to Anthropic from your computer or cloud VM. {{brand}} stores your setup token encrypted on its servers.",
       "tokenForServer": "For the computers this server runs. {{brand}} keeps it encrypted and uses it only to run Claude Code for your threads.",
       "replaceToken": "Replace token",
       "planOutNote": "When your Claude plan runs out, Claude Code turns wait for it to reset, unless you choose otherwise in Settings. Nothing runs on another model.",

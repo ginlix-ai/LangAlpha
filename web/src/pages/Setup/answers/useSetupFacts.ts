@@ -147,6 +147,7 @@ export function useSetupFacts({ refetchInterval = false }: { refetchInterval?: n
     answers,
     facts,
     isLoading,
+    computers: listed,
     ownComputers: own,
     tokenTarget,
     rail: answers ? setupRail(answers, server) : [],

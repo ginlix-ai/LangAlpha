@@ -43,7 +43,7 @@ from src.server.database.claude_code_plan import computer_credential, plan_crede
 from src.server.database.computer import get_computer, get_computer_roster, set_computer_setting
 from src.server.models.claude_code import ClaudeCodeComputer, ClaudeCodeComputers, ComputerState, Source, State
 from src.server.models.computer import ComputerStatus as Lifecycle
-from src.server.services.ssh_computers import is_own_computer
+from src.server.services.ssh_computers import is_own_computer, machine_id
 from src.server.services.ssh_tunnel_reach import tunnel_of
 from src.server.services.ssh_computer_info import ssh_info, tunnels_for
 from src.utils.cache.redis_cache import get_cache_client
@@ -54,7 +54,7 @@ from .flow import MACHINE_IO_S, POLICY_BLOCKED, busy, changing, require, rows_on
 from .hosted import CLIS_KEY, automatic_clis, chosen_clis, own_clis, saved_token_runs
 from .plan import CheckReports, CredentialPlan, UserPlan, plan_views
 from .saved import refusal_stamp, refuse, stored_row, token_hash, token_state, usable
-from .setup_token import PendingSignIn
+from .setup_token import MINT_S, ExchangeTarget, PendingSignIn
 
 if TYPE_CHECKING:
     from harness.agent.claude_code.launcher import Credential
@@ -67,10 +67,10 @@ logger = logging.getLogger(__name__)
 KEPT_TTL_S = 30 * 24 * 3600
 #: How long removing a computer waits for a check or save of its token to end.
 REMOVAL_WAIT_S = 30
-#: A status read's check of a machine: dialing it, reading its token file's
+#: Check now on a machine: dialing it, reading its token file's
 #: state, then one check there.
 STATUS_CHECK_S = 2 * MACHINE_IO_S + CHECK_S + CHECK_CLEANUP_S
-#: A read's look at a machine while Claude Code is off: dialing it, then
+#: A status read on a machine: dialing it, then
 #: reading its token file's state.
 LOOK_S = 2 * MACHINE_IO_S
 
@@ -131,6 +131,8 @@ class MachineAnswer:
     #: The tokens' folder as the machine spelled it, ``~`` for the login's
     #: home; None where it never said, as in an answer kept before it did.
     folder: str | None = None
+    #: Reading a token file refreshes its presence but cannot overrule a turn's verdict.
+    inspected_at: float = 0.0
 
     @property
     def relays(self) -> bool:
@@ -146,7 +148,7 @@ class MachineAnswer:
 
     @property
     def fresh(self) -> bool:
-        return time.time() < self.checked_at + ttl(self.file)
+        return time.time() < max(self.checked_at, self.inspected_at) + ttl(self.file)
 
     @property
     def expired(self) -> bool:
@@ -231,14 +233,18 @@ async def forget_answer(computer_id: str) -> None:
     await get_cache_client().delete(answer_key(computer_id))
 
 
-async def keep_unless_newer(computer_id: str, answer: MachineAnswer | None, since: float) -> None:
+async def keep_unless_newer(
+    computer_id: str, answer: MachineAnswer | None, since: float, *, inspection: bool = False,
+) -> None:
     """Keep ``answer`` as found now, or with None drop the kept one, unless an
     answer was kept after ``since``, in one step with that check: a read then a
     write would let an earlier turn's word land over an answer kept between them."""
     cache = get_cache_client()
     if not (cache.enabled and cache.client):
         return
-    value = json.dumps(asdict(replace(answer, checked_at=time.time()))) if answer is not None else ""
+    if answer is not None:
+        answer = replace(answer, inspected_at=time.time()) if inspection else replace(answer, checked_at=time.time())
+    value = json.dumps(asdict(answer)) if answer is not None else ""
     try:
         await cache.client.eval(_UNLESS_NEWER_LUA, 1, answer_key(computer_id), value, KEPT_TTL_S, repr(since))
     except Exception as e:  # noqa: BLE001 - as a plain keep, a write Redis refuses only leaves the last answer
@@ -346,22 +352,15 @@ def check_launcher(machine: Machine[Link], user_id: str, token_file: str, *, pla
 
 
 async def check_machine(
-    machine: Machine[Link], user_id: str, computer_id: str, last: MachineAnswer | None, *, look_only: bool = False,
+    machine: Machine[Link], user_id: str, computer_id: str, last: MachineAnswer | None, *, verify: bool = False,
     answered: Callable[[], None] = lambda: None, skipped: Callable[[], None] = lambda: None, plan: UserPlan | None = None,
 ) -> MachineAnswer:
-    """The machine's token as it stands: whether a usable one is there, and if
-    so whether Claude serves it, by one minimal turn on the machine, which
-    ``look_only`` skips, reading one there as ``unknown``, and one that
-    would be billed to usage credits (``check_would_bill``) skips, keeping
-    the last answer, or ``works`` where it told nothing. A machine with no
-    CLI yet reads as ``unknown``: a check never installs it.
+    """Inspect the token file. Only Check now opts into a Claude turn.
 
-    The account and expiry are the last answer's, since the machine keeps
-    only the token, except an expiry already past when Claude serves the
-    token, which a token put there since has no part in. Raises when the machine cannot be reached or refuses to
-    say. ``answered`` hears when Claude has answered, the request then spent,
-    and ``skipped`` that the check sent nothing, since it would be billed;
-    ``plan`` keeps what the check reports of the plan, for a caller to wait on.
+    Keep the account and expiry learned at sign-in. A successful explicit
+    check past that expiry means a new token has since been placed there.
+    Only a request Claude answered spends the hold. Skip a request that
+    would cost usage credits the user chose not to spend.
     """
     from harness.agent.claude_code.machine_token import machine_state, token_name
 
@@ -369,8 +368,10 @@ async def check_machine(
     found = {"present": state.present, "folder": state.folder}
     if state.file != "file":
         return MachineAnswer(state.file, **found)
-    if look_only:
-        return carried(last, "unknown", **found)
+    if not verify:
+        # Finding a file neither validates it nor clears a refusal from a turn.
+        verdict = last.file if last is not None and last.file in CHECKED else "unknown"
+        return carried(last, verdict, **found)
     if await check_would_bill(user_id, computer_credential(computer_id)):
         skipped()
         return carried(last, last.file if last is not None and last.file in ("works", "refused") else "works", **found)
@@ -394,7 +395,7 @@ def _unreached(e: BaseException) -> bool:
 
 
 async def check_then_keep(
-    user_id: str, computer_id: str, last: MachineAnswer | None, held: Held, *, look_only: bool = False,
+    user_id: str, computer_id: str, last: MachineAnswer | None, held: Held, *, verify: bool = False,
     answered: Callable[[], None] = lambda: None, skipped: Callable[[], None] = lambda: None, plan: UserPlan | None = None,
 ) -> MachineAnswer | None:
     """Check the computer's token and keep what was found, unless the hold
@@ -409,7 +410,7 @@ async def check_then_keep(
         async with asyncio.timeout(MACHINE_IO_S):
             machine = await machine_of(computer)
         answer = await check_machine(
-            machine, user_id, computer_id, last, look_only=look_only, answered=answered, skipped=skipped, plan=plan,
+            machine, user_id, computer_id, last, verify=verify, answered=answered, skipped=skipped, plan=plan,
         )
     except Exception as e:
         if _unreached(e):
@@ -418,9 +419,14 @@ async def check_then_keep(
             return None
         # By its type alone: what the machine said may hold anything.
         logger.warning(f"[claude_code] computer_id={computer_id} could not say how its token stands: {type(e).__name__}")
-        answer = carried(last, "unknown")
+        answer = last if not verify and last is not None and last.file == "refused" else carried(last, "unknown")
     if await held():
-        await keep_unless_newer(computer_id, answer, started)
+        # A file inspection can be queued behind a turn's refusal. Its result
+        # can only replace the answer the listing actually read.
+        since = started if verify else (last.checked_at if last else 0)
+        # Seeing a file, even on a cold cache, cannot establish that a new
+        # token was saved since an ongoing turn began. Keep its version.
+        await keep_unless_newer(computer_id, answer, since, inspection=not verify and answer.file in CHECKED)
     return answer
 
 
@@ -458,6 +464,32 @@ def _reachable(computer: Mapping[str, Any], tunnels: dict[str, dict[str, Any]] |
         return False
     info = ssh_info(dict(computer), tunnels)
     return info is not None and (info.tunnel_connected is True if tunnel_of(dict(computer)) else True)
+
+
+async def relay_machine(
+    computer: dict, tunnels: dict[str, dict[str, Any]] | None,
+) -> Machine[Link] | None:
+    """Use an online machine even after the idle sweep. Skip computers
+    with a separate login, an invalid file or a managed policy."""
+    if not _reachable(computer, tunnels):
+        return None
+    async with asyncio.timeout(MACHINE_IO_S):
+        machine = await machine_of(computer)
+        async with relay_allowed(await machine.link(), str(computer["computer_id"])) as allowed:
+            return machine if allowed else None
+
+
+@asynccontextmanager
+async def relay_allowed(link: Link, computer_id: str) -> AsyncIterator[bool]:
+    """Skip signed-in computers before installing. Check again after the
+    install and keep the file from being replaced during exchange and use."""
+    from harness.agent.claude_code.machine_token import machine_state
+
+    budget = MACHINE_IO_S + MINT_S + CHECK_S + CHECK_CLEANUP_S
+    async with changing(change_lock(computer_id), hold_s=budget):
+        async with asyncio.timeout(MACHINE_IO_S):
+            state = await machine_state(link, computer_id)
+        yield state.file == "none"
 
 
 async def pick_cli_computer(user_id: str, *, conn=None) -> tuple[dict | None, str | None]:
@@ -498,12 +530,13 @@ async def pick_cli_computer(user_id: str, *, conn=None) -> tuple[dict | None, st
 
 def _entry(
     computer: Mapping[str, Any], state: ComputerState, source: Source | None = None, *, own_file: bool = False,
-    **meta: str | None,
+    invalid_file: bool = False, **meta: str | None,
 ) -> ClaudeCodeComputer:
     """The computer's entry, saying, where its token is the one shown, what a sign-in told of it (``meta``)."""
     return ClaudeCodeComputer(
         computer_id=str(computer["computer_id"]), name=computer.get("name") or "", kind=_kind(computer),
-        state=state, source=source, own_file=own_file or source == "machine", clis=own_clis(computer),
+        state=state, source=source, own_file=own_file or source == "machine", invalid_file=invalid_file,
+        clis=own_clis(computer),
         clis_automatic=automatic_clis(computer), clis_chosen=chosen_clis(computer) is not None, **meta,
     )
 
@@ -514,45 +547,43 @@ async def _relayed(user_id: str) -> dict | None:
 
 
 async def _from_answer(
-    user_id: str, computer: Mapping[str, Any], answer: MachineAnswer, saved: dict | None,
+    computer: Mapping[str, Any], answer: MachineAnswer, saved: dict | None,
 ) -> ClaudeCodeComputer:
     """The entry an answer reads as (``computer_state``). A machine with no
     usable token of its own signs in with the saved token where that is
     relayed, and reads as it does, still naming a file there it refuses, so
     that can be removed. One where Claude Code cannot run names a token
     there only so it can be removed."""
-    relayed = await token_state(user_id, saved) if saved and answer.relays else None
+    relayed = await token_state(saved) if saved and answer.relays else None
     state = computer_state(answer, relayed)
     if relayed is not None:
-        return _entry(computer, state, "saved", own_file=answer.names_file)
+        return _entry(computer, state, "saved", own_file=answer.names_file, invalid_file=answer.file == "invalid")
     if not answer.names_file:
         return _entry(computer, state)
     meta = answer.meta if answer.file in CHECKED else {}
-    return _entry(computer, state, "machine", **meta)
+    return _entry(computer, state, "machine", invalid_file=answer.file == "invalid", **meta)
 
 
 async def _status(
     user_id: str, computer: Mapping[str, Any], tunnels: dict[str, dict[str, Any]] | None, saved: dict | None,
     *, mark_offline: bool = False,
 ) -> ClaudeCodeComputer:
-    """The computer's kept answer. On a miss with the computer awake, one
-    worker checks it in the background and reads answer checking until it
-    lands; one asleep or out of reach reads as it last answered, or with
-    ``mark_offline``, where no turn runs until it is back (``_reachable``: one
-    the idle sweep stopped is started by a turn), as ``offline``."""
+    """Only a running, reachable machine can refresh its file state.
+    While one worker inspects it locally, reads return checking. Otherwise
+    keep the last answer unless the caller needs to mark it offline."""
     computer_id = str(computer["computer_id"])
     if mark_offline and not (_reachable(computer, tunnels) and not await get_cache_client().get(unreached_key(computer_id))):
         return _entry(computer, "offline")
     answer = await read_answer(computer_id)
     if answer is not None and answer.fresh:
-        return await _from_answer(user_id, computer, answer, saved)
+        return await _from_answer(computer, answer, saved)
     if _awake(computer, tunnels) and not await get_cache_client().get(unreached_key(computer_id)):
         started = await in_background(
-            change_lock(computer_id), STATUS_CHECK_S, partial(check_then_keep, user_id, computer_id, answer),
+            change_lock(computer_id), LOOK_S, partial(check_then_keep, user_id, computer_id, answer),
         )
         return _entry(computer, "unverified" if started is None else "checking")
     if answer is not None:
-        return await _from_answer(user_id, computer, answer, saved)
+        return await _from_answer(computer, answer, saved)
     return _entry(computer, "offline")
 
 
@@ -572,7 +603,7 @@ async def _off(
     reachable = _reachable(computer, tunnels) and not unreached
     if answer is None and _awake(computer, tunnels) and not unreached:
         await in_background(
-            change_lock(computer_id), LOOK_S, partial(check_then_keep, user_id, computer_id, None, look_only=True),
+            change_lock(computer_id), LOOK_S, partial(check_then_keep, user_id, computer_id, None),
         )
     source = "machine" if answer is not None and answer.names_file else None
     return _entry(computer, "off" if reachable or not mark_offline else "offline", source)
@@ -642,7 +673,7 @@ async def check_now(user_id: str, computer_id: str) -> None:
             try:
                 async with asyncio.timeout(STATUS_CHECK_S):
                     answer = await check_then_keep(
-                        user_id, computer_id, last, held, answered=answered, skipped=lambda: skips.append(True), plan=plan,
+                        user_id, computer_id, last, held, verify=True, answered=answered, skipped=lambda: skips.append(True), plan=plan,
                     )
             except TimeoutError:
                 raise (unsaved() if spent else unreached()) from None
@@ -716,7 +747,8 @@ class MachineHome:
             raise RuntimeError("ready the home before changing its token")
         return self._machine
 
-    async def ready(self, *, install: bool = True) -> None:
+    @asynccontextmanager
+    async def ready(self, *, install: bool = True) -> AsyncIterator[ExchangeTarget | None]:
         """The machine reached, and with ``install`` readied as a turn's
         launcher readies it: refused where Claude Code cannot run there, and
         the CLI the check runs installed.
@@ -736,6 +768,7 @@ class MachineHome:
                 retryable=True,
             ) from None
         if not install:
+            yield None
             return
         from harness.agent.claude_code.machine_token import token_name
         from harness.agent.claude_code.ssh_launcher import SSHLauncher
@@ -746,7 +779,7 @@ class MachineHome:
             on_blocked=token.blocked, on_no_perl=token.no_perl, on_unsupported=token.unsupported, dial_wait_s=0,
         )
         try:
-            await launcher.ready()
+            link = await launcher.ready()
         except Exception as e:
             if isinstance(e, ClaudeTurnFailed) and e.kind in _NOT_RUNNABLE:
                 words, retryable = _NOT_RUNNABLE[e.kind]
@@ -756,6 +789,8 @@ class MachineHome:
             raise OAuthRefusal(
                 503, "cli_unavailable", "Claude Code could not be set up on this computer. Try again.", retryable=True,
             ) from None
+
+        yield ExchangeTarget(link, machine_id(self.computer), self.computer_id)
 
     @asynccontextmanager
     async def placed(self, token: str, *, held: Held, retryable: bool) -> AsyncIterator[SSHLauncher]:
@@ -834,7 +869,7 @@ class MachineHome:
         if answer is None:
             return _entry(self.computer, "checking")
         entry, plans = await asyncio.gather(
-            _from_answer(self.user_id, self.computer, answer, await _relayed(self.user_id)), plan_views(self.user_id),
+            _from_answer(self.computer, answer, await _relayed(self.user_id)), plan_views(self.user_id),
         )
         return _with_plan(entry, plans)
 

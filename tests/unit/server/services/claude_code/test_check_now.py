@@ -120,7 +120,7 @@ def saved_token(monkeypatch, holds):
     async def no(*_):
         return False
 
-    async def check_token(user_id, row, key, held, *, answered=lambda: None, skipped=lambda: None, plan=None):
+    async def check_token(user_id, row, key, held, *, answered=lambda: None, skipped=lambda: None, plan=None, home=None):
         state.checks.append(key)
         if state.skips:
             skipped()
@@ -130,7 +130,7 @@ def saved_token(monkeypatch, holds):
             state.on_plan(plan, "saved")
         return state.answer
 
-    for name, value in (("rows_on", yes), ("saved_token_runs", yes), ("usable", yes), ("stored_row", stored_row),
+    for name, value in (("rows_on", yes), ("saved_token_runs", yes), ("stored_row", stored_row),
                         ("check_token", check_token), ("local_managed", no)):
         monkeypatch.setattr(saved, name, value)
     with serving(state.cache):
@@ -171,7 +171,7 @@ async def test_a_check_that_could_not_reach_claude_says_so_and_gives_the_hold_ba
 @pytest.mark.asyncio
 @pytest.mark.parametrize("ends", [TimeoutError, asyncio.CancelledError])
 async def test_a_check_cut_off_gives_the_hold_back(saved_token, holds, monkeypatch, ends):
-    async def check_token(user_id, row, key, held, *, answered=lambda: None, skipped=lambda: None, plan=None):
+    async def check_token(user_id, row, key, held, *, answered=lambda: None, skipped=lambda: None, plan=None, home=None):
         raise ends
 
     monkeypatch.setattr(saved, "check_token", check_token)
@@ -216,7 +216,7 @@ async def test_a_hold_being_given_back_outlasts_a_second_cancel(saved_token, hol
 
 @pytest.mark.asyncio
 async def test_a_check_claude_answered_keeps_its_hold_whatever_fails_after(saved_token, holds, monkeypatch):
-    async def check_token(user_id, row, key, held, *, answered=lambda: None, skipped=lambda: None, plan=None):
+    async def check_token(user_id, row, key, held, *, answered=lambda: None, skipped=lambda: None, plan=None, home=None):
         answered()
         raise RuntimeError("the flag could not be cleared")
 
@@ -266,11 +266,9 @@ async def test_where_an_organizations_policy_is_installed_nothing_is_checked(sav
 
 
 @pytest.mark.asyncio
-async def test_only_a_token_that_works_is_checked(saved_token, holds, monkeypatch):
-    async def no(*_):
-        return False
-
-    monkeypatch.setattr(saved, "usable", no)
+async def test_an_expired_saved_token_is_never_checked(saved_token, holds, monkeypatch):
+    row = {"access_token": TOKEN, "updated_at": NOW, "expires_at": datetime(2020, 1, 1, tzinfo=UTC)}
+    monkeypatch.setattr(saved, "stored_row", AsyncMock(return_value=row))
     with pytest.raises(OAuthRefusal) as refused:
         await saved.check_now("u")
     assert (refused.value.status_code, refused.value.error["code"], holds.taken) == (409, "not_checkable", [])
@@ -300,7 +298,8 @@ def computer(monkeypatch, holds):
     async def tunnels_for(user_id, computers):
         return {}
 
-    async def check_then_keep(user_id, computer_id, last, held, *, answered=lambda: None, skipped=lambda: None, plan=None):
+    async def check_then_keep(user_id, computer_id, last, held, *, verify=False, answered=lambda: None, skipped=lambda: None, plan=None):
+        assert verify
         if state.skips:
             skipped()
             return state.found
@@ -400,7 +399,7 @@ async def test_a_sign_in_code_pasted_again_answers_with_the_plan_and_the_hold_as
     async def answer(computer_id):
         return SimpleNamespace(file="works")
 
-    async def from_answer(user_id, computer, answer, relayed):
+    async def from_answer(computer, answer, relayed):
         return ClaudeCodeComputer(clis=4, clis_automatic=4, clis_chosen=False, computer_id="c-1", name="Studio Mac", kind="ssh", state="signed_in", source="machine")
 
     async def relayed(user_id):
@@ -441,7 +440,7 @@ async def test_a_tokens_check_answers_once_the_plan_it_read_is_written(monkeypat
     monkeypatch.setattr(saved, "stored_row", stored_row)
     monkeypatch.setattr(saved, "keep_check", keep_check)
     heard = []
-    answer = await saved.check_token("u", {"access_token": TOKEN, "updated_at": NOW}, "k", None, answered=lambda: heard.append(True))
+    answer = await saved.check_token("u", {"access_token": TOKEN, "updated_at": NOW}, "k", None, home=saved.SavedHome("u"), answered=lambda: heard.append(True))
     assert (answer, written, heard) == ("works", [True], [True]), "Check now hears the request was spent"
 
 
@@ -462,7 +461,7 @@ async def test_a_machines_check_says_when_claude_answered(monkeypatch):
     monkeypatch.setattr(machine, "UserPlan", Plan)
     heard = []
     computer_id = "00000000-0000-4000-8000-000000000001"
-    answer = await machine.check_machine(SimpleNamespace(link=AsyncMock()), "u", computer_id, None, answered=lambda: heard.append(True))
+    answer = await machine.check_machine(SimpleNamespace(link=AsyncMock()), "u", computer_id, None, verify=True, answered=lambda: heard.append(True))
     assert (answer.file, heard) == ("works", [True])
 
 
@@ -493,7 +492,7 @@ async def test_a_check_claude_serves_drops_an_expiry_already_past(monkeypatch, w
     monkeypatch.setattr(machine, "UserPlan", Plan)
     monkeypatch.setattr(machine, "check_would_bill", AsyncMock(return_value=False))
     last = machine.MachineAnswer("works", email="a@example.com", expires_at=expires_at)
-    answer = await machine.check_machine(SimpleNamespace(link=AsyncMock()), "u", "00000000-0000-4000-8000-000000000001", last)
+    answer = await machine.check_machine(SimpleNamespace(link=AsyncMock()), "u", "00000000-0000-4000-8000-000000000001", last, verify=True)
     assert answer.file == ("works" if works else "refused"), answer
     assert (answer.email, answer.expires_at) == ("a@example.com", kept)
 
@@ -562,8 +561,8 @@ async def test_a_tokens_and_a_machines_check_say_when_they_skip_one_that_would_b
     monkeypatch.setattr(saved, "keep_check", AsyncMock())
     monkeypatch.setattr(machine_token, "machine_state", AsyncMock(return_value=SimpleNamespace(file="file", present=True, folder=None)))
     heard = []
-    await saved.check_token("u", {"access_token": TOKEN, "updated_at": NOW}, "k", None, skipped=lambda: heard.append("saved"))
-    await machine.check_machine(SimpleNamespace(link=AsyncMock()), "u", "c-1", None, skipped=lambda: heard.append("computer"))
+    await saved.check_token("u", {"access_token": TOKEN, "updated_at": NOW}, "k", None, home=saved.SavedHome("u"), skipped=lambda: heard.append("saved"))
+    await machine.check_machine(SimpleNamespace(link=AsyncMock()), "u", "c-1", None, verify=True, skipped=lambda: heard.append("computer"))
     assert heard == ["saved", "computer"]
 
 
@@ -620,17 +619,27 @@ async def test_a_check_whose_plan_was_not_written_says_so_and_keeps_its_hold(req
 
 
 @pytest.mark.asyncio
-async def test_the_route_checks_through_the_cli_once_and_answers_held_with_how_long(monkeypatch, holds):
+@pytest.mark.parametrize("flagged", [False, True])
+async def test_the_route_checks_through_the_cli_once_and_answers_held_with_how_long(monkeypatch, holds, flagged):
     async def yes(*_):
         return True
 
+    row = {"access_token": TOKEN, "updated_at": NOW, "needs_reauth_at": NOW if flagged else None}
+
     async def stored_row(user_id):
-        return {"access_token": TOKEN, "updated_at": NOW}
+        return row.copy()
+
+    async def clear(user_id, provider, **stamp):
+        assert stamp["flagged_at"] == NOW and flagged
+        row["needs_reauth_at"] = None
+        return True
+
+    monkeypatch.setattr(saved, "clear_access_token_refused", clear)
 
     async def no(*_):
         return False
 
-    for name, value in (("rows_on", yes), ("saved_token_runs", yes), ("usable", yes), ("stored_row", stored_row),
+    for name, value in (("rows_on", yes), ("saved_token_runs", yes), ("stored_row", stored_row),
                         ("local_managed", no)):
         monkeypatch.setattr(saved, name, value)
     app = create_test_app(route.router)
@@ -639,6 +648,7 @@ async def test_the_route_checks_through_the_cli_once_and_answers_held_with_how_l
     with serving(Cache()), patch("harness.agent.claude_code.runtime.token_works", works):
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
             ran = await client.post("/api/v1/claude-code/check")
+            assert await saved.token_state(row) == "signed_in"
             holds.held = True
             held = await client.post("/api/v1/claude-code/check")
     assert (ran.status_code, ran.content) == (204, b"")

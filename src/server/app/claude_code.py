@@ -1,4 +1,4 @@
-"""The setup token a user's Claude Code turns sign in with on the backend:
+"""The setup token a user saves on the server for Claude Code:
 saving, removing, and whether it works, for Settings and the model picker.
 
 - GET    /api/v1/claude-code/setup           Where the user's Claude Code stands as a whole, opted in or not

@@ -7,10 +7,9 @@
  * done here too.
  *
  * The plan step exists only where a plan page does (platform mode). The
- * token step opens once the change to Medium has started, since the token
- * runs nowhere before, or once the user has agreed to store one; it can be
- * done while the change runs. The steps are setup: once all three are done
- * they give way to the full view, which manages the token.
+ * token is checked on a running computer. While Home changes size another
+ * computer can do that check. Once all three steps are done they give way
+ * to the full view, which manages the token.
  *
  * They are offered only where they can be finished: Home's provider offers
  * Medium, and either the plan opens it or a bigger plan would. A read that
@@ -20,7 +19,7 @@
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router';
-import type { Computer, ComputerSpecChange, ResourceTier } from '@/types/api';
+import type { Computer, ComputerProviderOption, ComputerSpecChange, ResourceTier } from '@/types/api';
 import { isPlatformMode } from '@/config/hostMode';
 import { useAccount, useRule } from '@/hooks/useAccount';
 import { RULE } from '@/lib/accountRules';
@@ -67,6 +66,13 @@ export interface ClaudeCodeSteps {
   token: { state: 'done' | 'active' | 'locked' };
 }
 
+/** A new VM can appear on the list before setup reports its size. A resize
+ *  shows the target size before the new VM is ready. */
+export function cloudCanCheckToken(computer: Computer, provider?: ComputerProviderOption): boolean {
+  return computer.status === 'running' && providerManagesSpec(computer.kind) && !activeSpecChange(computer)
+    && !smallerThan(computer, CLAUDE_CODE_MIN_TIER, provider);
+}
+
 export function useClaudeCodeSteps({ enabled = true }: { enabled?: boolean } = {}): ClaudeCodeSteps {
   const { setup, isLoading: setupLoading } = useClaudeCodeSetup({ enabled });
   const { custody, isLoading: custodyLoading } = useClaudeCodeCustody({ enabled });
@@ -106,8 +112,10 @@ export function useClaudeCodeSteps({ enabled = true }: { enabled?: boolean } = {
     && (needsPlan || (!isTierBlocked(tierCapacity(slotQuota, CLAUDE_CODE_MIN_TIER)) && minFit?.block !== 'size'))
   );
   const tokenDone = custody?.mode === 'stored' && status.saved;
+  const canCheck = list?.computers.some((computer) =>
+    cloudCanCheckToken(computer, providers?.providers.find((p) => p.kind === computer.kind)));
   const token: ClaudeCodeSteps['token']['state'] = tokenDone ? 'done'
-    : medium === 'running' || medium === 'done' || custody?.mode === 'stored' ? 'active' : 'locked';
+    : canCheck && (medium === 'running' || medium === 'done' || custody?.mode === 'stored') ? 'active' : 'locked';
   const plan = hasPlanStep ? { done: !needsPlan, current: user?.plan_display_name ?? null } : null;
   const next: NextStep = plan && !plan.done ? 'plan'
     : medium === 'running' ? 'resizing' : medium === 'done' ? 'token' : 'medium';

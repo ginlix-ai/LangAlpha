@@ -123,4 +123,11 @@ describe('Settings: Claude Code\'s row in the Subscriptions card', () => {
     expect(detail().querySelectorAll('[data-usage-bar]')).toHaveLength(2);
     expect(detail().querySelector('[data-plan-window="five_hour"]')).toHaveTextContent('40%');
   });
+
+  it('shows only weekly usage when Claude reports no five-hour reading', async () => {
+    const plan = used(0.4, { five_hour: null });
+    render([], status({ state: 'signed_in', saved: true, email: 's@example.com', plan }));
+    await waitFor(() => expect(detail().querySelector('[data-plan-window="seven_day"]')).toHaveTextContent('20%'));
+    expect(detail().querySelector('[data-plan-window="five_hour"]')).toBeNull();
+  });
 });

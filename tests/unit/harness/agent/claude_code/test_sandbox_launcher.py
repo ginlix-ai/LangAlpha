@@ -11,8 +11,6 @@ Daytona, E2B and Docker).
 from __future__ import annotations
 
 import asyncio
-import gzip
-import os
 import platform
 import shutil
 import stat
@@ -121,50 +119,6 @@ async def test_files_land_whole_and_private_with_nothing_beside_them(runtime):
     assert sorted(p.name for p in runtime.root.rglob("*") if p.is_file()) == ["a.txt", "b.jsonl"]
 
 
-async def test_an_upload_arrives_unpacked_from_its_parts_and_a_failed_one_leaves_nothing(runtime, tmp_path, monkeypatch):
-    monkeypatch.setattr("harness.agent.claude_code.sandbox_launcher._PART_BYTES", 1 << 17)
-    local = tmp_path / "big.bin"
-    local.write_bytes(os.urandom(1 << 19))
-    remote = runtime.root / ".upload.x"
-    link = SandboxLink(runtime)
-    await link.upload(str(local), str(remote), timeout=60)
-    assert remote.read_bytes() == local.read_bytes()
-    assert gzip.decompress(Path(f"{local}.gz").read_bytes()) == local.read_bytes()
-    assert len(runtime.uploads) == 5 and runtime.uploads == [f"{remote}.gz.{i}" for i in range(5)]
-    assert sorted(p.name for p in runtime.root.iterdir()) == [".upload.x"]
-
-    remote.unlink()
-    sent = runtime.upload_files
-
-    async def broken(files):
-        if files[0][1].endswith(".1"):
-            Path(files[0][1]).write_bytes(b"half")
-            raise ConnectionError("lost")
-        await sent(files)
-
-    runtime.upload_files = broken
-    with pytest.raises(ConnectionError):
-        await link.upload(str(local), str(remote), timeout=60)
-    assert list(runtime.root.iterdir()) == []
-
-
-async def test_first_uploads_racing_in_one_worker_each_send_a_whole_gzip(tmp_path):
-    local = tmp_path / "claude"
-    local.write_bytes(os.urandom(1 << 20) * 16)
-    packed = await asyncio.gather(*(asyncio.to_thread(cli_install.gzipped, local) for _ in range(4)))
-    assert {p.read_bytes() for p in packed} == {packed[0].read_bytes()}
-    assert gzip.decompress(packed[0].read_bytes()) == local.read_bytes()
-    assert sorted(p.name for p in tmp_path.iterdir()) == ["claude", "claude.gz"]
-
-
-def test_a_gzip_whose_source_is_gone_leaves_no_descriptor_or_temp_file(tmp_path):
-    before = len(os.listdir("/dev/fd"))
-    with pytest.raises(FileNotFoundError):
-        cli_install.gzipped(tmp_path / "claude")
-    assert len(os.listdir("/dev/fd")) == before
-    assert list(tmp_path.iterdir()) == []
-
-
 def _gone(pid: int) -> bool:
     """No such process, or a zombie a container without a reaper never reaps."""
     state = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
@@ -188,7 +142,8 @@ async def _started(link: SandboxLink, command: str):
 async def test_ending_the_input_ends_the_process(runtime, eof):
     runtime.eof = eof
     link = SandboxLink(runtime)
-    channel = await _started(link, "cat")
+    # Keep the stream PID on shells that fork for the last command.
+    channel = await _started(link, "exec cat")
     channel.stdin.write(b"hi\n")
     await channel.stdin.drain()
     assert await channel.stdout.readline() == b"hi\n"

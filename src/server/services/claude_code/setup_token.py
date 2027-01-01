@@ -11,19 +11,30 @@ It asks for inference alone, on the CLI's authorize host, for a year.
   not form-urlencoded.
 """
 
+from __future__ import annotations
+
+import asyncio
 import base64
 import hashlib
 import json
 import logging
+import math
 import secrets
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
+from email.utils import parsedate_to_datetime
+from typing import TYPE_CHECKING
 from urllib.parse import parse_qs, urlencode, urlparse
 
 import httpx
+from redis.exceptions import RedisError
 
-from src.server.services.oauth_protocol import upstream_error_code
+from src.llms.claude_code import is_token_text
+from src.server.services.claude_code.hosted import local_execution
 from src.server.services.oauth_signin import OAuthRefusal, require_cache
+
+if TYPE_CHECKING:
+    from harness.agent.claude_code.shell_link import ShellLink
 
 logger = logging.getLogger(__name__)
 
@@ -39,6 +50,9 @@ LIFETIME_S = 31_536_000
 MIN_LIFETIME_S = 360 * 86_400
 #: How long a sign-in waits for its code.
 SIGN_IN_TTL_S = 600
+#: Includes opening the channel and starting Python on a remote computer.
+MINT_S = 30
+TOKEN_MAX_CHARS = 1024
 
 
 def authorize() -> tuple[str, str, str]:
@@ -113,17 +127,137 @@ def parse_callback_input(raw: str) -> tuple[str, str]:
     )
 
 
-async def _token_request(body: dict) -> dict:
-    async with httpx.AsyncClient(timeout=30.0) as client:
-        resp = await client.post(TOKEN_URL, json={**body, "client_id": CLIENT_ID})
-    if resp.status_code >= 400:
-        # The code only: the body is provider text that may quote the grant.
-        logger.error(
-            f"[claude_code] setup token exchange failed: status={resp.status_code} "
-            f"code={upstream_error_code(resp)}"
-        )
+@dataclass(frozen=True)
+class ExchangeTarget:
+    """A ready link and, on a shared SSH login, which computer's runtime to use."""
+
+    link: ShellLink
+    ssh_id: str | None = None
+    computer_id: str | None = None
+
+
+class ExchangeIncomplete(httpx.TransportError):
+    """The computer may have spent the code, but no complete answer arrived."""
+
+
+class ExchangeRuntimeError(httpx.TransportError):
+    """The computer lacks the interpreter or HTTPX. No request was made."""
+
+
+# One line in each direction. An error body can quote the request, so
+# only the status and cooldown leave the computer on refusal. A full line
+# is authoritative even if the provider loses the process exit status.
+_EXCHANGE = """
+import asyncio, json, signal, sys
+try:
+    import httpx
+except ImportError:
+    sys.exit(78)
+
+async def exchange():
+    body = json.loads(sys.stdin.buffer.readline())
+    async with httpx.AsyncClient(timeout=15) as client:
+        async with client.stream("POST", sys.argv[1], json=body) as response:
+            status = response.status_code
+            retry = response.headers.get("Retry-After") if status == 429 else None
+            grant = None
+            if response.is_success:
+                data = bytearray()
+                async for chunk in response.aiter_bytes():
+                    data.extend(chunk)
+                    if len(data) > 65536:
+                        sys.exit(1)
+                grant = json.loads(data)
+                if isinstance(grant, dict):
+                    grant.pop("refresh_token", None)
+            print("langalpha-grant", json.dumps([status, retry, grant]), flush=True)
+
+signal.alarm(20)
+try:
+    asyncio.run(exchange())
+except (httpx.ConnectError, httpx.ConnectTimeout, httpx.ProxyError):
+    sys.exit(75)
+"""
+
+
+def _grant_response(frame: bytearray) -> httpx.Response:
+    status, retry, grant = json.loads(frame)
+    if not isinstance(status, int) or not 200 <= status < 600:
+        raise ValueError
+    headers = {"Retry-After": retry} if status == 429 and isinstance(retry, str) and retry.isascii() else {}
+    content = json.dumps(grant).encode() if status < 300 else b""
+    return httpx.Response(status, headers=headers, content=content, request=httpx.Request("POST", TOKEN_URL))
+
+
+async def _remote_request(target: ExchangeTarget, body: dict) -> httpx.Response:
+    """Exchange once. Only stdin carries the code and verifier."""
+    from harness.agent.claude_code.machine_token import STREAM_BOOT, exchange_command
+
+    command = exchange_command(_EXCHANGE, TOKEN_URL, ssh_id=target.ssh_id)
+    # Some providers lose the exit status even when stdout arrives intact.
+    # Have the shell frame failures too, including a missing interpreter.
+    command = f"({command}) || echo langalpha-grant $?"
+    sent = False
+    try:
+        async with asyncio.timeout(MINT_S), target.link.cli_hold(5) as hold:
+            process = await hold.start(STREAM_BOOT)
+            try:
+                process.stdin.write(command.encode() + b"\n" + json.dumps(body).encode() + b"\n")
+                sent = True
+                await process.stdin.drain()
+                out = bytearray()
+                while chunk := await process.stdout.read(16384):
+                    out.extend(chunk)
+                    if len(out) > 65536:
+                        raise ValueError
+                    # A login shell can print a banner before the frame.
+                    _, marker, frame = out.partition(b"langalpha-grant ")
+                    if marker and b"\n" in frame:
+                        reply = frame.partition(b"\n")[0]
+                        if reply.isdigit():
+                            exit_code = int(reply)
+                            break
+                        return _grant_response(reply)
+                else:
+                    raise ExchangeIncomplete("No complete exchange frame")
+            finally:
+                process.close()
+    except Exception as exc:
+        # A transport exception can include the input or the reply.
+        logger.warning("[claude_code] exchange on computer_id=%s failed: %s", target.computer_id, type(exc).__name__)
+        failure = ExchangeIncomplete if sent else httpx.TransportError
+        raise failure("Claude sign-in on the computer failed") from None
+    reason = {75: "connect", 78: "httpx", 126: "python", 127: "python"}.get(exit_code, "incomplete")
+    logger.warning("[claude_code] exchange on computer_id=%s failed: %s", target.computer_id, reason)
+    if exit_code in (126, 127, 78):
+        raise ExchangeRuntimeError("Python or HTTPX unavailable")
+    if exit_code == 75:
+        raise httpx.ConnectError("Claude could not be reached")
+    raise ExchangeIncomplete("Claude sign-in ended without a reply")
+
+
+async def _token_request(body: dict, *, target: ExchangeTarget | None) -> dict:
+    body = {**body, "client_id": CLIENT_ID}
+    if target is not None:
+        resp = await _remote_request(target, body)
+    elif local_execution():
+        try:
+            async with asyncio.timeout(MINT_S), httpx.AsyncClient(timeout=15) as client:
+                resp = await client.post(TOKEN_URL, json=body)
+        except (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout, httpx.ProxyError):
+            raise
+        except (httpx.TransportError, TimeoutError):
+            # Claude may have accepted the code before the response was lost.
+            raise ExchangeIncomplete("Claude sign-in ended without a reply") from None
+    else:
+        raise httpx.TransportError("Claude sign-in needs a computer")
+    if resp.is_error:
+        logger.warning("[claude_code] setup token exchange failed: status=%s", resp.status_code)
     resp.raise_for_status()
-    return resp.json()
+    data = resp.json()
+    if not isinstance(data, dict):
+        raise UnexpectedGrant
+    return data
 
 
 class UnexpectedGrant(ValueError):
@@ -132,8 +266,7 @@ class UnexpectedGrant(ValueError):
 
 @dataclass(frozen=True)
 class SetupToken:
-    """A minted setup token and what the UI and logs know it by: its uuid,
-    never the token. The grant's refresh token is dropped, as
+    """A minted setup token. The grant's refresh token is dropped, as
     ``claude setup-token`` drops it: the user signs in again after a year."""
 
     access_token: str = field(repr=False)
@@ -142,7 +275,7 @@ class SetupToken:
     email: str | None
 
 
-async def mint(code: str, state: str, code_verifier: str) -> SetupToken:
+async def mint(code: str, state: str, code_verifier: str, *, target: ExchangeTarget | None) -> SetupToken:
     """Exchange a setup-token sign-in's code, as the CLI does: a year asked
     for, and no scope, which the authorize step fixed."""
     data = await _token_request({
@@ -152,23 +285,47 @@ async def mint(code: str, state: str, code_verifier: str) -> SetupToken:
         "redirect_uri": REDIRECT_URI,
         "code_verifier": code_verifier,
         "expires_in": LIFETIME_S,
-    })
+    }, target=target)
     lifetime, token, account = data.get("expires_in"), data.get("access_token"), data.get("account") or {}
     if (
         data.get("scope") != SCOPE or not isinstance(lifetime, int) or lifetime < MIN_LIFETIME_S
-        or not isinstance(token, str) or not token or not isinstance(account, dict)
+        or not isinstance(token, str) or not is_token_text(token) or len(token) > TOKEN_MAX_CHARS or not isinstance(account, dict)
     ):
-        raise UnexpectedGrant(
-            f"scope={data.get('scope')!r} expires_in={lifetime!r} "
-            f"access_token={type(token).__name__} account={type(account).__name__}"
-        )
+        raise UnexpectedGrant
     email = account.get("email_address")
     return SetupToken(
         access_token=token,
-        expires_at=datetime.now(timezone.utc) + timedelta(seconds=lifetime),
+        expires_at=datetime.now(timezone.utc) + timedelta(seconds=min(lifetime, LIFETIME_S)),
         token_uuid=str(data.get("token_uuid") or ""),
         email=email if isinstance(email, str) else None,
     )
+
+
+def _retry_seconds(value: str | None) -> int:
+    """Retry-After is a delay or an HTTP date. Without a usable delay,
+    wait a minute rather than immediately spending another attempt."""
+    if value:
+        try:
+            if value.isascii() and value.isdecimal():
+                seconds = int(value)
+            else:
+                when = parsedate_to_datetime(value)
+                if when.tzinfo is None:
+                    when = when.replace(tzinfo=timezone.utc)
+                seconds = math.ceil((when - datetime.now(timezone.utc)).total_seconds())
+            if 0 < seconds <= 2**31 - 1:
+                return seconds
+        except (TypeError, ValueError, OverflowError):
+            pass
+    return 60
+
+
+def _rate_limited(seconds: int) -> OAuthRefusal:
+    refusal = OAuthRefusal(
+        429, "sign_in_rate_limited", "Claude is limiting sign-ins. Wait before trying again.", retryable=True,
+    )
+    refusal.headers = {"Retry-After": str(seconds)}
+    return refusal
 
 
 class PendingSignIn:
@@ -184,6 +341,25 @@ class PendingSignIn:
     def __init__(self, key: str) -> None:
         self.cache = require_cache()
         self.key = key
+        self.cooldown = f"{key}:cooldown"
+
+    async def require_ready(self) -> None:
+        """A new sign-in cannot shorten the wait or extend the old code's life."""
+        try:
+            remaining = await self.cache.client.pttl(self.cooldown)
+        except RedisError:
+            raise OAuthRefusal(
+                503, "redis_unavailable", "Signing in is unavailable right now. Try again shortly.", retryable=True,
+            ) from None
+        if remaining > 0:
+            raise _rate_limited(math.ceil(remaining / 1000))
+
+    async def rate_limited(self, response: httpx.Response) -> OAuthRefusal:
+        seconds = _retry_seconds(response.headers.get("Retry-After"))
+        # A failed write must not hide the provider's cooldown from the client.
+        if not await self.cache.set(self.cooldown, 1, ttl=seconds):
+            logger.warning("[claude_code] could not save the sign-in cooldown")
+        return _rate_limited(seconds)
 
     @staticmethod
     def expired() -> OAuthRefusal:
@@ -196,6 +372,7 @@ class PendingSignIn:
         """Keep a new sign-in, replacing any pending one, and return its
         authorize URL. Once the pair expires a pasted code has nothing to
         match, so the page counts down to the same moment."""
+        await self.require_ready()
         authorize_url, verifier, state = authorize()
         await self.cache.client.set(self.key, json.dumps({"verifier": verifier, "state": state}), ex=SIGN_IN_TTL_S)
         expires_at = datetime.now(timezone.utc) + timedelta(seconds=SIGN_IN_TTL_S)

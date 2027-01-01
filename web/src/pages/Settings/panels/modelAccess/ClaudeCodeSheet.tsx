@@ -197,8 +197,7 @@ function TooSmallRow({ computerId, name }: { computerId: string; name: string })
   );
 }
 
-/** A token row's buttons, with Check now in its More actions menu where
- *  the usage table is too narrow for its header row (`checkTarget`). */
+/** A token row's controls, including its individual Check now action. */
 function RowActions({ actions, checkTarget, onOpen, onRemove }: {
   actions: TokenAction[];
   checkTarget: CheckTarget | null;
@@ -211,18 +210,14 @@ function RowActions({ actions, checkTarget, onOpen, onRemove }: {
   );
 }
 
-/** Whether a row's token runs, so Check now can read its plan: it works or
- *  is at a limit, on a computer that is not offline, and a check would not
- *  be billed to usage credits. */
-const checkable = ({ line, checkBills }: TokenRow, offline: boolean) =>
-  !offline && !checkBills && (line.status === 'connected' || line.status === 'limit_reached');
-
-/** One target per credential: computers on the relayed saved token share its plan. */
-function checkTargets(rows: { row: TokenRow; offline: boolean }[]): CheckTarget[] {
+/** One target per credential. Only the individual token menu can retry
+ *  a refusal, even when other tokens in the same card can be checked. */
+function checkTargets(rows: { row: TokenRow; offline: boolean }[], menu = false): CheckTarget[] {
   const seen = new Set<string>();
   return rows.flatMap(({ row, offline }) => {
-    const { credential, checkAfter } = row;
-    if (!credential || !checkable(row, offline) || seen.has(credentialKey(credential))) return [];
+    const { credential, checkAfter, line } = row;
+    if (!credential || offline || row.checkBills || seen.has(credentialKey(credential))) return [];
+    if (line.status !== 'connected' && line.status !== 'limit_reached' && !(menu && line.recheck)) return [];
     seen.add(credentialKey(credential));
     return [{ credential, checkAfter }];
   });
@@ -327,7 +322,7 @@ export function ClaudeCodeSheet({ setup, tokenRows, onRemoveToken, onCover, onLe
   const actions = (list: TokenAction[], target: TokenTarget, row?: { row: TokenRow; offline: boolean }) => list.length > 0 && (
     <RowActions
       actions={list}
-      checkTarget={steps && !steps.columns && row ? checkTargets([row])[0] ?? null : null}
+      checkTarget={row && (row.row.line.recheck || (steps && !steps.columns)) ? checkTargets([row], true)[0] ?? null : null}
       onOpen={(action) => void openToken(target, action)}
       onRemove={() => onRemoveToken(target)}
     />

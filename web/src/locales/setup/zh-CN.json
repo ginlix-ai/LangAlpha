@@ -275,9 +275,11 @@
       "lead": "脚本让 {{brand}} 能够登录，并告知如何连接到这台计算机。本页会逐步显示进度。"
     },
     "model": {
+      "computerTitle": "为 Claude Code 准备一台计算机",
+      "computerLead": "创建或启动一台中型或更大规格的云端计算机。Claude Code 会从这台计算机连接 Anthropic，完成登录并验证你的 setup token。",
       "tokenTitle": "添加你的 Claude setup token",
       "tokenForComputer": "用于 {{name}}。token 保存在那台计算机上，{{brand}} 不会保留。",
-      "tokenForCloud": "用于你的云端计算机。{{brand}} 会加密保存它，只用于为你的对话运行 Claude Code。",
+      "tokenForCloud": "Claude Code 从你的电脑或云端计算机直接连接 Anthropic。{{brand}} 会在服务器上加密保存你的 setup token。",
       "tokenForServer": "用于此服务器运行的计算机。{{brand}} 会加密保存它，只用于为你的对话运行 Claude Code。",
       "replaceToken": "更换 token",
       "planOutNote": "Claude 套餐用完后，Claude Code 的对话会等额度重置后再继续，除非你在设置中另行选择。不会改用其他模型。",

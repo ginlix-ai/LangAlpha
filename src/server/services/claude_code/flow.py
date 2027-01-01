@@ -22,6 +22,7 @@ from datetime import datetime, timedelta, timezone
 from functools import partial
 from typing import TYPE_CHECKING, Protocol
 
+import httpx
 from pydantic import BaseModel
 
 from src.config.product import get_product
@@ -35,7 +36,7 @@ from src.utils.cache.redis_cache import get_cache_client
 
 from . import setup_token
 from .checks import CHECK_CLEANUP_S, CHECK_S, MARGIN_S, Held, holds, require_works
-from .setup_token import PendingSignIn
+from .setup_token import MINT_S, PendingSignIn
 
 if TYPE_CHECKING:
     from harness.agent.claude_code.launcher import Launcher
@@ -45,12 +46,8 @@ logger = logging.getLogger(__name__)
 #: ``claude setup-token`` makes a token that lasts a year, so a saved one
 #: expires within this long of being saved; when exactly, the token does not say.
 TOKEN_LIFETIME = timedelta(days=365)
-#: Longer than a token anyone pastes, short of one that would cost a check to refuse.
-TOKEN_MAX_CHARS = 1024
 #: How long a finished sign-in still answers a second paste of its code.
 SAVED_MARKER_TTL_S = 120
-#: The whole code exchange, which httpx bounds only per phase.
-MINT_S = 30
 #: The longest a dial, a write to or a removal from a machine may take, and a
 #: removal of the saved token.
 MACHINE_IO_S = 30
@@ -74,16 +71,18 @@ class TokenHome[Status: BaseModel](Protocol):
 
     user_id: str
     lock: str
-    sign_in: PendingSignIn
     who: str
     place_s: int
     remove_s: int
+
+    @property
+    def sign_in(self) -> PendingSignIn: ...
 
     def warm(self) -> None:
         """Start, without waiting, anything a sign-in's check will need, as
         the user starts the sign-in."""
 
-    async def ready(self, *, install: bool = True) -> None:
+    def ready(self, *, install: bool = True) -> AbstractAsyncContextManager[setup_token.ExchangeTarget | None]:
         """Anything the change needs before its hold: reaching a machine, and
         with ``install`` its CLI."""
 
@@ -175,7 +174,7 @@ def pasted_token(body: TokenBody) -> tuple[str, OAuthRefusal]:
     rejected = OAuthRefusal(
         400, "token_rejected", "Claude did not accept this token. Make a new one and paste it again.", retryable=True,
     )
-    if len(token) > TOKEN_MAX_CHARS or not is_token_text(token):
+    if len(token) > setup_token.TOKEN_MAX_CHARS or not is_token_text(token):
         raise rejected
     return token, rejected
 
@@ -194,7 +193,24 @@ def _minted_rejected() -> OAuthRefusal:
     )
 
 
-async def _mint(flow: PendingSignIn, raw: str, who: str) -> tuple[setup_token.SetupToken, str] | None:
+async def _pending(flow: PendingSignIn, raw: str, *, save_lock: str | None = None) -> tuple[str, str, str, str] | None:
+    """Check the code before discovery and again under the save lock.
+    A concurrent save claims the code before checking the token. Read its
+    lock before its completion marker so a duplicate never sees a gap."""
+    await flow.require_ready()
+    try:
+        stored, verifier, state = await flow.read()
+    except OAuthRefusal:
+        saving = save_lock is not None and await flow.cache.client.get(save_lock)
+        if await flow.saved(raw):
+            return None
+        if saving:
+            raise busy() from None
+        raise
+    return stored, verifier, state, flow.code(raw, state)
+
+
+async def _mint(home: TokenHome, raw: str, target: setup_token.ExchangeTarget | None) -> tuple[setup_token.SetupToken, str] | None:
     """Exchange the code pasted for ``flow`` for a setup token, and the
     sign-in's state; None when a paste just ahead of this one already saved
     this sign-in.
@@ -205,25 +221,43 @@ async def _mint(flow: PendingSignIn, raw: str, who: str) -> tuple[setup_token.Se
     asking again can fix (``exchange_failure``) keeps the sign-in, any other
     ends it.
     """
+    flow, who = home.sign_in, home.who
+    pending = await _pending(flow, raw)
+    if pending is None:
+        return None
+    stored, verifier, state, code = pending
     try:
-        stored, verifier, state = await flow.read()
-    except OAuthRefusal:
-        if await flow.saved(raw):
-            return None
+        minted = await setup_token.mint(code, state, verifier, target=target)
+    except asyncio.CancelledError:
+        # Cancellation during exchange can interrupt an accepted response.
+        # Only retire this attempt, even if another sign-in has started.
+        try:
+            await asyncio.shield(flow.claim(stored))
+        except Exception:
+            logger.warning("[claude_code] could not retire cancelled sign-in for %s", who)
         raise
-    code = flow.code(raw, state)
-    try:
-        async with asyncio.timeout(MINT_S):
-            minted = await setup_token.mint(code, state, verifier)
-    except setup_token.UnexpectedGrant as e:
+    except setup_token.ExchangeRuntimeError:
+        raise OAuthRefusal(
+            503, "exchange_runtime", "This computer needs Python and HTTPX for sign-in. You can paste a setup token instead.",
+            retryable=True,
+        ) from None
+    except setup_token.ExchangeIncomplete:
         await flow.claim(stored)
-        logger.error(f"[claude_code] sign-in got an unexpected grant for {who}: {e}")
+        raise OAuthRefusal(
+            503, "exchange_incomplete", "The connection dropped and Claude may have used the code. Sign in again.",
+            retryable=False,
+        ) from None
+    except setup_token.UnexpectedGrant:
+        await flow.claim(stored)
+        logger.error(f"[claude_code] sign-in got an unexpected grant for {who}")
         raise OAuthRefusal(
             502, "unexpected_grant",
             f"Claude answered in a way {get_product().name} did not expect. Sign in again.", retryable=False,
         ) from None
     except Exception as e:
         logger.warning(f"[claude_code] sign-in exchange failed for {who}: {type(e).__name__}")
+        if isinstance(e, httpx.HTTPStatusError) and e.response.status_code == 429:
+            raise await flow.rate_limited(e.response) from None
         if exchange_failure("Claude", e).error["retryable"]:
             raise OAuthRefusal(503, "check_unavailable", "Claude could not be reached. Try again.", retryable=True) from None
         await flow.claim(stored)
@@ -271,9 +305,13 @@ async def finish_sign_in[S: BaseModel](home: TokenHome[S], raw: str) -> S:
     The home is readied before the code is spent, so a machine that is off
     leaves the sign-in standing for another try.
     """
-    await home.ready()
-    async with changing(home.lock, hold_s=MINT_S + CHECK_S + CHECK_CLEANUP_S + home.place_s) as held:
-        done = await _mint(home.sign_in, raw, home.who)
+    if await _pending(home.sign_in, raw, save_lock=home.lock) is None:
+        return await home.current()
+    async with (
+        home.ready() as target,
+        changing(home.lock, hold_s=MINT_S + CHECK_S + CHECK_CLEANUP_S + home.place_s) as held,
+    ):
+        done = await _mint(home, raw, target)
         if done is None:
             return await home.current()
         minted, state = done
@@ -287,8 +325,10 @@ async def finish_sign_in[S: BaseModel](home: TokenHome[S], raw: str) -> S:
 
 async def paste[S: BaseModel](home: TokenHome[S], token: str, rejected: OAuthRefusal) -> S:
     """Keep a setup token the user made with ``claude setup-token``, once Claude serves it."""
-    await home.ready()
-    async with changing(home.lock, hold_s=CHECK_S + CHECK_CLEANUP_S + home.place_s) as held:
+    async with (
+        home.ready(),
+        changing(home.lock, hold_s=CHECK_S + CHECK_CLEANUP_S + home.place_s) as held,
+    ):
         return await _save(
             home, token, held=held, rejected=rejected, retryable=True, expires_at=datetime.now(timezone.utc) + TOKEN_LIFETIME,
         )
@@ -296,7 +336,6 @@ async def paste[S: BaseModel](home: TokenHome[S], token: str, rejected: OAuthRef
 
 async def remove(home: TokenHome[BaseModel]) -> None:
     """Remove the token, whether or not Claude Code is still on for the user."""
-    await home.ready(install=False)
-    async with changing(home.lock, hold_s=home.remove_s) as held:
+    async with home.ready(install=False), changing(home.lock, hold_s=home.remove_s) as held:
         await home.remove(held=held)
     _record(home, Action.MODEL_SIGN_IN_DISCONNECTED)

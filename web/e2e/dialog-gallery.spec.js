@@ -42,6 +42,13 @@ const askToMove = async (page, shows) => {
 };
 const pickSource = (page) => page.locator('[role=option]').first().click();
 const STEPS = {
+  'claude-code-token': async (page) => {
+    const form = dialog(page);
+    await form.locator('section button').first().click();
+    await expect(form.locator('input[type=password]:visible')).toHaveCount(1);
+    await form.locator('button[aria-expanded=false][aria-controls]').click();
+    await expect(form.locator('input[type=password]:visible')).toHaveCount(2);
+  },
   'publish-update-refused': async (page) => {
     await page.locator('[data-slot=dialog-buttons] button').last().click();
     await expect(page.locator('[data-slot=dialog-message]')).toBeVisible();

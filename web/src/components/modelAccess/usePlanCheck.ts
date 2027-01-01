@@ -9,6 +9,7 @@ import { updateComputers } from '@/hooks/useClaudeCode';
 import { useNow } from '@/hooks/useNow';
 import { credentialKey, planCredentialOf } from '@/lib/claudeCodePlan';
 import { queryKeys } from '@/lib/queryKeys';
+import { checkComputerErrorKey } from './tokenTarget';
 
 /** A credential Check now can read, and until when a check made in the last
  *  5 minutes holds it, by this browser's clock (epoch ms); null while none
@@ -58,6 +59,8 @@ const heldFor = (err: unknown): number | null => {
 const failure = (t: TFunction, err: unknown): string | null => {
   if ([409, 429].includes(apiErrorStatus(err) ?? 0)) return null;
   const refusal = readOAuthError(err);
+  const computerError = checkComputerErrorKey(refusal?.code);
+  if (computerError) return t(computerError);
   if (refusal?.code === 'computer_unreachable') return t('models:claudeCodePlan.check.computerUnreached');
   if (refusal?.code === 'plan_unsaved') return t('models:claudeCodePlan.check.unsaved');
   if (refusal && refusal.code !== 'check_unavailable' && refusal.message) return refusal.message;

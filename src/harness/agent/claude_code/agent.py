@@ -7,9 +7,9 @@ Claude Code runs the model loop, so nothing that wraps a model call runs on
 these turns, and the turn's rows and baseline reach Claude in the turn's own
 message instead (``runtime.turn_prompt``). Where the CLI runs, and on which
 token, is the launcher's, which the caller picks (the server's
-``turn_launcher``): on the user's own computer it runs there
-(``SSHLauncher``), anywhere else on the backend's own machine
-(``LocalLauncher``).
+``turn_launcher``): on the user's own computer or in a cloud
+sandbox (``SSHLauncher``), or on a self-hosted worker configured to run
+it locally (``LocalLauncher``).
 
 A call that may wait for the user (``waits_for_user``) is held until the
 model-side hooks a langalpha turn runs before its calls (``_HOLDS`` and the

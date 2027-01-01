@@ -1,11 +1,9 @@
 """The setup token a user saves in Settings.
 
-The backend's own CLI signs in with it where it signs in the user's turns
-(``hosted.saved_token_runs``): on a self-hosted server, and on the platform
-while the user chose to store it there. It is also relayed to a computer of
-the user's own that has no token of its own. It is checked before it is saved, and
-saved encrypted in the OAuth token store, never sent back. What the check
-found is kept by the token's hash, never the token.
+A hosted check runs on a computer that can use the token. Only a
+self-hosted worker configured for local execution checks it itself. The token
+is checked before it is saved encrypted in the OAuth token store. Checks
+are cached by the token's hash.
 """
 
 from __future__ import annotations
@@ -14,11 +12,11 @@ import asyncio
 import hashlib
 import logging
 from collections.abc import AsyncIterator, Callable, Mapping
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Literal
 
-from .hosted import TurnsNotStopped, saved_token_runs, stop_stored_turns
+from .hosted import TurnsNotStopped, local_execution, saved_token_runs, stop_stored_turns
 from harness.core.claude_code_managed import local_managed
 from src.config.product import get_product
 from src.server.services.oauth_signin import OAuthRefusal
@@ -37,7 +35,7 @@ from src.server.database.oauth_tokens import (
 from src.server.models.claude_code import ClaudeCodeStatus, State
 from src.utils.cache.redis_cache import get_cache_client
 
-from .check_now import CHECK_UNAVAILABLE, PLAN_WRITTEN_S, held_check, limit_held, not_checkable, unreached, unsaved
+from .check_now import CHECK_UNAVAILABLE, PLAN_WRITTEN_S, check_held, held_check, limit_held, not_checkable, unreached, unsaved
 from .checks import (
     CHECK_CLEANUP_S,
     CHECK_S,
@@ -45,7 +43,6 @@ from .checks import (
     Check,
     Held,
     check_would_bill,
-    in_background,
     keep_check,
     read_check,
     run_check,
@@ -55,8 +52,8 @@ from .plan import CheckReports, CredentialPlan, UserPlan, plan_views
 from .setup_token import PendingSignIn
 
 if TYPE_CHECKING:
-    from harness.agent.claude_code.launcher import LocalLauncher
-    from harness.agent.claude_code.plan import PlanLog
+    from .launchers import Launcher, SSHLauncher
+    from .setup_token import ExchangeTarget
 
 logger = logging.getLogger(__name__)
 
@@ -152,18 +149,9 @@ async def refuse(user_id: str, digest: str, saved_at: datetime) -> None:
         await keep_check(_check_key(digest), "refused")
 
 
-def _launcher(token: str, plan: PlanLog | None = None) -> LocalLauncher:
-    """The backend's own CLI, signed in with ``token`` alone, as its check
-    needs, keeping what it reports of the plan behind the saved token where
-    ``plan`` is given: ``token`` is that one."""
-    from harness.agent.claude_code.launcher import LocalLauncher
-
-    return LocalLauncher(token=token, plan=plan)
-
-
 async def check_token(
     user_id: str, row: dict, key: str, held: Held, *, answered: Callable[[], None] = lambda: None,
-    skipped: Callable[[], None] = lambda: None, plan: UserPlan | None = None,
+    skipped: Callable[[], None] = lambda: None, plan: UserPlan | None = None, home: SavedHome,
 ) -> Check:
     """Ask Anthropic, keep the answer by the token's hash, and return it. A refusal is
     flagged on the row too, and a token served clears a flag a refusal
@@ -178,18 +166,18 @@ async def check_token(
     ``plan`` keeps what the check reports of the plan, for a caller to wait on."""
     digest = token_hash(row["access_token"])
     if await check_would_bill(user_id, SAVED):
-        answer = "refused" if row.get("needs_reauth_at") is not None else "works"
-        await keep_check(key, answer)
+        # A skipped or inconclusive check says nothing about the token. The
+        # cached refusal may be the only record if the database write failed.
         skipped()
-        return answer
+        return "unknown"
     plan = plan or UserPlan(user_id, token_digest=digest)
     try:
-        works = await run_check(_launcher(row["access_token"], plan))
+        works = await run_check(home.launcher(row["access_token"], plan, held, row))
         answered()
         await plan.written()
     except Exception as e:
-        logger.warning(f"[claude_code] token check failed: {type(e).__name__}")
-        await keep_check(key, "unknown")
+        if not isinstance(e, OAuthRefusal):
+            logger.warning(f"[claude_code] token check failed: {type(e).__name__}")
         return "unknown"
     if not works:
         await refuse(user_id, digest, row["updated_at"])
@@ -212,25 +200,13 @@ def _expired(row: dict) -> bool:
     return expires_at is not None and expires_at <= datetime.now(timezone.utc)
 
 
-async def token_state(user_id: str, row: dict) -> State:
-    """The saved token's state: refused, with no check, once it expired,
-    else its kept answer. On a miss one worker starts the check, and reads
-    answer checking until it lands; a token flagged as refused is checked
-    again so, as Settings is read, the one way back from a refusal that was
-    not the token's."""
-    if _expired(row):
+async def token_state(row: dict) -> State:
+    """Read the last verdict without spending a request on the user's plan.
+    Expiry and a refusal recorded by a turn outlive the cached check."""
+    if needs_new(row):
         return "rejected"
-    token = row["access_token"]
-    key = token_check_key(token)
-    if (answer := await read_check(key)) is not None:
-        return CHECKED[answer]
-    started = await in_background(check_lock(token), CHECK_S + CHECK_CLEANUP_S, lambda held: check_token(user_id, row, key, held))
-    if started is not None:
-        return "checking"
-    # With no Redis to keep an answer, a check here would spend a request on
-    # the user's plan at every read; the token was checked when saved, and a
-    # refusal since is on its row.
-    return "rejected" if row.get("needs_reauth_at") is not None else "unverified"
+    answer = await read_check(token_check_key(row["access_token"]))
+    return CHECKED[answer or "unknown"]
 
 
 def _status(row: dict, state: State) -> ClaudeCodeStatus:
@@ -239,24 +215,22 @@ def _status(row: dict, state: State) -> ClaudeCodeStatus:
     )
 
 
-async def _current(user_id: str, row: dict | None) -> ClaudeCodeStatus:
+async def _current(row: dict | None) -> ClaudeCodeStatus:
     if row is None:
         return ClaudeCodeStatus(state="no_token", enabled=True)
-    return _status(row, await token_state(user_id, row))
+    return _status(row, await token_state(row))
 
 
 async def status(user_id: str) -> ClaudeCodeStatus:
-    """Whether the user's Claude Code models can run on the backend, for
-    Settings and the picker. Where an organization's policy is installed on
-    the backend's machine, none can, whatever the token, which is not checked."""
+    """Whether the saved setup token can run Claude Code, for Settings and the picker."""
     enabled = await rows_on(user_id)
     if not (enabled and await saved_token_runs(user_id)):
         saved = await get_oauth_connection(user_id, CLAUDE_CODE_PROVIDER) is not None
         return ClaudeCodeStatus(state="off", saved=saved, enabled=enabled)
-    if await local_managed():
+    if local_execution() and await local_managed():
         saved = await get_oauth_connection(user_id, CLAUDE_CODE_PROVIDER) is not None
         return ClaudeCodeStatus(state="policy_blocked", saved=saved, enabled=True)
-    current, plans = await asyncio.gather(_current(user_id, await stored_row(user_id)), plan_views(user_id, [SAVED]))
+    current, plans = await asyncio.gather(_current(await stored_row(user_id)), plan_views(user_id, [SAVED]))
     return _with_plan(current, plans)
 
 
@@ -266,21 +240,42 @@ def _with_plan(status: ClaudeCodeStatus, plans: Mapping[str, CredentialPlan]) ->
     return status.model_copy(update=found._asdict()) if status.saved and found else status
 
 
+async def _checkable_row(user_id: str) -> dict:
+    # An explicit check can clear a mistaken refusal, but never revive an expired token.
+    row = await stored_row(user_id)
+    if row is None or _expired(row):
+        raise not_checkable("Add a setup token that works first.")
+    return row
+
+
 async def check_now(user_id: str) -> None:
     """Check now on the saved token, where this server runs turns on it
     (``check_now``): under the hold its saves and removals take, so the
     token checked is the one saved and its hold the one taken, then under
-    its own check's, so it never runs beside the check a read starts. Where
-    an organization's policy is installed on the backend's machine, it is
-    refused as a save is, the CLI never run, and so is one that would be
-    billed to usage credits (``check_would_bill``), before its hold."""
+    the token's own lock, shared across accounts using the same token.
+    A check billed to usage credits is refused before its hold."""
     require(await rows_on(user_id) and await saved_token_runs(user_id))
     home = SavedHome(user_id)
-    await home.ready()
-    async with changing(home.lock, hold_s=CHECK_S + CHECK_CLEANUP_S, unavailable=CHECK_UNAVAILABLE):
-        row = await stored_row(user_id)
-        if row is None or not await usable(row):
-            raise not_checkable("Add a setup token that works first.")
+    expected = None
+    if not local_execution():
+        # Skip a needless download during a cooldown. A cold install can
+        # outlast both the check locks and the cooldown, so take neither
+        # until the computer is ready and recheck under the save lock.
+        expected = refusal_stamp(await _checkable_row(user_id))
+        current = (await plan_views(user_id, [SAVED])).get(SAVED)
+        if current and current.check_bills:
+            raise limit_held()
+        if current and current.check_in:
+            raise check_held(current.check_in)
+    async with (
+        home.ready(),
+        changing(home.lock, hold_s=CHECK_S + CHECK_CLEANUP_S, unavailable=CHECK_UNAVAILABLE),
+    ):
+        row = await _checkable_row(user_id)
+        if expected is not None:
+            require(await rows_on(user_id))
+            if refusal_stamp(row) != expected:
+                raise not_checkable("The saved setup token changed. Try again.")
         if await check_would_bill(user_id, SAVED):
             raise limit_held()
         token = row["access_token"]
@@ -297,7 +292,7 @@ async def check_now(user_id: str) -> None:
             try:
                 async with asyncio.timeout(CHECK_S + CHECK_CLEANUP_S):
                     answer = await check_token(
-                        user_id, row, token_check_key(token), held, answered=answered, skipped=lambda: skips.append(True), plan=plan,
+                        user_id, row, token_check_key(token), held, answered=answered, skipped=lambda: skips.append(True), plan=plan, home=home,
                     )
             except TimeoutError:
                 if spent:
@@ -321,23 +316,45 @@ class SavedHome:
         self.user_id = user_id
         #: What the check of the token being saved reported of its plan.
         self.checked = CheckReports()
+        self.remote: SSHLauncher | None = None
         self.lock = f"claude_code:token_save:{user_id}"
-        self.sign_in = PendingSignIn(f"claude_code:sign_in:{user_id}")
         self.who = f"user_id={user_id}"
+
+    @property
+    def sign_in(self) -> PendingSignIn:
+        return PendingSignIn(f"claude_code:sign_in:{self.user_id}")
 
     def warm(self) -> None:
         """Start fetching the backend's CLI as the user starts a sign-in."""
-        from harness.agent.claude_code.cli_install import fetch_worker_cli
+        if local_execution():
+            from harness.agent.claude_code.cli_install import fetch_worker_cli
 
-        fetch_worker_cli()
+            fetch_worker_cli()
 
-    async def ready(self, *, install: bool = True) -> None:
-        """Refuse a sign-in or a paste, before its code is spent or its token
-        checked, where an organization's policy is installed on the backend's
-        machine, then wait for the backend's CLI, so a first check is never
-        timed against its download; a removal goes on."""
+    @asynccontextmanager
+    async def ready(self, *, install: bool = True) -> AsyncIterator[ExchangeTarget | None]:
+        """An explicit save or check can install the CLI before taking a hold.
+        A read never installs it. A removal needs no computer at all."""
         if not install:
+            yield None
             return
+        if local_execution():
+            await self._ready_local()
+            yield None
+            return
+        from .launchers import saved_check_launcher
+
+        async with AsyncExitStack() as stack:
+            launcher, target = await saved_check_launcher(self.user_id, stack)
+            if not await saved_token_runs(self.user_id):
+                raise OAuthRefusal(409, "unavailable", STORE_ENDED, retryable=False)
+            self.remote = launcher
+            try:
+                yield target
+            finally:
+                self.remote = None
+
+    async def _ready_local(self) -> None:
         if await local_managed():
             raise OAuthRefusal(
                 400, "policy_blocked", POLICY_BLOCKED.format(product=get_product().name), retryable=False,
@@ -354,15 +371,26 @@ class SavedHome:
                 503, "cli_unavailable", "Claude Code could not be set up on this computer. Try again.", retryable=True,
             ) from None
 
+    def launcher(self, token: str, plan: CheckReports | UserPlan, held: Held, row: dict | None = None) -> Launcher:
+        from .launchers import CheckCredential, LocalLauncher
+
+        if self.remote is not None:
+            self.remote.credential = CheckCredential(self.user_id, token, row, held)
+            self.remote.plan = plan
+            return self.remote
+        if not local_execution():
+            raise RuntimeError("A saved token check needs a computer")
+        return LocalLauncher(token=token, plan=plan)
+
     @asynccontextmanager
-    async def placed(self, token: str, *, held: Held, retryable: bool) -> AsyncIterator[LocalLauncher]:
-        yield _launcher(token, self.checked)
+    async def placed(self, token: str, *, held: Held, retryable: bool) -> AsyncIterator[Launcher]:
+        yield self.launcher(token, self.checked, held)
 
     async def keep(
         self, token: str, *, held: Held, email: str | None, expires_at: datetime, token_uuid: str,
     ) -> ClaudeCodeStatus:
         """Save a checked token over any saved before; the row's ``account_id``
-        holds the token's uuid, what logs and the UI know it by."""
+        holds the token's uuid."""
         previous = await stored_row(self.user_id)
         if previous is not None and previous["access_token"] == token:
             # The same token saved again lasts no longer than it did.
@@ -386,12 +414,12 @@ class SavedHome:
         await self.checked.keep(UserPlan(self.user_id, token_digest=token_hash(token)))
         if previous is not None and previous["access_token"] != token:
             await get_cache_client().delete(token_check_key(previous["access_token"]))
-        logger.info(f"[claude_code] setup token saved for user_id={self.user_id} token_uuid={token_uuid or '-'}")
+        logger.info(f"[claude_code] setup token saved for user_id={self.user_id}")
         # The same token saved again keeps its plan and its Check now's hold.
         return _with_plan(_status({"email": email, "expires_at": expires_at}, "signed_in"), await plan_views(self.user_id, [SAVED]))
 
     async def current(self) -> ClaudeCodeStatus:
-        current, plans = await asyncio.gather(_current(self.user_id, await stored_row(self.user_id)), plan_views(self.user_id, [SAVED]))
+        current, plans = await asyncio.gather(_current(await stored_row(self.user_id)), plan_views(self.user_id, [SAVED]))
         return _with_plan(current, plans)
 
     async def remove(self, *, held: Held) -> None:

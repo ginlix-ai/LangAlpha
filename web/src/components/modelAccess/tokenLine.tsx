@@ -20,6 +20,8 @@ export interface TokenLine {
   status: RowStatus;
   detail: ReactNode;
   actions: TokenAction[];
+  /** A refusal may have been temporary, or the user may have replaced a local file. */
+  recheck?: boolean;
   /** The Claude plan behind a token that runs, which its row shows the use
    *  of: null until a request on it reported one. Absent on a line whose
    *  token does not run, and from a server that predates it. */
@@ -90,7 +92,7 @@ function savedTokenLine(t: TFunction, locale: string, status: ReturnType<typeof 
     return { status: 'needs_reauth', detail: dated('models:modelAccess.claudeCode.expired', locale, at), actions: ['addNew', 'remove'] };
   }
   if (status.state === 'rejected') {
-    return { status: 'needs_reauth', detail: t('models:modelAccess.claudeCode.rejected'), actions: ['addNew', 'remove'] };
+    return { status: 'needs_reauth', recheck: true, detail: t('models:modelAccess.claudeCode.rejected'), actions: ['addNew', 'remove'] };
   }
   if (at && at.getTime() - now <= EXPIRES_SOON_MS) {
     return { status: 'connected', detail: dated('models:modelAccess.claudeCode.expiresSoon', locale, at), actions: ['addNew', 'remove'] };
@@ -134,14 +136,14 @@ export function computerTokenLine(
       return { status: 'working', detail: lead ?? t('models:modelAccess.claudeCode.computer.checking'), actions };
     case 'rejected':
       return own
-        ? { status: 'needs_reauth', detail: t('models:modelAccess.claudeCode.rejected'), actions: ['addNew', 'remove'] }
+        ? { status: 'needs_reauth', recheck: entry.invalid_file === false, detail: t('models:modelAccess.claudeCode.rejected'), actions: ['addNew', 'remove'] }
         : { status: 'needs_reauth', detail: t('models:modelAccess.claudeCode.computer.savedRejected'), actions };
     case 'unverified':
     case 'signed_in': {
       const at = expiry(entry.expires_at);
       if (at && at.getTime() <= now) {
         return own
-          ? { status: 'needs_reauth', detail: dated('models:modelAccess.claudeCode.expired', locale, at), actions: ['addNew', 'remove'] }
+          ? { status: 'needs_reauth', recheck: true, detail: dated('models:modelAccess.claudeCode.expired', locale, at), actions: ['addNew', 'remove'] }
           : { status: 'needs_reauth', detail: t('models:modelAccess.claudeCode.computer.savedRejected'), actions };
       }
       return { status: 'connected', detail: described(locale, [lead, entry.email], entry.expires_at), actions };

@@ -111,7 +111,7 @@ export function claudeCodeChoice(setup: ClaudeCodeSetup | null, unread: boolean,
  *  their setup token, which the store sends: a tab still showing an older
  *  copy is refused rather than recorded as accepting the current one. The
  *  server's `hosted.DISCLOSURE`, pinned equal by test_hosted. */
-export const CLAUDE_CODE_DISCLOSURE = '2026-11-v2';
+export const CLAUDE_CODE_DISCLOSURE = '2026-12-v3';
 
 /** The states of a Claude Code token that works. */
 export const TOKEN_WORKS: ReadonlySet<string> = new Set(['signed_in', 'unverified']);

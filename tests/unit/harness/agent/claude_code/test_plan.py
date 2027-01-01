@@ -259,7 +259,8 @@ async def test_a_turn_however_it_ended_closes_once_what_its_responses_said_of_th
 async def test_a_turn_opens_one_watch_for_all_its_launches(monkeypatch):
     handed = []
 
-    async def compact(spec, pin, launcher, *, plan, **kwargs):
+    async def compact(spec, pin, launcher, *, plan, transcript_note, **kwargs):
+        await transcript_note
         handed.append(plan)
         return []
 

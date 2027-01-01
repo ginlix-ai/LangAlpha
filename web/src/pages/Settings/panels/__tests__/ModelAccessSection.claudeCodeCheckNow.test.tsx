@@ -128,9 +128,10 @@ describe('Claude Code view: Check now', () => {
       expect(checkNow(await headerOf(first))).toBeNull();
     });
 
-    it('shows for the saved token while it works', async () => {
-      render({ computers: [], account: SAVED_OK });
+    it.each(['signed_in', 'unverified'] as const)('offers a manual check without spending one on open (%s)', async (state) => {
+      render({ computers: [], account: { ...SAVED_OK, state } });
       expect(checkNow(await headerOf('Token'))).toBeInTheDocument();
+      expect(checkClaudeCodePlan).not.toHaveBeenCalled();
     });
 
     it.each([
@@ -152,11 +153,20 @@ describe('Claude Code view: Check now', () => {
       expect(checkNow(await headerOf('Computer'))).toBeNull();
     });
 
-    it('is left out for a saved token Claude refused', async () => {
+    it('only rechecks a refused saved token on request in its own menu', async () => {
       render({ computers: [], account: status({ state: 'rejected', saved: true }) });
       const header = await headerOf('Token');
-      await rowOf('Your setup token');
+      const row = await rowOf('Your setup token');
       expect(checkNow(header)).toBeNull();
+      const menu = openMore(row);
+      expect(checkClaudeCodePlan).not.toHaveBeenCalled();
+      fireEvent.click(menu.getByRole('menuitem', { name: 'Check now' }));
+      await waitFor(() => expect(checkClaudeCodePlan).toHaveBeenCalledWith({ kind: 'saved' }));
+    });
+
+    it('does not offer a check for an expired saved token', async () => {
+      render({ computers: [], account: { ...SAVED_OK, state: 'rejected', expires_at: '2020-01-01T00:00:00Z' } });
+      expect(openMore(await rowOf('Your setup token')).queryByRole('menuitem', { name: 'Check now' })).toBeNull();
     });
   });
 
@@ -226,9 +236,25 @@ describe('Claude Code view: Check now', () => {
       expect(openMore(await rowOf('Studio Mac')).getByRole('menuitem', { name: 'Check now' })).toBeInTheDocument();
     });
 
-    it('offers it in no menu of a row whose token cannot be checked', async () => {
+    it.each([
+      { ...BOX, state: 'rejected' as const, invalid_file: false },
+      { ...BOX, expires_at: '2020-01-01T00:00:00Z' },
+    ])('can recheck a replaced file on the computer ($state)', async (computer) => {
       h.width = 600;
-      render({ computers: [{ ...BOX, state: 'rejected' }] });
+      render({ computers: [computer] });
+      const menu = openMore(await rowOf('Lab box'));
+      expect(checkClaudeCodePlan).not.toHaveBeenCalled();
+      fireEvent.click(menu.getByRole('menuitem', { name: 'Check now' }));
+      await waitFor(() => expect(checkClaudeCodePlan).toHaveBeenCalledWith({ kind: 'computer', computerId: 'cmp-box' }));
+    });
+
+    it.each([
+      { invalid_file: false, check_bills: true },
+      { invalid_file: true, check_bills: false },
+      { invalid_file: undefined, check_bills: false },
+    ])('requires a readable file and a check covered by the plan (%o)', async (flags) => {
+      h.width = 600;
+      render({ computers: [{ ...BOX, state: 'rejected', ...flags }] });
       const menu = openMore(await rowOf('Lab box'));
       expect(menu.getByRole('menuitem', { name: 'Remove' })).toBeInTheDocument();
       expect(menu.queryByRole('menuitem', { name: 'Check now' })).toBeNull();

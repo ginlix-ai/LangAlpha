@@ -58,6 +58,9 @@ class Cache:
             async def get(self, key):
                 return cache.values.get(key, cache.locks.get(key))
 
+            async def pttl(self, key):
+                return cache.ttls[key] * 1000 if key in cache.values else -2
+
             async def set(self, key, value, ex=None):
                 cache.values[key], cache.ttls[key] = value, ex
 

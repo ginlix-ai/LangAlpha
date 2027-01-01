@@ -139,6 +139,7 @@ const ANSWERS: [RegExp, unknown][] = [
   }],
   [/\/shared-workspaces$/, { workspaces: WORKSPACES.slice(0, 2).map((workspace) => ({ workspace, shared: { role: 'manager', member_count: 6, everyone: false } })), can_create: true }],
   [/\/(workspace-)?bots$/, { bots: [], may_make: { workspace_ids: ['w-0', 'w-1'] } }],
+  [/\/claude-code\/sign-in$/, { authorize_url: 'https://example.com/', expires_at: new Date(Date.now() + 300_000).toISOString() }],
   [/\/claude-code\/setup$/, { state: 'ready', on: true, computers: [], saved_token_runs: true, cloud: true, too_small: [] }],
   [/\/users\/me\/preferences$/, {}],
   [/\/users\/me$/, { user: { user_id: 'u-1', name: 'Alex', email: 'alex@example.com', organization: { id: 'o-1', name: 'Northwind Research', role: 'member' } } }],

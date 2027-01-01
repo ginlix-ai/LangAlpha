@@ -133,15 +133,18 @@ async def test_no_saved_token_is_still_signed_out():
 async def test_settings_reads_an_expired_token_as_refused_without_spending_a_check():
     check = AsyncMock(return_value=True)
     with serving(Cache()), patch("harness.agent.claude_code.runtime.token_works", check):
-        assert await saved.token_state("user-1", _row(expires_at=NOW - timedelta(days=1))) == "rejected"
+        assert await saved.token_state(_row(expires_at=NOW - timedelta(days=1))) == "rejected"
     check.assert_not_awaited()
 
 
 @pytest.mark.asyncio
-async def test_settings_checks_a_flagged_token_again_once_the_hour_lapsed():
-    with serving(Cache()), patch(f"{SAVED}.in_background", AsyncMock(return_value=object())) as started:
-        assert await saved.token_state("user-1", _row(flagged=True)) == "checking"
-    started.assert_awaited_once()
+async def test_a_turns_refusal_beats_even_a_cached_success_without_a_new_request():
+    with serving(Cache()) as cache, patch(f"{SAVED}.run_check", AsyncMock()) as check:
+        cache.values[token_check_key(TOKEN)] = True
+        assert await saved.token_state(_row(flagged=True)) == "rejected"
+        await cache.delete(token_check_key(TOKEN))
+        assert await saved.token_state(_row(flagged=True)) == "rejected"
+    check.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -153,7 +156,7 @@ async def test_a_status_check_flags_a_refused_token_and_clears_the_flag_of_one_c
         patch(f"{SAVED}.clear_access_token_refused", new_callable=AsyncMock) as clear,
         patch("harness.agent.claude_code.runtime.token_works", AsyncMock(return_value=works)),
     ):
-        await saved.check_token("user-1", _row(flagged=flagged), token_check_key(TOKEN), AsyncMock(return_value=True))
+        await saved.check_token("user-1", _row(flagged=flagged), token_check_key(TOKEN), AsyncMock(return_value=True), home=saved.SavedHome("user-1"))
     assert flag.await_count == int(not works)
     if not works:
         assert flag.await_args.kwargs["saved_at"] == SAVED_AT
@@ -163,6 +166,24 @@ async def test_a_status_check_flags_a_refused_token_and_clears_the_flag_of_one_c
             "user-1", "claude-code", access_token_sha256=token_hash(TOKEN), saved_at=SAVED_AT, flagged_at=NOW,
         )
     assert cache.values == {token_check_key(TOKEN): works}
+
+
+@pytest.mark.asyncio
+async def test_failed_manual_check_preserves_a_cached_refusal_until_a_success():
+    key, row = token_check_key(TOKEN), _row()
+    with (
+        serving(Cache()) as cache, _store(row),
+        patch(f"{SAVED}.check_would_bill", AsyncMock(return_value=False)),
+        patch(f"{SAVED}.run_check", AsyncMock(side_effect=[ConnectionError(), True])),
+    ):
+        await cache.set(key, False, ttl=42)
+        home = saved.SavedHome("user-1")
+        held = AsyncMock(return_value=True)
+        assert await saved.check_token("user-1", row, key, held, home=home) == "unknown"
+        assert await saved.token_state(row) == "rejected" and not await saved.usable(row)
+        assert cache.ttls[key] == 42
+        assert await saved.check_token("user-1", row, key, held, home=home) == "works"
+        assert await saved.usable(row)
 
 
 @pytest.mark.asyncio
@@ -178,8 +199,8 @@ async def test_a_refusal_a_turn_met_while_a_status_check_ran_stands_over_its_ans
         patch(f"{SAVED}.clear_access_token_refused", new_callable=AsyncMock) as clear,
         patch("harness.agent.claude_code.runtime.token_works", served_then_refused),
     ):
-        await saved.check_token("user-1", _row(), token_check_key(TOKEN), AsyncMock(return_value=True))
-        assert await saved.token_state("user-1", _row(flagged=True)) == "rejected"
+        await saved.check_token("user-1", _row(), token_check_key(TOKEN), AsyncMock(return_value=True), home=saved.SavedHome("user-1"))
+        assert await saved.token_state(_row(flagged=True)) == "rejected"
     clear.assert_not_awaited()
     assert cache.values == {token_check_key(TOKEN): False}
 
@@ -198,8 +219,8 @@ async def test_a_check_of_a_flagged_token_leaves_a_refusal_a_turn_met_while_it_r
         patch(f"{SAVED}.clear_access_token_refused", new_callable=AsyncMock, return_value=False) as clear,
         patch("harness.agent.claude_code.runtime.token_works", served_then_refused),
     ):
-        await saved.check_token("user-1", _row(flagged=True), token_check_key(TOKEN), AsyncMock(return_value=True))
-        assert await saved.token_state("user-1", restamped) == "rejected"
+        await saved.check_token("user-1", _row(flagged=True), token_check_key(TOKEN), AsyncMock(return_value=True), home=saved.SavedHome("user-1"))
+        assert await saved.token_state(restamped) == "rejected"
     assert clear.await_args.kwargs["flagged_at"] == NOW, "the clear names the flag the check read"
     assert cache.values == {token_check_key(TOKEN): False}
 
@@ -207,8 +228,8 @@ async def test_a_check_of_a_flagged_token_leaves_a_refusal_a_turn_met_while_it_r
 @pytest.mark.asyncio
 async def test_without_redis_settings_reads_a_flagged_token_as_refused():
     with serving(Cache(redis=False)):
-        assert await saved.token_state("user-1", _row(flagged=True)) == "rejected"
-        assert await saved.token_state("user-1", _row()) == "unverified"
+        assert await saved.token_state(_row(flagged=True)) == "rejected"
+        assert await saved.token_state(_row()) == "unverified"
 
 
 @pytest.mark.asyncio

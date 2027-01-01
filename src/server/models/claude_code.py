@@ -10,7 +10,7 @@ from harness.core.claude_code_clis import CLIS_MAX
 from src.server.models.plan_use import PlanReading
 
 #: Where the user's Claude Code models stand on the backend. ``unverified``: a
-#: token is saved but the check could not reach Anthropic; its turns run, as
+#: token is saved without a recent verdict. Its turns run, as
 #: admission lets them. ``policy_blocked``: an organization's managed Claude
 #: Code settings are installed on the backend's machine, so no turn runs there.
 State = Literal["off", "no_token", "checking", "unverified", "signed_in", "rejected", "policy_blocked"]
@@ -70,6 +70,8 @@ class ClaudeCodeComputer(BaseModel):
     #: Whether the computer's own token file is on the machine, one it refuses
     #: included: with ``source`` saved, Settings still offers to remove it.
     own_file: bool = False
+    #: An unreadable file can be removed or replaced, but cannot be checked.
+    invalid_file: bool = False
     #: The Claude account a token made through sign-in belongs to.
     email: str | None = None
     #: When the token stops working; for a pasted one, the latest it can.
