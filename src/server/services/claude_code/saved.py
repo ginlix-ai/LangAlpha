@@ -12,7 +12,7 @@ import asyncio
 import hashlib
 import logging
 from collections.abc import AsyncIterator, Callable, Mapping
-from contextlib import AsyncExitStack, asynccontextmanager, nullcontext
+from contextlib import AsyncExitStack, asynccontextmanager
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -35,7 +35,7 @@ from src.server.database.oauth_tokens import (
 from src.server.models.claude_code import ClaudeCodeStatus, State
 from src.utils.cache.redis_cache import get_cache_client
 
-from .check_now import CHECK_UNAVAILABLE, PLAN_WRITTEN_S, held_check, limit_held, not_checkable, unreached, unsaved
+from .check_now import CHECK_UNAVAILABLE, PLAN_WRITTEN_S, check_held, held_check, limit_held, not_checkable, unreached, unsaved
 from .checks import (
     CHECK_CLEANUP_S,
     CHECK_S,
@@ -240,6 +240,14 @@ def _with_plan(status: ClaudeCodeStatus, plans: Mapping[str, CredentialPlan]) ->
     return status.model_copy(update=found._asdict()) if status.saved and found else status
 
 
+async def _checkable_row(user_id: str) -> dict:
+    # An explicit check can clear a mistaken refusal, but never revive an expired token.
+    row = await stored_row(user_id)
+    if row is None or _expired(row):
+        raise not_checkable("Add a setup token that works first.")
+    return row
+
+
 async def check_now(user_id: str) -> None:
     """Check now on the saved token, where this server runs turns on it
     (``check_now``): under the hold its saves and removals take, so the
@@ -248,15 +256,26 @@ async def check_now(user_id: str) -> None:
     A check billed to usage credits is refused before its hold."""
     require(await rows_on(user_id) and await saved_token_runs(user_id))
     home = SavedHome(user_id)
-    local = local_execution()
-    if local:
-        await home._ready_local()
-    async with changing(home.lock, hold_s=CHECK_S + CHECK_CLEANUP_S, unavailable=CHECK_UNAVAILABLE):
-        row = await stored_row(user_id)
-        # An explicit check can clear a mistaken refusal. Turns still
-        # require usable(), and no check can revive an expired token.
-        if row is None or _expired(row):
-            raise not_checkable("Add a setup token that works first.")
+    expected = None
+    if not local_execution():
+        # Skip a needless download during a cooldown. A cold install can
+        # outlast both the check locks and the cooldown, so take neither
+        # until the computer is ready and recheck under the save lock.
+        expected = refusal_stamp(await _checkable_row(user_id))
+        current = (await plan_views(user_id, [SAVED])).get(SAVED)
+        if current and current.check_bills:
+            raise limit_held()
+        if current and current.check_in:
+            raise check_held(current.check_in)
+    async with (
+        home.ready(),
+        changing(home.lock, hold_s=CHECK_S + CHECK_CLEANUP_S, unavailable=CHECK_UNAVAILABLE),
+    ):
+        row = await _checkable_row(user_id)
+        if expected is not None:
+            require(await rows_on(user_id))
+            if refusal_stamp(row) != expected:
+                raise not_checkable("The saved setup token changed. Try again.")
         if await check_would_bill(user_id, SAVED):
             raise limit_held()
         token = row["access_token"]
@@ -271,9 +290,7 @@ async def check_now(user_id: str) -> None:
                 spent.append(True)
 
             try:
-                # A refused check must not dial a computer or install the CLI.
-                # Bound setup as well as the run by the lifetime of the locks.
-                async with asyncio.timeout(CHECK_S + CHECK_CLEANUP_S), nullcontext() if local else home.ready():
+                async with asyncio.timeout(CHECK_S + CHECK_CLEANUP_S):
                     answer = await check_token(
                         user_id, row, token_check_key(token), held, answered=answered, skipped=lambda: skips.append(True), plan=plan, home=home,
                     )

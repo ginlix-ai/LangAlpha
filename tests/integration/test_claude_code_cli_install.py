@@ -191,7 +191,7 @@ async def test_the_installer_on_a_real_machine(glibc_machine, served):
     await ensure_cli(m.link, ROOT, pin=CliPin("9.9.2-test", pin.platforms), base_url=local_url)
     assert (await m.dev(f"ls {cli}")).split() == ["9.9.1-test", "9.9.2-test"]
 
-    # A release that does not match its pin is never installed, on the machine or from the backend.
+    # The computer rejects a download that does not match its pin.
     wrong = CliPin("9.9.2-test", {**pin.platforms, platform: PlatformPin(hashlib.sha256(b"x").hexdigest(), want.size)})
     await m.dev(f"rm -rf {cli}/9.9.2-test")
     with pytest.raises(CliInstallError, match="does not match its pinned SHA-256"):

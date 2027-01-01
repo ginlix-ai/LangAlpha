@@ -57,6 +57,10 @@ def unsaved() -> OAuthRefusal:
     return OAuthRefusal(503, "plan_unsaved", "Couldn't save the usage Claude reported. Try again later.", retryable=True)
 
 
+def check_held(check_in: int) -> OAuthRefusal:
+    return OAuthRefusal(429, "check_held", "This token's usage was checked less than 5 minutes ago.", check_in=check_in)
+
+
 def limit_held() -> OAuthRefusal:
     """A check that would be billed to usage credits the user chose not to
     spend (``check_would_bill``) sends nothing: the row's limit is as current
@@ -79,7 +83,7 @@ async def held_check(user_id: str, credential: str) -> AsyncIterator[Callable[[]
     block's own exception for the caller to hear."""
     stamp, check_in = await store.hold_check(user_id, credential, CHECK_EVERY)
     if stamp is None:
-        raise OAuthRefusal(429, "check_held", "This token's usage was checked less than 5 minutes ago.", check_in=check_in)
+        raise check_held(check_in)
     spent = False
 
     def spend() -> None:

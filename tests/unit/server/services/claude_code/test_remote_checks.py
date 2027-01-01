@@ -466,6 +466,63 @@ async def test_usage_without_a_saved_login_does_not_prepare_a_computer(hosted, m
     launchers.get_computers_for_user.assert_not_awaited()
 
 
+@pytest.mark.parametrize("during_install", ["unchanged", "replaced", "checked"])
+async def test_check_now_prepares_before_locking_and_rechecks_the_same_token(hosted, monkeypatch, during_install):
+    hosted.computers.append(hosted.cloud)
+    row = {"access_token": "old", "updated_at": 1}
+    monkeypatch.setattr(saved, "rows_on", AsyncMock(return_value=True))
+    monkeypatch.setattr(saved, "stored_row", AsyncMock(return_value=row))
+    hold = AsyncMock(return_value=(1, 300))
+    monkeypatch.setattr(saved.claude_code_plan, "hold_check", hold)
+    home = saved.SavedHome("user")
+    cache = saved.get_cache_client()
+
+    async def install(*args, **kwargs):
+        assert home.lock not in cache.locks and saved.check_lock("old") not in cache.locks
+        hold.assert_not_awaited()
+        if during_install == "replaced":
+            row.update(access_token="new", updated_at=2)
+        if during_install == "checked":
+            hold.return_value = (None, 120)
+        return "/cli"
+
+    async def check(user_id, current, key, held, **kwargs):
+        assert home.lock in cache.locks and await held()
+        assert current["access_token"] == "old"
+        hold.assert_awaited_once()
+        return "works"
+
+    cli_install.ensure_cli.side_effect = install
+    monkeypatch.setattr(saved, "check_token", AsyncMock(side_effect=check))
+    if during_install != "unchanged":
+        with pytest.raises(OAuthRefusal) as stale:
+            await saved.check_now("user")
+        if during_install == "replaced":
+            assert stale.value.error["code"] == "not_checkable"
+            hold.assert_not_awaited()
+        else:
+            assert stale.value.error["code"] == "check_held"
+            assert stale.value.error["check_in"] == 120
+        saved.check_token.assert_not_awaited()
+    else:
+        await saved.check_now("user")
+        saved.check_token.assert_awaited_once()
+    cli_install.ensure_cli.assert_awaited_once()
+
+
+@pytest.mark.parametrize(("cooldown", "bills", "reason"), [(42, False, "check_held"), (None, True, "limit_held")])
+async def test_check_now_skips_install_for_a_held_plan(hosted, monkeypatch, cooldown, bills, reason):
+    monkeypatch.setattr(saved, "rows_on", AsyncMock(return_value=True))
+    monkeypatch.setattr(saved, "stored_row", AsyncMock(return_value={"access_token": "old", "updated_at": 1}))
+    plan = saved.CredentialPlan(None, cooldown, bills)
+    monkeypatch.setattr(saved, "plan_views", AsyncMock(return_value={saved.SAVED: plan}))
+    with pytest.raises(OAuthRefusal) as held:
+        await saved.check_now("user")
+    assert held.value.error["code"] == reason
+    assert held.value.error.get("check_in") == cooldown
+    launchers.get_computers_for_user.assert_not_awaited()
+
+
 async def test_a_server_without_cloud_placement_only_suggests_a_personal_computer(hosted, monkeypatch):
     hosted.computers.append(hosted.cloud)
     monkeypatch.setattr(launchers, "cloud_runs_in", lambda: None)
