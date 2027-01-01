@@ -72,10 +72,6 @@ class FakeClient:
     async def rpush(self, key, value) -> None:
         self.lists.setdefault(key, []).append(value)
 
-    async def lindex(self, key, index):
-        lst = self.lists.get(key, [])
-        return lst[index] if -len(lst) <= index < len(lst) else None
-
     async def lrem(self, key, count, value) -> int:
         lst = self.lists.get(key, [])
         if count == 0:
@@ -93,9 +89,6 @@ class FakeClient:
             out.append(x)
         self.lists[key] = out[::-1] if count < 0 else out
         return removed
-
-    async def llen(self, key) -> int:
-        return len(self.lists.get(key, []))
 
     async def lpush(self, key, value) -> None:
         self.lists.setdefault(key, []).insert(0, value)
@@ -130,10 +123,6 @@ class FakeClient:
 
     async def expire(self, key, ttl) -> None:
         self.ttls[key] = ttl
-
-    async def hget(self, key, field):
-        value = self.hashes.get(key, {}).get(str(field))
-        return value.encode() if isinstance(value, str) else value
 
     async def delete(self, *keys) -> None:
         for key in keys:

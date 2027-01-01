@@ -18,34 +18,6 @@ import pytest
 # ---------------------------------------------------------------------------
 
 @pytest.fixture
-def mock_cursor():
-    """AsyncMock cursor with execute/fetchone/fetchall."""
-    cursor = AsyncMock()
-    cursor.execute = AsyncMock()
-    cursor.fetchone = AsyncMock(return_value=None)
-    cursor.fetchall = AsyncMock(return_value=[])
-    cursor.rowcount = 0
-    return cursor
-
-
-@pytest.fixture
-def mock_connection(mock_cursor):
-    conn = AsyncMock()
-
-    @asynccontextmanager
-    async def _cursor_cm(**kwargs):
-        yield mock_cursor
-
-    conn.cursor = _cursor_cm
-    @asynccontextmanager
-    async def _transaction_cm():
-        yield
-
-    conn.transaction = _transaction_cm
-    return conn
-
-
-@pytest.fixture
 def user_mock_db(mock_connection):
     """Patch get_db_connection in the user module (its import location)."""
 
@@ -450,30 +422,12 @@ def _make_cache(enabled=True, get_return=None):
 
 
 @pytest.mark.asyncio
-async def test_get_user_preferences_cache_hit():
+async def test_get_user_preferences_cache_hit(user_mock_db, mock_cursor):
     """Cache returns JSON bytes -> parsed dict returned without DB call."""
     prefs = _prefs_row()
     cache = _make_cache(get_return=json.dumps({"epoch": 7, "row": prefs}, default=str).encode())
 
-    cursor = AsyncMock()
-    cursor.execute = AsyncMock()
-    conn = AsyncMock()
-
-    @asynccontextmanager
-    async def _cursor_cm(**kwargs):
-        yield cursor
-
-    conn.cursor = _cursor_cm
-
-    @asynccontextmanager
-    async def _fake_db():
-        yield conn
-
-    with patch(
-        "src.utils.cache.redis_cache.get_cache_client", return_value=cache
-    ), patch(
-        "src.server.database.user.get_db_connection", new=_fake_db
-    ):
+    with patch("src.utils.cache.redis_cache.get_cache_client", return_value=cache):
         from src.server.database.user import get_user_preferences
 
         result = await get_user_preferences("user-1")
@@ -482,35 +436,17 @@ async def test_get_user_preferences_cache_hit():
     assert result["user_id"] == "user-1"
     cache.client.mget.assert_awaited_once_with(["user_prefs:v5:user-1", "user_prefs_epoch:user-1"])
     # DB should NOT have been called
-    cursor.execute.assert_not_awaited()
+    mock_cursor.execute.assert_not_awaited()
 
 
 @pytest.mark.asyncio
-async def test_get_user_preferences_cache_miss():
+async def test_get_user_preferences_cache_miss(user_mock_db, mock_cursor):
     """A fill can only publish under the generation read before the query."""
     cache = _make_cache(get_return=None)
     prefs = _prefs_row()
+    mock_cursor.fetchone.return_value = prefs
 
-    cursor = AsyncMock()
-    cursor.execute = AsyncMock()
-    cursor.fetchone = AsyncMock(return_value=prefs)
-    conn = AsyncMock()
-
-    @asynccontextmanager
-    async def _cursor_cm(**kwargs):
-        yield cursor
-
-    conn.cursor = _cursor_cm
-
-    @asynccontextmanager
-    async def _fake_db():
-        yield conn
-
-    with patch(
-        "src.utils.cache.redis_cache.get_cache_client", return_value=cache
-    ), patch(
-        "src.server.database.user.get_db_connection", new=_fake_db
-    ):
+    with patch("src.utils.cache.redis_cache.get_cache_client", return_value=cache):
         from src.server.database.user import get_user_preferences
 
         result = await get_user_preferences("user-1")
@@ -518,7 +454,7 @@ async def test_get_user_preferences_cache_miss():
     assert result is not None
     assert result["user_id"] == "user-1"
     # DB was queried
-    cursor.execute.assert_awaited_once()
+    mock_cursor.execute.assert_awaited_once()
     cache.set_many_fenced.assert_awaited_once_with(
         [("user_prefs:v5:user-1", {"epoch": 7, "row": prefs}, 86400)],
         counter=("user_prefs_epoch:user-1", 7, 86400),
@@ -551,28 +487,14 @@ async def test_failed_generation_read_skips_fill(user_mock_db, mock_cursor):
 
 
 @pytest.mark.asyncio
-async def test_get_user_preferences_uncached_reads_the_row_and_leaves_the_cache_alone():
+async def test_get_user_preferences_uncached_reads_the_row_and_leaves_the_cache_alone(
+    user_mock_db, mock_cursor
+):
     """A read that must see the latest write skips a stale cached copy and never writes one."""
     cache = _make_cache(get_return=json.dumps({"user_id": "stale"}).encode())
-    cursor = AsyncMock()
-    cursor.fetchone = AsyncMock(return_value=_prefs_row())
-    conn = AsyncMock()
+    mock_cursor.fetchone.return_value = _prefs_row()
 
-    @asynccontextmanager
-    async def _cursor_cm(**kwargs):
-        yield cursor
-
-    conn.cursor = _cursor_cm
-
-    @asynccontextmanager
-    async def _fake_db():
-        yield conn
-
-    with patch(
-        "src.utils.cache.redis_cache.get_cache_client", return_value=cache
-    ), patch(
-        "src.server.database.user.get_db_connection", new=_fake_db
-    ):
+    with patch("src.utils.cache.redis_cache.get_cache_client", return_value=cache):
         from src.server.database.user import get_user_preferences
 
         result = await get_user_preferences("user-1", cached=False)

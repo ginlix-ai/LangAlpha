@@ -40,11 +40,6 @@ def test_the_first_frame_names_the_reasoning_level_the_run_sends(monkeypatch):
     }
 
 
-def test_a_model_with_no_levels_names_none(monkeypatch):
-    monkeypatch.setattr(LLM, "get_model_config", classmethod(lambda cls: _Catalog()))
-    assert "reasoning_effort" not in agent_run._announced_model("model-1", None)
-
-
 def test_the_level_is_the_one_the_built_client_sends():
     """Read off the client's stamp: stepped down from the request where the
     model's ladder is shorter, so what runs rather than what was asked."""

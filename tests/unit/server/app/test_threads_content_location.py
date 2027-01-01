@@ -18,6 +18,7 @@ from httpx import ASGITransport, AsyncClient
 from tests.conftest import create_test_app, pin_chat_limit
 
 from tests.unit.server.access_stub import as_owner  # noqa: E402
+from tests.unit.server.app.test_threads_authz import _empty_async_gen
 
 THREADS_MOD = "src.server.app.threads.messaging"
 AUTH_MOD = "src.server.utils.api"
@@ -55,15 +56,6 @@ async def threads_client():
         yield c
 
 
-def _empty_async_gen():
-    async def _gen():
-        if False:
-            yield ""  # pragma: no cover — empty stream
-        return
-
-    return _gen()
-
-
 def _resolved_config():
     """Minimal stub for ``resolve_llm_config`` return value."""
     cfg = MagicMock()
@@ -89,7 +81,6 @@ class TestContentLocationHeader:
         Format: ``/api/v1/threads/{tid}/messages/stream?run_id={uuid}``
         """
         from src.server import runtime
-        from src.server.services.llm.config import resolve_llm_config
 
         tid = "tid-fixed-1"
 
@@ -132,10 +123,6 @@ class TestContentLocationHeader:
                 assert UUID_RE.match(run_id), (
                     f"run_id is not a UUID: {run_id!r}"
                 )
-
-        # Sanity: the canonical resolver was actually invoked (proves the
-        # mocked path was hit, not some short-circuit error response).
-        assert resolve_llm_config is not None
 
 
 # ---------------------------------------------------------------------------

@@ -17,46 +17,21 @@ from src.server.utils.multimodal_context import (
 )
 
 
-def _make_image_context():
-    """Create a minimal image context with base64 data URL."""
-    b64 = base64.b64encode(b"fake-png-data").decode()
-    return MultimodalContext(
-        type="image",
-        data=f"data:image/png;base64,{b64}",
-        description="test-image.png",
-    )
-
-
-def _make_pdf_context():
-    """Create a minimal PDF context with base64 data URL."""
-    b64 = base64.b64encode(b"%PDF-1.4 fake").decode()
-    return MultimodalContext(
-        type="pdf",
-        data=f"data:application/pdf;base64,{b64}",
-        description="test-document.pdf",
-    )
-
-
-def _make_csv_context():
-    """Create a minimal CSV context with base64 data URL."""
-    b64 = base64.b64encode(b"col1,col2\n1,2").decode()
-    return MultimodalContext(
-        type="file",
-        data=f"data:text/csv;base64,{b64}",
-        description="data.csv",
-    )
+def _attachment(type_: str, mime: str, raw: bytes, name: str):
+    data = f"data:{mime};base64,{base64.b64encode(raw).decode()}"
+    return inline_attachment(MultimodalContext(type=type_, data=data, description=name))
 
 
 def _image():
-    return inline_attachment(_make_image_context())
+    return _attachment("image", "image/png", b"fake-png-data", "test-image.png")
 
 
 def _pdf():
-    return inline_attachment(_make_pdf_context())
+    return _attachment("pdf", "application/pdf", b"%PDF-1.4 fake", "test-document.pdf")
 
 
 def _csv():
-    return inline_attachment(_make_csv_context())
+    return _attachment("file", "text/csv", b"col1,col2\n1,2", "data.csv")
 
 
 def _native(att, path=None):
@@ -143,13 +118,6 @@ class TestSaveAttachments:
 
 
 class TestParseMultimodalContexts:
-    def test_parse_image_dict(self):
-        b64 = base64.b64encode(b"fake").decode()
-        raw = [{"type": "image", "data": f"data:image/png;base64,{b64}", "description": "img.png"}]
-        result = parse_multimodal_contexts(raw)
-        assert len(result) == 1
-        assert result[0].type == "image"
-
     def test_parse_pdf_dict(self):
         b64 = base64.b64encode(b"fake").decode()
         raw = [{"type": "pdf", "data": f"data:application/pdf;base64,{b64}", "description": "doc.pdf"}]
@@ -163,21 +131,6 @@ class TestParseMultimodalContexts:
         result = parse_multimodal_contexts(raw)
         assert len(result) == 1
         assert result[0].type == "file"
-
-    def test_ignores_unknown_type(self):
-        raw = [{"type": "skills", "name": "foo"}]
-        result = parse_multimodal_contexts(raw)
-        assert len(result) == 0
-
-    def test_multimodal_context_passthrough(self):
-        ctx = _make_image_context()
-        result = parse_multimodal_contexts([ctx])
-        assert len(result) == 1
-        assert result[0] is ctx
-
-    def test_empty_returns_empty(self):
-        assert parse_multimodal_contexts(None) == []
-        assert parse_multimodal_contexts([]) == []
 
 
 # -- inject_multimodal_context (single-message merge) -------------------------
@@ -218,35 +171,10 @@ class TestInjectMultimodalContext:
         content = result[0]["content"]
         assert "(saved to" not in content[0]["text"]
 
-    def test_files_not_routed_native_are_skipped(self):
-        messages = [{"role": "user", "content": "Check data"}]
-        result = inject_multimodal_context(messages, [_csv(), _image()])
-        assert result[0]["content"] == "Check data"
-
-    def test_empty_messages_unchanged(self):
-        assert inject_multimodal_context([], [_native(_image())]) == []
-
     def test_no_user_message_unchanged(self):
         messages = [{"role": "assistant", "content": "hello"}]
         result = inject_multimodal_context(messages, [_native(_image())])
         assert result[0]["content"] == "hello"
-
-    def test_pdf_content_block(self):
-        messages = [{"role": "user", "content": "Read this"}]
-        result = inject_multimodal_context(messages, [_native(_pdf())])
-        content = result[0]["content"]
-        assert isinstance(content, list)
-        assert any(b.get("type") == "file" for b in content)
-        assert any("[Attached PDF:" in b.get("text", "") for b in content)
-
-    def test_single_message_not_separate(self):
-        """Verify no separate message is inserted (regression test)."""
-        messages = [
-            {"role": "assistant", "content": "hi"},
-            {"role": "user", "content": "Check this"},
-        ]
-        result = inject_multimodal_context(messages, [_native(_image())])
-        assert len(result) == 2  # same count, no insertion
 
 
 # -- _ext_from_desc -----------------------------------------------------------

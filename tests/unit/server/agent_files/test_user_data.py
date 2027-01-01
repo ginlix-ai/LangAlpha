@@ -11,8 +11,6 @@ round-trips) lives in ``tests/integration/test_user_data_backend.py``
 
 from __future__ import annotations
 
-import asyncio
-import contextvars
 from collections.abc import Callable
 from contextlib import asynccontextmanager
 from decimal import Decimal
@@ -31,11 +29,11 @@ from src.server.agent_files.user_data import (
     UserDataBackend,
     readme,
 )
-from harness.agent.middleware.background_subagent.context import current_background_agent_id
 from harness.core.sandbox.livefs_mount import CallContext
 from src.packs.finance.profile_files import PORTFOLIO_FILE, WATCHLIST_FILE
 from src.server.services import profile_files
 from src.server.services import user_data_io
+from tests.unit.server.agent_files.test_automations import _as_agent as _as_subagent
 
 
 PREFIX = "/home/workspace/.agents/user/profile/"
@@ -193,14 +191,6 @@ def _serve(mock_io, version: str, content: str = '{"holdings": []}\n', file: str
     mock_io.serialize_json = MagicMock(return_value=content)
 
 
-def _as_subagent(agent_id: str, work):
-    """Run ``work`` as the background subagent ``agent_id``, in a context of
-    its own, as the subagent's tool calls run beside the main agent's."""
-    context = contextvars.copy_context()
-    context.run(current_background_agent_id.set, agent_id)
-    return asyncio.create_task(work, context=context)
-
-
 def _make_sandbox():
     sb = MagicMock()
     sb.root_dir = "/home/workspace"
@@ -241,9 +231,6 @@ def _portfolio_row(version_ts):
 
 
 class TestRouting:
-    def test_root_prefix_is_normalized(self, backend):
-        assert backend.root_prefix.endswith("/")
-
     def test_filename_recognized(self, backend):
         assert backend._filename(PREFERENCE_PATH) == PREFERENCE_FILE
         assert backend._filename(USER_PATH) == USER_FILE

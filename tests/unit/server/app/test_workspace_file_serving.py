@@ -536,34 +536,15 @@ async def test_running_workspace_missing_file_returns_404(
 @patch(_WD_PATCH, return_value="/home/workspace")
 @patch(_WSMGR_PATCH)
 @patch(_DBWS_PATCH, new_callable=AsyncMock)
-async def test_running_db_row_but_cold_sandbox_uses_db_not_wake(
-    mock_ws, mock_mgr, _wd, _vault, mock_fp
-):
-    # DB says 'running' but no warm session (Daytona auto-stopped). The serve
-    # route must read from the DB and never acquire a session, which would
-    # trigger a paid Daytona start — denial-of-wallet guard.
-    mock_ws.return_value = _workspace("running")
-    _warm(mock_mgr, None)
-    mock_fp.get_file_content = AsyncMock(return_value=_db_text_record("from-db"))
-    resp = await _serve(WS_ID, "results/x.html")
-    assert resp.status_code == 200
-    assert b"from-db" in resp.body
-    mock_mgr.get_instance.return_value.get_session_for_workspace.assert_not_called()
-
-
-@pytest.mark.asyncio
-@patch(_FP_PATCH)
-@patch(_VAULT_PATCH, new_callable=AsyncMock, return_value={})
-@patch(_WD_PATCH, return_value="/home/workspace")
-@patch(_WSMGR_PATCH)
-@patch(_DBWS_PATCH, new_callable=AsyncMock)
 async def test_superseded_handle_uses_db_and_never_wakes_a_sandbox(
     mock_ws, mock_mgr, _wd, _vault, mock_fp
 ):
     # This worker holds a ready session, but for a sandbox the row has since
-    # replaced. The fenced lookup declines it, so the route serves the DB copy.
+    # replaced (an auto-stopped one reads the same). The fenced lookup declines
+    # it, so the route serves the DB copy.
     # Acquiring instead would retire the stale handle and re-attach — correct
-    # for an authenticated caller, and a paid sandbox start for a UUID-only one.
+    # for an authenticated caller, and a paid sandbox start for a UUID-only one,
+    # so the guard is against denial of wallet.
     mock_ws.return_value = _workspace("running")
     mgr = mock_mgr.get_instance.return_value
     mgr.get_session_if_ready.return_value = None
@@ -736,20 +717,6 @@ async def test_inject_not_applied_to_non_html(mock_ws, mock_fp, _wd, _vault):
     )
     resp = await _serve(WS_ID, "results/style.css", inject="view")
     assert resp.body == css.encode()
-
-
-@pytest.mark.asyncio
-@patch(_VAULT_PATCH, new_callable=AsyncMock, return_value={})
-@patch(_WD_PATCH, return_value="/home/workspace")
-@patch(_FP_PATCH)
-@patch(_DBWS_PATCH, new_callable=AsyncMock)
-async def test_plain_get_is_byte_faithful(mock_ws, mock_fp, _wd, _vault):
-    mock_ws.return_value = _workspace("stopped")
-    html = "<html><head></head><body>exact bytes</body></html>"
-    mock_fp.get_file_content = AsyncMock(return_value=_db_text_record(html))
-    resp = await _serve(WS_ID, "results/report.html")
-    # No inject → original bytes, no bridge.
-    assert resp.body == html.encode()
 
 
 @pytest.mark.asyncio

@@ -363,7 +363,6 @@ async def test_suggestions_with_no_description_make_no_model_call(client, bots_o
     with (
         patch.object(runtime, "llm_service", llm, create=True),
         patch(f"{SERVICE}.bots_db.list_handles", new=AsyncMock(return_value={"ada", "max"})),
-        patch("src.server.services.bots.suggest.bots_db.list_handles", new=AsyncMock(return_value={"ada", "max"})),
     ):
         first = (await client.post("/api/v1/bots/suggest", json={})).json()
         second = (await client.post("/api/v1/bots/suggest", json={"description": ""})).json()

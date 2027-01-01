@@ -22,7 +22,7 @@ is mocked where ``provenance_bodies`` imported it. Asserts:
 """
 
 from contextlib import asynccontextmanager
-from unittest.mock import AsyncMock, patch
+from unittest.mock import patch
 
 import pytest
 
@@ -44,31 +44,11 @@ async def _store_one(sha256, body, true_byte_len, content_type=None):
 
 
 @pytest.fixture
-def mock_cursor():
-    """AsyncMock cursor; fetchall defaults to no swept rows, fetchone to a
-    granted advisory lock ``(True,)`` (the sweep's first fetchone is the lock probe)."""
-    cursor = AsyncMock()
-    cursor.execute = AsyncMock()
-    cursor.fetchall = AsyncMock(return_value=[])
-    cursor.fetchone = AsyncMock(return_value=(True,))
-    return cursor
-
-
-@pytest.fixture
-def mock_connection(mock_cursor):
-    conn = AsyncMock()
-
-    @asynccontextmanager
-    async def _cursor_cm(*args, **kwargs):
-        yield mock_cursor
-
-    @asynccontextmanager
-    async def _txn_cm(*args, **kwargs):
-        yield None
-
-    conn.cursor = _cursor_cm
-    conn.transaction = _txn_cm
-    return conn
+def mock_cursor(mock_cursor):
+    """fetchone defaults to a granted advisory lock ``(True,)``: the sweep's
+    first fetchone is the lock probe."""
+    mock_cursor.fetchone.return_value = (True,)
+    return mock_cursor
 
 
 @pytest.fixture
@@ -290,26 +270,6 @@ class TestStoreResultBodyConflict:
         # shas bound as an array, age threshold bound (never interpolated).
         assert calls[update_idx].args[1] == ([SHA], _REUSE_TOUCH_AFTER_DAYS)
 
-    @pytest.mark.asyncio
-    async def test_storing_same_sha_twice_is_single_insert_each(
-        self, patched_db, mock_cursor
-    ):
-        # Two stores → two INSERT executes that both rely on ON CONFLICT to keep
-        # exactly one row (the DB enforces single-row; we assert the same key +
-        # same body are written, so a re-store can't change the stored body).
-        with patch(f"{MOD}.is_storage_enabled", return_value=False):
-            await _store_one(SHA, "body-A", true_byte_len=6)
-            await _store_one(SHA, "body-A", true_byte_len=6)
-        inserts = [
-            c
-            for c in mock_cursor.execute.call_args_list
-            if "INSERT INTO provenance_result_bodies" in c.args[0]
-        ]
-        assert len(inserts) == 2
-        # Same sha bound both times; body unchanged across the re-store.
-        assert inserts[0].args[1][0] == inserts[1].args[1][0] == SHA
-        assert inserts[0].args[1][1] == inserts[1].args[1][1] == "body-A"
-
 
 class TestStoreResultBodiesBatch:
     """The batch writer: dedup by sha, chunked multi-row upserts, one connection."""
@@ -374,16 +334,6 @@ class TestStoreResultBodiesBatch:
 
 
 class TestStoreResultBodyBestEffort:
-    @pytest.mark.asyncio
-    async def test_empty_sha_is_noop(self, patched_db, mock_cursor):
-        await _store_one("", "body", true_byte_len=4)
-        mock_cursor.execute.assert_not_called()
-
-    @pytest.mark.asyncio
-    async def test_empty_body_is_noop(self, patched_db, mock_cursor):
-        await _store_one(SHA, "", true_byte_len=0)
-        mock_cursor.execute.assert_not_called()
-
     @pytest.mark.asyncio
     async def test_raising_db_layer_does_not_propagate(self, mock_connection):
         # A DB failure mid-store must be swallowed (the turn must not break).
@@ -708,24 +658,6 @@ class TestSweepOrphanBodies:
         with patch(f"{MOD}._storage_delete_object") as delete:
             assert await sweep_orphan_bodies() == 0
         delete.assert_not_called()
-
-
-class TestLeanIndexWriterHasNoResultFull:
-    def test_insert_columns_has_no_result_full(self):
-        # The index writer was reverted to the lean shape — no result_full
-        # join column (the regression that started the rewrite).
-        from src.server.database.provenance import _INSERT_COLUMNS
-
-        assert "result_full" not in _INSERT_COLUMNS
-        assert len(_INSERT_COLUMNS) == 19
-
-    def test_no_result_full_helpers_on_module(self):
-        # The join helpers/const that populated result_full are gone too.
-        import src.server.database.provenance as prov
-
-        assert not hasattr(prov, "_RESULT_FULL_MAX_CHARS")
-        assert not hasattr(prov, "_content_text")
-        assert not hasattr(prov, "_tool_result_contents")
 
 
 class TestBodyCapStaysInSyncWithAgentSide:

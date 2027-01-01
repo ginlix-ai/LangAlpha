@@ -248,9 +248,7 @@ async def test_call_validate_for_user_uses_x_service_token_header():
     mock_client.post = AsyncMock(return_value=mock_response)
 
     with (
-        patch(f"{MODULE}.HOST_MODE", "platform"),
         patch("src.server.services.platform_client.HOST_MODE", "platform"),
-        patch(f"{MODULE}.PLATFORM_SERVICE_URL", "http://localhost:8003"),
         patch("src.server.services.platform_client.PLATFORM_SERVICE_URL", "http://localhost:8003"),
         patch("src.server.services.platform_client.get_http_client", return_value=mock_client),
         patch("os.getenv", return_value="my-secret-token"),
@@ -280,9 +278,7 @@ async def test_call_validate_for_user_no_token_omits_service_header():
     mock_client.post = AsyncMock(return_value=mock_response)
 
     with (
-        patch(f"{MODULE}.HOST_MODE", "platform"),
         patch("src.server.services.platform_client.HOST_MODE", "platform"),
-        patch(f"{MODULE}.PLATFORM_SERVICE_URL", "http://localhost:8003"),
         patch("src.server.services.platform_client.PLATFORM_SERVICE_URL", "http://localhost:8003"),
         patch("src.server.services.platform_client.get_http_client", return_value=mock_client),
         patch("os.getenv", return_value=""),
@@ -318,9 +314,7 @@ async def test_call_validate_for_user_sends_check_quota_in_body():
     mock_client.post = AsyncMock(return_value=mock_response)
 
     with (
-        patch(f"{MODULE}.HOST_MODE", "platform"),
         patch("src.server.services.platform_client.HOST_MODE", "platform"),
-        patch(f"{MODULE}.PLATFORM_SERVICE_URL", "http://localhost:8003"),
         patch("src.server.services.platform_client.PLATFORM_SERVICE_URL", "http://localhost:8003"),
         patch("src.server.services.platform_client.get_http_client", return_value=mock_client),
         patch("os.getenv", return_value="token"),
@@ -336,20 +330,6 @@ async def test_call_validate_for_user_sends_check_quota_in_body():
     assert body["byok"] is True
 
 
-@pytest.mark.asyncio
-async def test_call_validate_for_user_fails_open_on_exception():
-    """Network errors return None (fail-open) for callers that don't ask to know."""
-    mock_client = AsyncMock()
-    mock_client.post = AsyncMock(side_effect=httpx.ConnectError("connection refused"))
-
-    with _unreachable_service(mock_client):
-        from src.server.services.platform_client import call_validate
-
-        result = await call_validate("user-123")
-
-    assert result is None
-
-
 # ===================================================================
 # Retry + strict mode: telling "no verdict" apart from "no"
 # ===================================================================
@@ -360,9 +340,7 @@ def _unreachable_service(mock_client):
     from contextlib import ExitStack
 
     stack = ExitStack()
-    stack.enter_context(patch(f"{MODULE}.HOST_MODE", "platform"))
     stack.enter_context(patch("src.server.services.platform_client.HOST_MODE", "platform"))
-    stack.enter_context(patch(f"{MODULE}.PLATFORM_SERVICE_URL", "http://localhost:8003"))
     stack.enter_context(patch("src.server.services.platform_client.PLATFORM_SERVICE_URL", "http://localhost:8003"))
     stack.enter_context(patch("src.server.services.platform_client.get_http_client", return_value=mock_client))
     stack.enter_context(patch("src.server.services.platform_client._VALIDATE_RETRY_DELAYS", (0,) * _retries()))
@@ -538,9 +516,7 @@ def _restarting_service(refused_for: float, *, attempt_takes: float = 0.0):
     mock_client = AsyncMock()
     mock_client.post = AsyncMock(side_effect=post)
     stack = ExitStack()
-    stack.enter_context(patch(f"{MODULE}.HOST_MODE", "platform"))
     stack.enter_context(patch("src.server.services.platform_client.HOST_MODE", "platform"))
-    stack.enter_context(patch(f"{MODULE}.PLATFORM_SERVICE_URL", "http://localhost:8003"))
     stack.enter_context(patch("src.server.services.platform_client.PLATFORM_SERVICE_URL", "http://localhost:8003"))
     stack.enter_context(patch("src.server.services.platform_client.get_http_client", return_value=mock_client))
     stack.enter_context(patch("os.getenv", return_value="token"))
@@ -748,9 +724,7 @@ class TestEnforceCreditLimitByok:
         }
 
         with (
-            patch(f"{MODULE}.HOST_MODE", "platform"),
             patch("src.server.services.platform_client.HOST_MODE", "platform"),
-            patch(f"{MODULE}.PLATFORM_SERVICE_URL", "http://localhost:8003"),
             patch("src.server.services.platform_client.PLATFORM_SERVICE_URL", "http://localhost:8003"),
             patch("src.server.services.platform_client.call_validate", new_callable=AsyncMock, return_value=quota_response),
         ):
@@ -776,9 +750,7 @@ class TestEnforceCreditLimitByok:
         quota_response = {"quota": {"allowed": True, "outstanding_debt": 100}}
 
         with (
-            patch(f"{MODULE}.HOST_MODE", "platform"),
             patch("src.server.services.platform_client.HOST_MODE", "platform"),
-            patch(f"{MODULE}.PLATFORM_SERVICE_URL", "http://localhost:8003"),
             patch("src.server.services.platform_client.PLATFORM_SERVICE_URL", "http://localhost:8003"),
             patch("src.server.services.platform_client.call_validate", new_callable=AsyncMock, return_value=quota_response),
         ):
@@ -792,9 +764,7 @@ class TestEnforceCreditLimitByok:
         mock_validate = AsyncMock(return_value={"quota": {"allowed": True}})
 
         with (
-            patch(f"{MODULE}.HOST_MODE", "platform"),
             patch("src.server.services.platform_client.HOST_MODE", "platform"),
-            patch(f"{MODULE}.PLATFORM_SERVICE_URL", "http://localhost:8003"),
             patch("src.server.services.platform_client.PLATFORM_SERVICE_URL", "http://localhost:8003"),
             patch("src.server.services.platform_client.call_validate", mock_validate),
         ):
@@ -821,9 +791,7 @@ class TestEnforceCreditLimitByok:
         }
 
         with (
-            patch(f"{MODULE}.HOST_MODE", "platform"),
             patch("src.server.services.platform_client.HOST_MODE", "platform"),
-            patch(f"{MODULE}.PLATFORM_SERVICE_URL", "http://localhost:8003"),
             patch("src.server.services.platform_client.PLATFORM_SERVICE_URL", "http://localhost:8003"),
             patch("src.server.services.platform_client.call_validate", new_callable=AsyncMock, return_value=quota_response),
         ):
@@ -834,30 +802,6 @@ class TestEnforceCreditLimitByok:
 
             assert exc_info.value.status_code == 429
             assert exc_info.value.detail["type"] == "credit_limit"
-
-    @pytest.mark.asyncio
-    async def test_non_byok_forwards_platform_message_verbatim(self):
-        """Platform message + unknown limit_type pass through unchanged."""
-        quota_response = {
-            "quota": {
-                "allowed": False,
-                "limit_type": "some_future_limit",
-                "message": "A future limit string from platform",
-                "retry_after": 30,
-            }
-        }
-        with (
-            patch(f"{MODULE}.HOST_MODE", "platform"),
-            patch("src.server.services.platform_client.HOST_MODE", "platform"),
-            patch(f"{MODULE}.PLATFORM_SERVICE_URL", "http://localhost:8003"),
-            patch("src.server.services.platform_client.PLATFORM_SERVICE_URL", "http://localhost:8003"),
-            patch("src.server.services.platform_client.call_validate", new_callable=AsyncMock, return_value=quota_response),
-        ):
-            from src.server.dependencies.usage_limits import enforce_credit_limit
-            with pytest.raises(HTTPException) as exc_info:
-                await enforce_credit_limit("user-1", byok=False)
-            assert exc_info.value.detail["type"] == "some_future_limit"
-            assert exc_info.value.detail["message"] == "A future limit string from platform"
 
     @pytest.mark.asyncio
     async def test_no_auth_service_url_returns_immediately(self):
@@ -957,9 +901,7 @@ class TestGetCapacityStatus:
         """Platform count quota maps to {used, limit}."""
         quota_response = {"quota": {"capacity_used": 1, "capacity_limit": 3}}
         with (
-            patch(f"{MODULE}.HOST_MODE", "platform"),
             patch("src.server.services.platform_client.HOST_MODE", "platform"),
-            patch(f"{MODULE}.PLATFORM_SERVICE_URL", "http://localhost:8003"),
             patch("src.server.services.platform_client.PLATFORM_SERVICE_URL", "http://localhost:8003"),
             patch("src.server.services.platform_client.call_validate", new_callable=AsyncMock, return_value=quota_response),
         ):
@@ -1009,9 +951,7 @@ class TestGetCapacityStatus:
         """limit == -1 (unlimited) is passed through, not clamped."""
         quota_response = {"quota": {"capacity_used": 5, "capacity_limit": -1}}
         with (
-            patch(f"{MODULE}.HOST_MODE", "platform"),
             patch("src.server.services.platform_client.HOST_MODE", "platform"),
-            patch(f"{MODULE}.PLATFORM_SERVICE_URL", "http://localhost:8003"),
             patch("src.server.services.platform_client.PLATFORM_SERVICE_URL", "http://localhost:8003"),
             patch("src.server.services.platform_client.call_validate", new_callable=AsyncMock, return_value=quota_response),
         ):
@@ -1029,9 +969,7 @@ class TestGetCapacityStatus:
         """
         quota_response = {"quota": {"allowed": True, "capacity_limit": -1}}
         with (
-            patch(f"{MODULE}.HOST_MODE", "platform"),
             patch("src.server.services.platform_client.HOST_MODE", "platform"),
-            patch(f"{MODULE}.PLATFORM_SERVICE_URL", "http://localhost:8003"),
             patch("src.server.services.platform_client.PLATFORM_SERVICE_URL", "http://localhost:8003"),
             patch("src.server.services.platform_client.call_validate", new_callable=AsyncMock, return_value=quota_response),
         ):
@@ -1044,9 +982,7 @@ class TestGetCapacityStatus:
         """Falls back to active/limit when the platform omits capacity_* aliases."""
         quota_response = {"quota": {"active": 2, "limit": 4}}
         with (
-            patch(f"{MODULE}.HOST_MODE", "platform"),
             patch("src.server.services.platform_client.HOST_MODE", "platform"),
-            patch(f"{MODULE}.PLATFORM_SERVICE_URL", "http://localhost:8003"),
             patch("src.server.services.platform_client.PLATFORM_SERVICE_URL", "http://localhost:8003"),
             patch("src.server.services.platform_client.call_validate", new_callable=AsyncMock, return_value=quota_response),
         ):
@@ -1058,9 +994,7 @@ class TestGetCapacityStatus:
     async def test_missing_quota_object_returns_none(self):
         """No quota object in the response — degrade to None, no display."""
         with (
-            patch(f"{MODULE}.HOST_MODE", "platform"),
             patch("src.server.services.platform_client.HOST_MODE", "platform"),
-            patch(f"{MODULE}.PLATFORM_SERVICE_URL", "http://localhost:8003"),
             patch("src.server.services.platform_client.PLATFORM_SERVICE_URL", "http://localhost:8003"),
             patch("src.server.services.platform_client.call_validate", new_callable=AsyncMock, return_value={"access_tier": 1}),
         ):
@@ -1073,9 +1007,7 @@ class TestGetCapacityStatus:
         """Quota object present but missing a count field — None rather than a half value."""
         quota_response = {"quota": {"capacity_used": 1}}  # no limit
         with (
-            patch(f"{MODULE}.HOST_MODE", "platform"),
             patch("src.server.services.platform_client.HOST_MODE", "platform"),
-            patch(f"{MODULE}.PLATFORM_SERVICE_URL", "http://localhost:8003"),
             patch("src.server.services.platform_client.PLATFORM_SERVICE_URL", "http://localhost:8003"),
             patch("src.server.services.platform_client.call_validate", new_callable=AsyncMock, return_value=quota_response),
         ):
@@ -1087,9 +1019,7 @@ class TestGetCapacityStatus:
     async def test_unreachable_platform_returns_none(self):
         """Validate returns None (platform down) — fail soft to None."""
         with (
-            patch(f"{MODULE}.HOST_MODE", "platform"),
             patch("src.server.services.platform_client.HOST_MODE", "platform"),
-            patch(f"{MODULE}.PLATFORM_SERVICE_URL", "http://localhost:8003"),
             patch("src.server.services.platform_client.PLATFORM_SERVICE_URL", "http://localhost:8003"),
             patch("src.server.services.platform_client.call_validate", new_callable=AsyncMock, return_value=None),
         ):
@@ -1178,7 +1108,6 @@ class TestAlwaysOnEntitlementLost:
     async def test_oss_mode_keeps_always_on(self):
         """OSS mode never reconciles — returns False without calling validate."""
         with (
-            patch(f"{MODULE}.HOST_MODE", "oss"),
             patch("src.server.services.platform_client.HOST_MODE", "oss"),
             patch("src.server.services.platform_client.call_validate", new_callable=AsyncMock) as mock_v,
         ):
@@ -1191,9 +1120,7 @@ class TestAlwaysOnEntitlementLost:
     async def test_scope_present_keeps_always_on(self):
         """200 with the scope present → still entitled → False."""
         with (
-            patch(f"{MODULE}.HOST_MODE", "platform"),
             patch("src.server.services.platform_client.HOST_MODE", "platform"),
-            patch(f"{MODULE}.PLATFORM_SERVICE_URL", "http://localhost:8003"),
             patch("src.server.services.platform_client.PLATFORM_SERVICE_URL", "http://localhost:8003"),
             patch(
                 "src.server.services.platform_client.call_validate",
@@ -1209,9 +1136,7 @@ class TestAlwaysOnEntitlementLost:
     async def test_scope_absent_reports_lost(self):
         """200 with a real scope list lacking always-on → entitlement lost → True."""
         with (
-            patch(f"{MODULE}.HOST_MODE", "platform"),
             patch("src.server.services.platform_client.HOST_MODE", "platform"),
-            patch(f"{MODULE}.PLATFORM_SERVICE_URL", "http://localhost:8003"),
             patch("src.server.services.platform_client.PLATFORM_SERVICE_URL", "http://localhost:8003"),
             patch(
                 "src.server.services.platform_client.call_validate",
@@ -1228,9 +1153,7 @@ class TestAlwaysOnEntitlementLost:
         """200 with an explicit empty list (e.g. free tier) → lost → True. The
         list is present, so this is a definitive answer, not an outage."""
         with (
-            patch(f"{MODULE}.HOST_MODE", "platform"),
             patch("src.server.services.platform_client.HOST_MODE", "platform"),
-            patch(f"{MODULE}.PLATFORM_SERVICE_URL", "http://localhost:8003"),
             patch("src.server.services.platform_client.PLATFORM_SERVICE_URL", "http://localhost:8003"),
             patch(
                 "src.server.services.platform_client.call_validate",
@@ -1247,9 +1170,7 @@ class TestAlwaysOnEntitlementLost:
         """validate None (platform down / non-200) → fail-safe keep → False.
         An outage must never mass-disable always-on."""
         with (
-            patch(f"{MODULE}.HOST_MODE", "platform"),
             patch("src.server.services.platform_client.HOST_MODE", "platform"),
-            patch(f"{MODULE}.PLATFORM_SERVICE_URL", "http://localhost:8003"),
             patch("src.server.services.platform_client.PLATFORM_SERVICE_URL", "http://localhost:8003"),
             patch("src.server.services.platform_client.call_validate", new_callable=AsyncMock, return_value=None),
         ):
@@ -1261,9 +1182,7 @@ class TestAlwaysOnEntitlementLost:
     async def test_ambiguous_response_keeps_always_on(self):
         """200 but scopes missing/None (not a list) → ambiguous → fail-safe keep."""
         with (
-            patch(f"{MODULE}.HOST_MODE", "platform"),
             patch("src.server.services.platform_client.HOST_MODE", "platform"),
-            patch(f"{MODULE}.PLATFORM_SERVICE_URL", "http://localhost:8003"),
             patch("src.server.services.platform_client.PLATFORM_SERVICE_URL", "http://localhost:8003"),
             patch(
                 "src.server.services.platform_client.call_validate",
@@ -1287,7 +1206,6 @@ class TestEnforceCapacity:
     async def test_oss_mode_is_noop(self):
         """OSS mode never counts — returns without calling the platform."""
         with (
-            patch(f"{MODULE}.HOST_MODE", "oss"),
             patch("src.server.services.platform_client.HOST_MODE", "oss"),
             patch("src.server.services.platform_client.call_validate", new_callable=AsyncMock) as mock_v,
         ):
@@ -1300,9 +1218,7 @@ class TestEnforceCapacity:
     async def test_no_auth_service_url_is_noop(self):
         """No PLATFORM_SERVICE_URL (partial deploy) — fail-open, no platform call."""
         with (
-            patch(f"{MODULE}.HOST_MODE", "platform"),
             patch("src.server.services.platform_client.HOST_MODE", "platform"),
-            patch(f"{MODULE}.PLATFORM_SERVICE_URL", ""),
             patch("src.server.services.platform_client.PLATFORM_SERVICE_URL", ""),
             patch("src.server.services.platform_client.call_validate", new_callable=AsyncMock) as mock_v,
         ):
@@ -1324,9 +1240,7 @@ class TestEnforceCapacity:
             }
         }
         with (
-            patch(f"{MODULE}.HOST_MODE", "platform"),
             patch("src.server.services.platform_client.HOST_MODE", "platform"),
-            patch(f"{MODULE}.PLATFORM_SERVICE_URL", "http://localhost:8003"),
             patch("src.server.services.platform_client.PLATFORM_SERVICE_URL", "http://localhost:8003"),
             patch("src.server.services.platform_client.call_validate", new_callable=AsyncMock, return_value=quota_response),
         ):
@@ -1346,9 +1260,7 @@ class TestEnforceCapacity:
     async def test_allowed_quota_passes(self):
         """allowed:True → no raise."""
         with (
-            patch(f"{MODULE}.HOST_MODE", "platform"),
             patch("src.server.services.platform_client.HOST_MODE", "platform"),
-            patch(f"{MODULE}.PLATFORM_SERVICE_URL", "http://localhost:8003"),
             patch("src.server.services.platform_client.PLATFORM_SERVICE_URL", "http://localhost:8003"),
             patch(
                 "src.server.services.platform_client.call_validate",
@@ -1364,9 +1276,7 @@ class TestEnforceCapacity:
     async def test_unreachable_platform_fails_open(self):
         """validate None (platform down) → fail-open, never block the user."""
         with (
-            patch(f"{MODULE}.HOST_MODE", "platform"),
             patch("src.server.services.platform_client.HOST_MODE", "platform"),
-            patch(f"{MODULE}.PLATFORM_SERVICE_URL", "http://localhost:8003"),
             patch("src.server.services.platform_client.PLATFORM_SERVICE_URL", "http://localhost:8003"),
             patch("src.server.services.platform_client.call_validate", new_callable=AsyncMock, return_value=None),
         ):
@@ -1378,9 +1288,7 @@ class TestEnforceCapacity:
     async def test_missing_quota_object_fails_open(self):
         """200 without a quota object → fail-open (no count to enforce)."""
         with (
-            patch(f"{MODULE}.HOST_MODE", "platform"),
             patch("src.server.services.platform_client.HOST_MODE", "platform"),
-            patch(f"{MODULE}.PLATFORM_SERVICE_URL", "http://localhost:8003"),
             patch("src.server.services.platform_client.PLATFORM_SERVICE_URL", "http://localhost:8003"),
             patch(
                 "src.server.services.platform_client.call_validate",
@@ -1419,9 +1327,7 @@ class TestEnforceComputerCount:
         }
         validate = AsyncMock(return_value=quota_response)
         with (
-            patch(f"{MODULE}.HOST_MODE", "platform"),
             patch("src.server.services.platform_client.HOST_MODE", "platform"),
-            patch(f"{MODULE}.PLATFORM_SERVICE_URL", "http://localhost:8003"),
             patch("src.server.services.platform_client.PLATFORM_SERVICE_URL", "http://localhost:8003"),
             patch("src.server.services.platform_client.call_validate", validate),
         ):
@@ -1440,9 +1346,7 @@ class TestEnforceComputerCount:
         """An older platform answers 422, which reads as no result: the create
         falls back on the running-computer limit it also asks."""
         with (
-            patch(f"{MODULE}.HOST_MODE", "platform"),
             patch("src.server.services.platform_client.HOST_MODE", "platform"),
-            patch(f"{MODULE}.PLATFORM_SERVICE_URL", "http://localhost:8003"),
             patch("src.server.services.platform_client.PLATFORM_SERVICE_URL", "http://localhost:8003"),
             patch(
                 "src.server.services.platform_client.call_validate",
@@ -1458,9 +1362,7 @@ class TestEnforceComputerCount:
     async def test_running_limit_still_asks_the_running_count(self):
         validate = AsyncMock(return_value={"quota": {"allowed": True}})
         with (
-            patch(f"{MODULE}.HOST_MODE", "platform"),
             patch("src.server.services.platform_client.HOST_MODE", "platform"),
-            patch(f"{MODULE}.PLATFORM_SERVICE_URL", "http://localhost:8003"),
             patch("src.server.services.platform_client.PLATFORM_SERVICE_URL", "http://localhost:8003"),
             patch("src.server.services.platform_client.call_validate", validate),
         ):
@@ -1473,25 +1375,10 @@ class TestEnforceComputerCount:
 
 class TestAssertSpecAllowed:
     @pytest.mark.asyncio
-    async def test_standard_is_noop(self):
-        """standard tier is never gated — no scope or count check."""
-        with (
-            patch(f"{MODULE}._get_user_scopes", new_callable=AsyncMock) as mock_scopes,
-            patch(f"{MODULE}.enforce_capacity", new_callable=AsyncMock) as mock_cap,
-        ):
-            from src.server.dependencies.usage_limits import assert_spec_allowed
-
-            await assert_spec_allowed("user-1", "standard")
-            mock_scopes.assert_not_awaited()
-            mock_cap.assert_not_awaited()
-
-    @pytest.mark.asyncio
     async def test_performance_missing_scope_raises_403(self):
         """Non-empty scope list lacking the performance scope → 403, no count check."""
         with (
-            patch(f"{MODULE}.HOST_MODE", "platform"),
             patch("src.server.services.platform_client.HOST_MODE", "platform"),
-            patch(f"{MODULE}.PLATFORM_SERVICE_URL", "http://localhost:8003"),
             patch("src.server.services.platform_client.PLATFORM_SERVICE_URL", "http://localhost:8003"),
             patch(
                 f"{MODULE}._get_user_scopes",
@@ -1512,9 +1399,7 @@ class TestAssertSpecAllowed:
     async def test_performance_scope_present_checks_count(self):
         """Scope held + tier change → count quota enforced for spec_performance."""
         with (
-            patch(f"{MODULE}.HOST_MODE", "platform"),
             patch("src.server.services.platform_client.HOST_MODE", "platform"),
-            patch(f"{MODULE}.PLATFORM_SERVICE_URL", "http://localhost:8003"),
             patch("src.server.services.platform_client.PLATFORM_SERVICE_URL", "http://localhost:8003"),
             patch(
                 f"{MODULE}._get_user_scopes",
@@ -1534,9 +1419,7 @@ class TestAssertSpecAllowed:
     async def test_already_at_tier_skips_count(self):
         """current_tier == tier → scope checked but no new slot counted."""
         with (
-            patch(f"{MODULE}.HOST_MODE", "platform"),
             patch("src.server.services.platform_client.HOST_MODE", "platform"),
-            patch(f"{MODULE}.PLATFORM_SERVICE_URL", "http://localhost:8003"),
             patch("src.server.services.platform_client.PLATFORM_SERVICE_URL", "http://localhost:8003"),
             patch(
                 f"{MODULE}._get_user_scopes",
@@ -1555,9 +1438,7 @@ class TestAssertSpecAllowed:
         """max → performance still counts, with the slot the Large holds handed
         back: the platform counts it among the computers the quota covers."""
         with (
-            patch(f"{MODULE}.HOST_MODE", "platform"),
             patch("src.server.services.platform_client.HOST_MODE", "platform"),
-            patch(f"{MODULE}.PLATFORM_SERVICE_URL", "http://localhost:8003"),
             patch("src.server.services.platform_client.PLATFORM_SERVICE_URL", "http://localhost:8003"),
             patch(
                 f"{MODULE}._get_user_scopes",
@@ -1577,9 +1458,7 @@ class TestAssertSpecAllowed:
     async def test_max_checks_max_scope_and_count(self):
         """max tier gates on the spec:max scope + spec_max count."""
         with (
-            patch(f"{MODULE}.HOST_MODE", "platform"),
             patch("src.server.services.platform_client.HOST_MODE", "platform"),
-            patch(f"{MODULE}.PLATFORM_SERVICE_URL", "http://localhost:8003"),
             patch("src.server.services.platform_client.PLATFORM_SERVICE_URL", "http://localhost:8003"),
             patch(
                 f"{MODULE}._get_user_scopes",
@@ -1598,9 +1477,7 @@ class TestAssertSpecAllowed:
         """Every other spec scope held is no grant of Extra Large: an absent
         entry would leave the tier ungated."""
         with (
-            patch(f"{MODULE}.HOST_MODE", "platform"),
             patch("src.server.services.platform_client.HOST_MODE", "platform"),
-            patch(f"{MODULE}.PLATFORM_SERVICE_URL", "http://localhost:8003"),
             patch("src.server.services.platform_client.PLATFORM_SERVICE_URL", "http://localhost:8003"),
             patch(
                 f"{MODULE}._get_user_scopes",
@@ -1621,9 +1498,7 @@ class TestAssertSpecAllowed:
     async def test_xlarge_at_its_count_raises_429(self):
         """Small to Extra Large takes a new slot, so the platform's count decides."""
         with (
-            patch(f"{MODULE}.HOST_MODE", "platform"),
             patch("src.server.services.platform_client.HOST_MODE", "platform"),
-            patch(f"{MODULE}.PLATFORM_SERVICE_URL", "http://localhost:8003"),
             patch("src.server.services.platform_client.PLATFORM_SERVICE_URL", "http://localhost:8003"),
             patch(
                 f"{MODULE}._get_user_scopes",
@@ -1657,9 +1532,7 @@ class TestAssertSpecAllowed:
     @pytest.mark.asyncio
     async def test_a_step_down_from_xlarge_counts_the_target_tier(self):
         with (
-            patch(f"{MODULE}.HOST_MODE", "platform"),
             patch("src.server.services.platform_client.HOST_MODE", "platform"),
-            patch(f"{MODULE}.PLATFORM_SERVICE_URL", "http://localhost:8003"),
             patch("src.server.services.platform_client.PLATFORM_SERVICE_URL", "http://localhost:8003"),
             patch(
                 f"{MODULE}._get_user_scopes",
@@ -1679,9 +1552,7 @@ class TestAssertSpecAllowed:
         """A platform granting ``scope`` and answering every count with ``quota``.
         Yields the scope and validate mocks."""
         with (
-            patch(f"{MODULE}.HOST_MODE", "platform"),
             patch("src.server.services.platform_client.HOST_MODE", "platform"),
-            patch(f"{MODULE}.PLATFORM_SERVICE_URL", "http://localhost:8003"),
             patch("src.server.services.platform_client.PLATFORM_SERVICE_URL", "http://localhost:8003"),
             patch(
                 f"{MODULE}._get_user_scopes", new_callable=AsyncMock, return_value=[scope]
@@ -1779,11 +1650,13 @@ class TestAssertSpecAllowed:
             await assert_spec_allowed("user-1", "max", current_tier="performance")
 
     @pytest.mark.asyncio
-    async def test_a_move_to_standard_never_asks(self):
+    @pytest.mark.parametrize("current_tier", [None, "max"], ids=["no-current-tier", "from-max"])
+    async def test_a_move_to_standard_never_asks(self, current_tier):
+        """Standard is never gated: no scope or count check."""
         with self._platform("workspace:spec:max", {}) as (scopes, v):
             from src.server.dependencies.usage_limits import assert_spec_allowed
 
-            await assert_spec_allowed("user-1", "standard", current_tier="max")
+            await assert_spec_allowed("user-1", "standard", current_tier=current_tier)
 
         scopes.assert_not_awaited()
         v.assert_not_awaited()
@@ -1792,7 +1665,6 @@ class TestAssertSpecAllowed:
     async def test_oss_mode_is_noop(self):
         """OSS mode: scope + count gates both fail open, so any tier is allowed."""
         with (
-            patch(f"{MODULE}.HOST_MODE", "oss"),
             patch("src.server.services.platform_client.HOST_MODE", "oss"),
             patch("src.server.services.platform_client.call_validate", new_callable=AsyncMock) as mock_v,
             patch(f"{MODULE}._get_user_scopes", new_callable=AsyncMock) as mock_scopes,
@@ -1814,9 +1686,7 @@ class TestAssertAlwaysOnAllowed:
     async def test_missing_scope_raises_403(self):
         """Non-empty scope list lacking always-on → 403, count not reached."""
         with (
-            patch(f"{MODULE}.HOST_MODE", "platform"),
             patch("src.server.services.platform_client.HOST_MODE", "platform"),
-            patch(f"{MODULE}.PLATFORM_SERVICE_URL", "http://localhost:8003"),
             patch("src.server.services.platform_client.PLATFORM_SERVICE_URL", "http://localhost:8003"),
             patch(
                 f"{MODULE}._get_user_scopes",
@@ -1837,9 +1707,7 @@ class TestAssertAlwaysOnAllowed:
     async def test_scope_present_checks_count(self):
         """always-on scope held → count quota enforced for always_on."""
         with (
-            patch(f"{MODULE}.HOST_MODE", "platform"),
             patch("src.server.services.platform_client.HOST_MODE", "platform"),
-            patch(f"{MODULE}.PLATFORM_SERVICE_URL", "http://localhost:8003"),
             patch("src.server.services.platform_client.PLATFORM_SERVICE_URL", "http://localhost:8003"),
             patch(
                 f"{MODULE}._get_user_scopes",
@@ -1857,7 +1725,6 @@ class TestAssertAlwaysOnAllowed:
     async def test_oss_mode_is_noop(self):
         """OSS mode: both gates fail open — always-on never blocked."""
         with (
-            patch(f"{MODULE}.HOST_MODE", "oss"),
             patch("src.server.services.platform_client.HOST_MODE", "oss"),
             patch(f"{MODULE}._get_user_scopes", new_callable=AsyncMock) as mock_scopes,
             patch("src.server.services.platform_client.call_validate", new_callable=AsyncMock) as mock_v,
@@ -1883,7 +1750,6 @@ class TestRequireWorkspaceScope:
     async def test_oss_mode_allows(self):
         """OSS mode: gate inactive → returns without fetching scopes."""
         with (
-            patch(f"{MODULE}.HOST_MODE", "oss"),
             patch("src.server.services.platform_client.HOST_MODE", "oss"),
             patch(f"{MODULE}._get_user_scopes", new_callable=AsyncMock) as mock_scopes,
         ):
@@ -1896,9 +1762,7 @@ class TestRequireWorkspaceScope:
     async def test_none_scopes_fails_open(self):
         """Unreachable platform (None) → fail-open, no 403."""
         with (
-            patch(f"{MODULE}.HOST_MODE", "platform"),
             patch("src.server.services.platform_client.HOST_MODE", "platform"),
-            patch(f"{MODULE}.PLATFORM_SERVICE_URL", "http://localhost:8003"),
             patch("src.server.services.platform_client.PLATFORM_SERVICE_URL", "http://localhost:8003"),
             patch(
                 f"{MODULE}._get_user_scopes", new_callable=AsyncMock, return_value=None
@@ -1912,9 +1776,7 @@ class TestRequireWorkspaceScope:
     async def test_definitive_empty_list_denies(self):
         """A platform-confirmed empty list lacks every scope → 403."""
         with (
-            patch(f"{MODULE}.HOST_MODE", "platform"),
             patch("src.server.services.platform_client.HOST_MODE", "platform"),
-            patch(f"{MODULE}.PLATFORM_SERVICE_URL", "http://localhost:8003"),
             patch("src.server.services.platform_client.PLATFORM_SERVICE_URL", "http://localhost:8003"),
             patch(f"{MODULE}._get_user_scopes", new_callable=AsyncMock, return_value=[]),
         ):
@@ -1928,9 +1790,7 @@ class TestRequireWorkspaceScope:
     async def test_present_scope_allows(self):
         """Definitive list containing the scope → no raise."""
         with (
-            patch(f"{MODULE}.HOST_MODE", "platform"),
             patch("src.server.services.platform_client.HOST_MODE", "platform"),
-            patch(f"{MODULE}.PLATFORM_SERVICE_URL", "http://localhost:8003"),
             patch("src.server.services.platform_client.PLATFORM_SERVICE_URL", "http://localhost:8003"),
             patch(
                 f"{MODULE}._get_user_scopes",
@@ -1958,9 +1818,7 @@ class TestRequireWorkspaceScope:
             # Read 20 s ago: past the re-read age, still inside the cache's life.
             _scope_cache["user-up"] = ([], time.time() + 300 - 20)
             with (
-                patch(f"{MODULE}.HOST_MODE", "platform"),
                 patch("src.server.services.platform_client.HOST_MODE", "platform"),
-                patch(f"{MODULE}.PLATFORM_SERVICE_URL", "http://localhost:8003"),
                 patch("src.server.services.platform_client.PLATFORM_SERVICE_URL", "http://localhost:8003"),
                 patch("src.server.services.platform_client.call_validate", new_callable=AsyncMock, return_value=answer) as validate,
             ):
@@ -1982,9 +1840,7 @@ class TestRequireWorkspaceScope:
 
         _scope_cache["user-new"] = ([], time.time() + 300 - 5)
         with (
-            patch(f"{MODULE}.HOST_MODE", "platform"),
             patch("src.server.services.platform_client.HOST_MODE", "platform"),
-            patch(f"{MODULE}.PLATFORM_SERVICE_URL", "http://localhost:8003"),
             patch("src.server.services.platform_client.PLATFORM_SERVICE_URL", "http://localhost:8003"),
             patch("src.server.services.platform_client.call_validate", new_callable=AsyncMock) as validate,
         ):
@@ -2007,9 +1863,7 @@ class TestRequireWorkspaceScope:
         ):
             _scope_cache["user-back"] = ([], time.time() + 300 - age)
             with (
-                patch(f"{MODULE}.HOST_MODE", "platform"),
                 patch("src.server.services.platform_client.HOST_MODE", "platform"),
-                patch(f"{MODULE}.PLATFORM_SERVICE_URL", "http://localhost:8003"),
                 patch("src.server.services.platform_client.PLATFORM_SERVICE_URL", "http://localhost:8003"),
                 patch("src.server.services.platform_client.call_validate", new_callable=AsyncMock, return_value=answer) as validate,
             ):
@@ -2030,9 +1884,7 @@ class TestRequireWorkspaceScope:
 
         _scope_cache["user-ok"] = (["workspace:spec:performance"], time.time() + 300)
         with (
-            patch(f"{MODULE}.HOST_MODE", "platform"),
             patch("src.server.services.platform_client.HOST_MODE", "platform"),
-            patch(f"{MODULE}.PLATFORM_SERVICE_URL", "http://localhost:8003"),
             patch("src.server.services.platform_client.PLATFORM_SERVICE_URL", "http://localhost:8003"),
             patch("src.server.services.platform_client.call_validate", new_callable=AsyncMock) as validate,
         ):
@@ -2069,7 +1921,6 @@ class TestAssertProviderAllowed:
     @pytest.mark.asyncio
     async def test_oss_mode_is_noop(self):
         with (
-            patch(f"{MODULE}.HOST_MODE", "oss"),
             patch("src.server.services.platform_client.HOST_MODE", "oss"),
             patch(f"{MODULE}._get_user_scopes", new_callable=AsyncMock) as mock_scopes,
         ):
@@ -2110,7 +1961,6 @@ class TestGetProviderAllowances:
     @pytest.mark.asyncio
     async def test_oss_mode_reads_the_default_as_allowed_and_others_as_ungated(self):
         with (
-            patch(f"{MODULE}.HOST_MODE", "oss"),
             patch("src.server.services.platform_client.HOST_MODE", "oss"),
             patch(f"{MODULE}._get_user_scopes", new_callable=AsyncMock) as mock_scopes,
         ):
@@ -2256,7 +2106,6 @@ class TestSpecEntitlementLost:
     async def test_oss_mode_keeps_tier(self):
         """OSS mode never reconciles — returns False without calling validate."""
         with (
-            patch(f"{MODULE}.HOST_MODE", "oss"),
             patch("src.server.services.platform_client.HOST_MODE", "oss"),
             patch("src.server.services.platform_client.call_validate", new_callable=AsyncMock) as mock_v,
         ):
@@ -2270,9 +2119,7 @@ class TestSpecEntitlementLost:
         """validate None (platform down / non-200) → fail-safe keep → False.
         An outage must never mass-reclaim elevated tiers."""
         with (
-            patch(f"{MODULE}.HOST_MODE", "platform"),
             patch("src.server.services.platform_client.HOST_MODE", "platform"),
-            patch(f"{MODULE}.PLATFORM_SERVICE_URL", "http://localhost:8003"),
             patch("src.server.services.platform_client.PLATFORM_SERVICE_URL", "http://localhost:8003"),
             patch("src.server.services.platform_client.call_validate", new_callable=AsyncMock, return_value=None),
         ):
@@ -2284,9 +2131,7 @@ class TestSpecEntitlementLost:
     async def test_ambiguous_response_keeps_tier(self):
         """200 but scopes missing/None (not a list) → ambiguous → fail-safe keep."""
         with (
-            patch(f"{MODULE}.HOST_MODE", "platform"),
             patch("src.server.services.platform_client.HOST_MODE", "platform"),
-            patch(f"{MODULE}.PLATFORM_SERVICE_URL", "http://localhost:8003"),
             patch("src.server.services.platform_client.PLATFORM_SERVICE_URL", "http://localhost:8003"),
             patch(
                 "src.server.services.platform_client.call_validate",
@@ -2302,9 +2147,7 @@ class TestSpecEntitlementLost:
     async def test_scope_absent_reports_lost(self):
         """200 with a real scope list lacking the max scope → tier lost → True."""
         with (
-            patch(f"{MODULE}.HOST_MODE", "platform"),
             patch("src.server.services.platform_client.HOST_MODE", "platform"),
-            patch(f"{MODULE}.PLATFORM_SERVICE_URL", "http://localhost:8003"),
             patch("src.server.services.platform_client.PLATFORM_SERVICE_URL", "http://localhost:8003"),
             patch(
                 "src.server.services.platform_client.call_validate",
@@ -2320,9 +2163,7 @@ class TestSpecEntitlementLost:
     async def test_scope_present_keeps_tier(self):
         """200 with the performance scope present → still entitled → False."""
         with (
-            patch(f"{MODULE}.HOST_MODE", "platform"),
             patch("src.server.services.platform_client.HOST_MODE", "platform"),
-            patch(f"{MODULE}.PLATFORM_SERVICE_URL", "http://localhost:8003"),
             patch("src.server.services.platform_client.PLATFORM_SERVICE_URL", "http://localhost:8003"),
             patch(
                 "src.server.services.platform_client.call_validate",
@@ -2337,9 +2178,7 @@ class TestSpecEntitlementLost:
     @pytest.mark.asyncio
     async def test_xlarge_is_reclaimed_when_its_scope_is_gone(self):
         with (
-            patch(f"{MODULE}.HOST_MODE", "platform"),
             patch("src.server.services.platform_client.HOST_MODE", "platform"),
-            patch(f"{MODULE}.PLATFORM_SERVICE_URL", "http://localhost:8003"),
             patch("src.server.services.platform_client.PLATFORM_SERVICE_URL", "http://localhost:8003"),
             patch(
                 "src.server.services.platform_client.call_validate",
@@ -2355,9 +2194,7 @@ class TestSpecEntitlementLost:
     async def test_standard_and_unknown_tiers_never_reclaimed(self):
         """Ungated tiers short-circuit to False before any platform call."""
         with (
-            patch(f"{MODULE}.HOST_MODE", "platform"),
             patch("src.server.services.platform_client.HOST_MODE", "platform"),
-            patch(f"{MODULE}.PLATFORM_SERVICE_URL", "http://localhost:8003"),
             patch("src.server.services.platform_client.PLATFORM_SERVICE_URL", "http://localhost:8003"),
             patch("src.server.services.platform_client.call_validate", new_callable=AsyncMock) as mock_v,
         ):

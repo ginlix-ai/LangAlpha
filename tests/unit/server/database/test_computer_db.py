@@ -63,7 +63,6 @@ def _computer_row(**overrides):
 @pytest.fixture
 def cursor():
     cur = AsyncMock()
-    cur.execute = AsyncMock()
     cur.fetchone = AsyncMock(return_value=_computer_row())
     cur.fetchall = AsyncMock(return_value=[])
     cur.rowcount = 0
@@ -81,7 +80,6 @@ def db(cursor):
         yield cursor
 
     conn.cursor = _cursor_cm
-    conn.execute = AsyncMock()
 
     @asynccontextmanager
     async def _fake(passed=None):

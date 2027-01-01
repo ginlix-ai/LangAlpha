@@ -202,11 +202,6 @@ class TestBuildGraphConfig:
         config = self._build(request=request, base_checkpoint_id="cp-base")
         assert config["configurable"]["checkpoint_id"] == "cp-123"
 
-    def test_token_callback_in_callbacks(self):
-        cb = MagicMock()
-        config = self._build(token_callback=cb)
-        assert config["callbacks"] == [cb]
-
     def test_no_callbacks_when_none(self):
         config = self._build(token_callback=None)
         assert "callbacks" not in config

@@ -23,6 +23,7 @@ from httpx import ASGITransport, AsyncClient
 
 from harness.config.agent import CredentialSource
 from tests.conftest import create_test_app, pin_chat_limit
+from tests.unit.server.app.test_threads_authz import _empty_async_gen
 
 THREADS_MOD = "src.server.app.threads.messaging"
 
@@ -41,14 +42,6 @@ def _make_config(credential_source: CredentialSource, *, llm_client_set: bool = 
     cfg.llm = MagicMock()
     cfg.llm.name = "claude-sonnet-placeholder"
     return cfg
-
-
-def _empty_async_gen():
-    async def _gen():
-        if False:
-            yield ""
-
-    return _gen()
 
 
 # ---------------------------------------------------------------------------

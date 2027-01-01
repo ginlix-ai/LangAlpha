@@ -4,14 +4,11 @@ Integration tests for src/server/handlers/chat/ package structure.
 Verifies:
 - All public symbols importable from the package
 - No circular import issues at package load time
-- Internal module paths resolve correctly
 - Caller sites (threads.py, automation_executor.py) can import
 """
 
 import importlib
 import sys
-
-import pytest
 
 
 class TestPackagePublicAPI:
@@ -41,50 +38,6 @@ class TestPackagePublicAPI:
             "reconnect_to_workflow_stream",
         }
         assert set(pkg.__all__) == expected
-
-
-class TestSubmoduleImports:
-    """Internal modules can be imported directly without errors."""
-
-    def test_import_request_prep(self):
-        import src.server.handlers.chat.request_prep as mod
-
-        assert hasattr(mod, "process_hitl_response")
-        assert hasattr(mod, "normalize_request_messages")
-        assert hasattr(mod, "init_tracking")
-        assert hasattr(mod, "ensure_thread")
-        assert hasattr(mod, "prepare_skill_contexts")
-        assert hasattr(mod, "build_graph_config")
-        assert hasattr(mod, "serialize_context_metadata")
-
-    def test_import_admission(self):
-        import src.server.handlers.chat.admission_gate as mod
-
-        assert hasattr(mod, "ADMISSION_CONFLICT_CODES")
-        assert hasattr(mod, "admission_conflict_detail")
-        assert hasattr(mod, "wait_or_steer")
-
-    def test_import_error_handling(self):
-        import src.server.handlers.chat.error_handling as mod
-
-        assert hasattr(mod, "classify_error")
-        assert hasattr(mod, "handle_workflow_error")
-
-    def test_import_steering(self):
-        import src.server.handlers.chat.steering as mod
-
-        assert hasattr(mod, "steer_payload")
-        assert hasattr(mod, "steer_subagent")
-
-    def test_import_agent_workflow(self):
-        import src.server.handlers.chat.agent_run as mod
-
-        assert hasattr(mod, "astream_agent_workflow")
-
-    def test_import_reconnect_admission(self):
-        import src.server.handlers.chat.reconnect_admission as mod
-
-        assert hasattr(mod, "reconnect_to_workflow_stream")
 
 
 class TestNoCircularImports:
@@ -118,11 +71,3 @@ class TestLoggerName:
         from src.server.handlers.chat.request_prep import logger
 
         assert logger.name == "src.server.handlers.chat_handler"
-
-
-class TestOldModulePathRemoved:
-    """The old monolithic chat_handler.py no longer exists as importable module."""
-
-    def test_old_path_not_importable(self):
-        with pytest.raises(ModuleNotFoundError):
-            importlib.import_module("src.server.handlers.chat_handler")

@@ -9,19 +9,19 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-import pytest_asyncio
-from httpx import ASGITransport, AsyncClient
 
 import typing
 
 from src.server.models.bot import BotTone, BotToolsSettings, settings_of
 from src.server.services.bots import avatar as bot_avatar
-from tests.conftest import create_test_app
+from tests.unit.server.app import test_bots_routes as bots_tests
 from tests.unit.server.app.test_bots_routes import BOT_ID, SERVICE, _bot_row
 
 LOOK = {"kind": "character", "shape": "bean", "hue": "teal", "eyes": "dots"}
 FULL_LOOK = {**LOOK, "accessory": "none", "face": True, "kit": "standard"}
 PNG = b"\x89PNG\r\n\x1a\n" + b"\0" * 32
+
+client = bots_tests.client
 
 
 def _profiles(*names):
@@ -32,15 +32,6 @@ def _profiles(*names):
         tool_words=lambda name: ("web", "files", "code"),
         switches=lambda name: ("connectors", "brokerages") if name == "finance" else ("connectors",),
     )
-
-
-@pytest_asyncio.fixture
-async def client():
-    from src.server.app.bots import router
-
-    app = create_test_app(router)
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
-        yield c
 
 
 @pytest.fixture(autouse=True)

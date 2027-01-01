@@ -111,12 +111,7 @@ async def test_create_automation(client):
     ):
         resp = await client.post(
             "/api/v1/automations",
-            json={
-                "name": "Daily Briefing",
-                "trigger_type": "cron",
-                "cron_expression": "0 8 * * *",
-                "instruction": "Give me a market summary",
-            },
+            json=_CRON,
         )
 
     assert resp.status_code == 201
@@ -551,14 +546,7 @@ async def test_create_with_an_unknown_model_is_409(client, unknown_models, in_ho
         db.create_automation = AsyncMock()
         resp = await client.post(
             "/api/v1/automations",
-            json={
-                "name": "Daily Briefing",
-                "trigger_type": "cron",
-                "cron_expression": "0 8 * * *",
-                "instruction": "Give me a market summary",
-                "workspace_id": _home()["workspace_id"],
-                "llm_model": "no-such-model",
-            },
+            json={**_CRON, "workspace_id": _home()["workspace_id"], "llm_model": "no-such-model"},
         )
 
     assert resp.status_code == 409
@@ -1322,10 +1310,7 @@ async def test_create_with_too_many_delivery_entries_is_refused(client):
         resp = await client.post(
             "/api/v1/automations",
             json={
-                "name": "Brief",
-                "trigger_type": "cron",
-                "cron_expression": "0 8 * * *",
-                "instruction": "test",
+                **_CRON,
                 "workspace_id": _home()["workspace_id"],
                 "delivery_config": {"methods": _TWENTY_ONE},
             },

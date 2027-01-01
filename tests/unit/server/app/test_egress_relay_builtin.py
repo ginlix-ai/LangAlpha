@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import logging
 import socket
+from contextlib import ExitStack, contextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
@@ -44,6 +45,7 @@ def _server(**overrides) -> MCPServerConfig:
     return MCPServerConfig(**fields)
 
 
+@contextmanager
 def _serving(*servers: MCPServerConfig, networks: list[str] | None = None, kinds=None):
     """The relay's config reads, as a deployment declaring ``servers`` gives them."""
     config = SimpleNamespace(
@@ -63,7 +65,10 @@ def _serving(*servers: MCPServerConfig, networks: list[str] | None = None, kinds
                 return_value=kinds,
             )
         )
-    return patches
+    with ExitStack() as stack:
+        for p in patches:
+            stack.enter_context(p)
+        yield
 
 
 def _platform_grant(server: MCPServerConfig) -> dict:
@@ -86,27 +91,13 @@ def _resolving(*addresses: str):
     return patch("socket.getaddrinfo", _getaddrinfo)
 
 
-class _Stack:
-    def __init__(self, patches):
-        self.patches = patches
-
-    def __enter__(self):
-        for p in self.patches:
-            p.start()
-        return self
-
-    def __exit__(self, *exc):
-        for p in reversed(self.patches):
-            p.stop()
-
-
 @pytest.mark.asyncio
 async def test_operator_headers_reach_vendor_not_sandbox(env, client, monkeypatch):
     monkeypatch.setenv("WAREHOUSE_TOKEN", WAREHOUSE_TOKEN)
     server = _server()
     env.grant = _platform_grant(server)
 
-    with _Stack(_serving(server)):
+    with _serving(server):
         response = await _post(client, token=_jwt())
 
     assert response.status_code == 200
@@ -128,7 +119,7 @@ async def test_unset_header_variable_refused_before_dial(
     server = _server()
     env.grant = _platform_grant(server)
 
-    with _Stack(_serving(server)), caplog.at_level(logging.WARNING):
+    with _serving(server), caplog.at_level(logging.WARNING):
         response = await _post(client, token=_jwt())
 
     assert response.status_code == 503
@@ -159,7 +150,7 @@ async def test_a_kind_lays_its_headers_over_the_configured_ones(env, client, mon
     )
     env.grant = _platform_grant(server)
 
-    with _Stack(_serving(server, kinds={"acme_ticket": kind})):
+    with _serving(server, kinds={"acme_ticket": kind}):
         response = await _post(client, token=_jwt())
 
     assert response.status_code == 200
@@ -176,7 +167,7 @@ async def test_listed_network_admitted_only_for_platform_grant(env, client, monk
     env.grant = _platform_grant(server)
 
     with (
-        _Stack(_serving(server, networks=["10.0.0.0/8"])),
+        _serving(server, networks=["10.0.0.0/8"]),
         _resolving("10.0.0.5"),
         patch("src.server.services.egress.relay.pin_public_url", real_pin_public_url),
     ):
@@ -189,7 +180,7 @@ async def test_listed_network_admitted_only_for_platform_grant(env, client, monk
     # The same server with no list: a private address is refused, unsent.
     sent = env.vendor.sends
     with (
-        _Stack(_serving(server)),
+        _serving(server),
         _resolving("10.0.0.5"),
         patch("src.server.services.egress.relay.pin_public_url", real_pin_public_url),
     ):
@@ -212,7 +203,7 @@ async def test_header_and_org_grants_never_take_private_networks(env, client, ki
     )
 
     with (
-        _Stack(_serving(_server(), networks=["10.0.0.0/8"])),
+        _serving(_server(), networks=["10.0.0.0/8"]),
         _resolving("10.0.0.5"),
         patch("src.server.services.egress.relay.pin_public_url", real_pin_public_url),
     ):
@@ -249,7 +240,7 @@ async def test_a_config_that_no_longer_backs_the_grant_is_refused(
     monkeypatch.setenv("WAREHOUSE_TOKEN", WAREHOUSE_TOKEN)
     env.grant = _platform_grant(granted)
 
-    with _Stack(_serving(*deployed, kinds={})):
+    with _serving(*deployed, kinds={}):
         response = await _post(client, token=_jwt())
 
     assert response.status_code == 503
@@ -269,7 +260,7 @@ async def test_a_builtin_the_user_switched_off_stays_theirs_to_switch_on(
     env.grant = _platform_grant(server)
 
     with (
-        _Stack(_serving(server)),
+        _serving(server),
         patch(
             "src.server.services.mcp_config.account_disabled_builtins",
             AsyncMock(return_value=frozenset({SERVER})),
@@ -294,7 +285,7 @@ async def test_a_holders_grant_to_a_server_withheld_from_holders_is_not_found(
     env.grant = {**_platform_grant(server), "user_id": holder}
 
     with (
-        _Stack(_serving(server)),
+        _serving(server),
         patch(
             "src.server.services.shared_workspaces.holder.withheld_from_holder",
             return_value=True,
@@ -319,7 +310,7 @@ async def test_a_kind_only_server_never_takes_the_list(env, client):
     env.grant = _platform_grant(server)
 
     with (
-        _Stack(_serving(server, networks=["10.0.0.0/8"], kinds={"acme_ticket": kind})),
+        _serving(server, networks=["10.0.0.0/8"], kinds={"acme_ticket": kind}),
         _resolving("10.0.0.9"),
         patch("src.server.services.egress.relay.pin_public_url", real_pin_public_url),
     ):
@@ -340,7 +331,7 @@ async def test_a_relayed_kind_server_takes_the_list(env, client):
     env.grant = _platform_grant(server)
 
     with (
-        _Stack(_serving(server, networks=["10.0.0.0/8"], kinds={"acme_ticket": kind})),
+        _serving(server, networks=["10.0.0.0/8"], kinds={"acme_ticket": kind}),
         _resolving("10.0.0.5"),
         patch("src.server.services.egress.relay.pin_public_url", real_pin_public_url),
     ):

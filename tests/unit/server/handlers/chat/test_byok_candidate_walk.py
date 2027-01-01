@@ -11,7 +11,6 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-HANDLER = "src.server.services.llm.config"
 USER_MODELS = "src.server.services.llm.user_models"
 DB_KEYS = "src.server.database.api_keys"
 
@@ -116,9 +115,6 @@ async def test_key_under_sibling_resolves_with_own_parent_endpoint():
     from src.server.services.llm.clients import walk_byok_candidates, resolve_byok_llm_client
 
     mc = _mock_mc()
-    # Sibling reachable from the parent.
-    assert mc.get_child_variants("vendor-x") == ["vendor-x-coding"]
-
     sibling_cfg = {"api_key": "k", "base_url": None}
     mock_llm = MagicMock(name="llm")
     with (

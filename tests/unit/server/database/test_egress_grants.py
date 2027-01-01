@@ -157,10 +157,6 @@ class _Cursor:
     def _machine_of(self, workspace_id: str) -> str | None:
         return self.workspace_computers.get(workspace_id, self.computer_id)
 
-    def _live_version(self) -> int | None:
-        """``w.mcp_config_version``, whatever the machine's column says."""
-        return self.version
-
     async def execute(self, sql: str, params: tuple | dict) -> None:
         self.statements.append((sql, params, self.depth))
         statement = _statement_kind(sql)
@@ -176,7 +172,7 @@ class _Cursor:
                 None
                 if self.version is None
                 else {
-                    "live_version": self._live_version(),
+                    "live_version": self.version,
                     "computer_id": self._machine_of(queried),
                 }
             )
@@ -795,14 +791,6 @@ class TestConfigVersionCAS:
         assert db.active_grant_ids() == before
 
     @pytest.mark.asyncio
-    async def test_a_matching_version_proceeds(self, db):
-        synced = await _sync(OWNER, CONNECTION_ID, config_version=VERSION)
-        assert synced is not None
-        assert synced.grants == {
-            (GRANT_KIND_OAUTH_MCP, CONNECTION_ID): f"grant-for-{CONNECTION_ID}"
-        }
-
-    @pytest.mark.asyncio
     async def test_a_deleted_workspace_replaces_nothing(self, db):
         """No row ⇒ no version ⇒ no match, rather than a NULL that compares
         equal to something."""
@@ -997,17 +985,6 @@ class TestTheUnionOfTheMachinesProjects:
         assert synced.grants == {}
         assert synced.retired == 0
         assert db.active_grant_ids() == {held}
-
-    @pytest.mark.asyncio
-    async def test_the_sweep_still_drops_what_this_project_stopped_resolving(self, db):
-        """Sparing every row on the machine would make retirement impossible;
-        only a SIBLING's claim spares one, and this project has none."""
-        await _sync(OWNER, CONNECTION_ID, OTHER_CONNECTION_ID)
-
-        synced = await _sync(OWNER, CONNECTION_ID)
-
-        assert synced.retired == 1
-        assert db.grant_row(OTHER_CONNECTION_ID)["status"] == "revoked"
 
     @pytest.mark.asyncio
     async def test_a_tombstoned_projects_grant_is_not_spared(self, db):

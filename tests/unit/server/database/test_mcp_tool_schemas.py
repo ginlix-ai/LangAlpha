@@ -238,6 +238,8 @@ async def test_workspace_upsert_never_probes_the_connection_table(schema_mock_db
     assert len(sqls) == 2  # the stale-hash DELETE and the INSERT, nothing else
     assert not any("user_mcp_oauth_connections" in sql for sql in sqls)
     assert not any("FOR SHARE" in sql for sql in sqls)
+    # Nor a digest lock: this tier has no digest column and no fan-out to decide.
+    assert not any("FOR UPDATE" in sql for sql in sqls)
 
 
 # ---------------------------------------------------------------------------
@@ -520,17 +522,3 @@ async def test_an_unprobed_row_replaced_no_verdict(schema_mock_db):
     )
 
     assert write.replaced_verdict is None
-
-
-@pytest.mark.asyncio
-async def test_the_workspace_tier_takes_no_digest_lock(schema_mock_db):
-    """It has no digest column and no fan-out to decide, so the extra statement
-    would be a round trip and a row lock bought for nothing."""
-    schema_mock_db.fetchone.side_effect = [_stored_row("workspace_id")]
-
-    write_row = await mts.upsert_tool_schemas("ws-1", "authy", "hash-1", status="ok")
-
-    assert write_row["status"] == "ok"
-    sqls = [sql for sql, _ in _statements(schema_mock_db)]
-    assert len(sqls) == 2
-    assert not any("FOR UPDATE" in sql for sql in sqls)

@@ -11,10 +11,6 @@ from datetime import datetime, timezone
 from unittest.mock import AsyncMock, patch
 
 import pytest
-import pytest_asyncio
-from httpx import ASGITransport, AsyncClient
-
-from tests.conftest import create_test_app
 
 THREADS_MOD = "src.server.app.threads.provenance"
 
@@ -27,17 +23,6 @@ OWNER_ID = "test-user-123"  # matches create_test_app's auth override
 def _owned_by(owner):
     """A thread's owner as the access check reads it, or None for no thread."""
     return {"user_id": owner, "workspace_id": "ws-fake-0001"} if owner else None
-
-
-@pytest_asyncio.fixture
-async def threads_client():
-    from src.server.app.threads import router
-
-    app = create_test_app(router)
-    async with AsyncClient(
-        transport=ASGITransport(app=app), base_url="http://test"
-    ) as c:
-        yield c
 
 
 def _row(turn_index, response_id, source_type, identifier, sha):

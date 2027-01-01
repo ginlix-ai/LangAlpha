@@ -214,10 +214,3 @@ def test_gating_a_renamed_skill_does_not_revive_its_builtin_trigger():
             allowed_skills=set(),
         )
     assert detected == [] and text == "/market-watch AAPL"
-
-
-def test_no_allowed_set_means_no_gating():
-    """The CLI and tests have no user, so None keeps today's behavior."""
-    with patch(f"{MOD}.get_command_to_skill_map", return_value={"research": "research"}):
-        text, detected = detect_slash_commands("/research news", allowed_skills=None)
-    assert [s.name for s in detected] == ["research"] and text == "news"

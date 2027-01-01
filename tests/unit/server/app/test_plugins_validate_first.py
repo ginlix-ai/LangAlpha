@@ -6,8 +6,6 @@ import json
 from unittest.mock import AsyncMock, patch
 
 import pytest
-import pytest_asyncio
-from httpx import ASGITransport, AsyncClient
 
 from src.server.services.mcp_validation import (
     CheckFailure,
@@ -16,13 +14,15 @@ from src.server.services.mcp_validation import (
     SignInNeeded,
 )
 from src.server.services.plugins.errors import PluginRefused
-from tests.conftest import create_test_app
+from tests.unit.server.app import test_plugins_sse_upgrades as sse_tests
 from tests.unit.server.mcp_builders import zip_package
 
 pytestmark = pytest.mark.asyncio
 
 A = "src.server.app.plugins."
 SOURCE = "src.server.services.plugins.source."
+
+client = sse_tests.client
 
 
 def _zip() -> bytes:
@@ -39,17 +39,6 @@ def _zip() -> bytes:
             },
         }),
     })
-
-
-@pytest_asyncio.fixture
-async def client():
-    from src.server.app.plugins import router
-
-    app = create_test_app(router)
-    async with AsyncClient(
-        transport=ASGITransport(app=app), base_url="http://test"
-    ) as c:
-        yield c
 
 
 async def _install(client, error: Exception, body: dict | None = None):

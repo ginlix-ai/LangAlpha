@@ -15,8 +15,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from httpx import ASGITransport, AsyncClient
 
-from harness.config.agent import CredentialSource
-from tests.conftest import create_test_app, pin_chat_limit
+from tests.unit.server.app.test_threads_authz import _app_for, _empty_async_gen, _make_config
 from tests.unit.server.thread_rows import thread_row
 from src.server.database.conversation.thread_settings import Pick
 from src.server.handlers.chat.thread_picks import ThreadPicks
@@ -24,34 +23,6 @@ from src.server.handlers.chat.thread_picks import ThreadPicks
 THREADS_MOD = "src.server.app.threads.messaging"
 THREAD_MODEL_MOD = "src.server.services.llm.thread_model"
 USER = "usr-caller-001"
-
-
-def _make_config():
-    cfg = MagicMock()
-    cfg.credential_source = CredentialSource.PLATFORM
-    cfg.llm_client = None
-    cfg.llm = MagicMock()
-    cfg.llm.name = "claude-sonnet-placeholder"
-    return cfg
-
-
-def _empty_async_gen(*_args, **_kwargs):
-    async def _gen():
-        if False:
-            yield ""
-
-    return _gen()
-
-
-def _app():
-    from src.server.app.threads import router
-    from src.server.dependencies.usage_limits import ChatAuthResult
-
-    app = create_test_app(router)
-    pin_chat_limit(
-        app, ChatAuthResult(user_id=USER, access_tier=0)
-    )
-    return app
 
 
 @contextmanager
@@ -82,7 +53,7 @@ def _send_stubs(
         "meta": AsyncMock(return_value=meta),
         "turn_model": AsyncMock(return_value=turn_model),
         "resolve": AsyncMock(return_value=_make_config()),
-        "astream": MagicMock(side_effect=_empty_async_gen),
+        "astream": MagicMock(side_effect=lambda *_a, **_kw: _empty_async_gen()),
     }
 
     with (
@@ -132,7 +103,7 @@ async def _send(
         body["workspace_id"] = workspace_id
     if llm_model is not None:
         body["llm_model"] = llm_model
-    async with AsyncClient(transport=ASGITransport(app=_app()), base_url="http://test") as c:
+    async with AsyncClient(transport=ASGITransport(app=_app_for(USER)), base_url="http://test") as c:
         return await c.post(path, json=body, headers=headers)
 
 

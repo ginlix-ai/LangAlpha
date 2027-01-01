@@ -22,7 +22,6 @@ from src.server.services.report_back.handoff.wake_listener import ThreadWakeList
 from tests.unit.server.access_stub import as_owner  # noqa: E402
 
 THREADS_MOD = "src.server.app.threads.messaging"
-AUTH_MOD = "src.server.utils.api"
 
 
 @pytest.fixture

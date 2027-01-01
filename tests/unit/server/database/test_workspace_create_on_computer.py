@@ -72,12 +72,7 @@ def db(cursor):
     async def _cursor_cm(**kwargs):
         yield cursor
 
-    @asynccontextmanager
-    async def _transaction_cm():
-        yield
-
     conn.cursor = _cursor_cm
-    conn.transaction = _transaction_cm
 
     @asynccontextmanager
     async def _transaction():

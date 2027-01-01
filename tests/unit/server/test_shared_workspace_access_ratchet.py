@@ -13,9 +13,10 @@ shrinks.
 
 from __future__ import annotations
 
-import ast
 from collections import Counter
 from pathlib import Path
+
+from tests.unit.server.test_turn_owner_ratchet import all_calls
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 SERVER = REPO_ROOT / "src" / "server"
@@ -69,27 +70,7 @@ OWNER_ONLY_SITES: dict[tuple[str, str, str], str] = {
 
 
 def _sites() -> Counter[tuple[str, str, str]]:
-    found: Counter[tuple[str, str, str]] = Counter()
-
-    def walk(node: ast.AST, rel: str, function: str) -> None:
-        for child in ast.iter_child_nodes(node):
-            inner = (
-                child.name
-                if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef))
-                else function
-            )
-            if isinstance(child, ast.Call):
-                callee = child.func
-                called = callee.attr if isinstance(callee, ast.Attribute) else getattr(callee, "id", None)
-                if called in _HELPERS:
-                    found[(rel, function, called)] += 1
-            walk(child, rel, inner)
-
-    for path in sorted(SERVER.rglob("*.py")):
-        text = path.read_text(encoding="utf-8")
-        if any(name in text for name in _HELPERS):
-            walk(ast.parse(text), path.relative_to(REPO_ROOT).as_posix(), "<module>")
-    return found
+    return Counter((rel, function, called) for rel, function, called, _ in all_calls(SERVER, _HELPERS))
 
 
 def test_every_owner_only_site_is_listed():

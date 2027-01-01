@@ -226,8 +226,9 @@ async def test_a_lookup_that_keeps_failing_holds_up_no_other_run(ledger, frames)
     assert _opened(await frames(failing, RUN)) == [(RUN, "drain")]
 
 
-async def test_a_ledger_that_stalls_after_answering_stops_no_channel(ledger, frames, reads):
-    """Everything a waiting run needs of the ledger is asked beside the pump."""
+async def test_a_waiting_run_opens_and_is_read_while_the_ledgers_next_read_stalls(ledger, frames, reads):
+    """One answer is all a waiting run needs to open at its cursor and have
+    its stream read until it runs dry."""
     ledger.get_active_run.return_value = {"conversation_response_id": LIVE}
     asked = 0
 

@@ -2,8 +2,8 @@
 
 Covers schema validation, the three access modes (default / after / before),
 period-aligned paging windows per schema family, and index-spelling routing.
-The cache services and the raw cache client are stubbed so no Redis/provider
-is touched — the router's job is contract shaping, not fetching.
+The cache services are stubbed so no Redis or provider is touched: the
+router's job is contract shaping, not fetching.
 """
 
 from contextlib import contextmanager
@@ -76,11 +76,7 @@ def _daily_result(bars, *, phase="closed", cache_key="ohlcv:AAPL.XNAS:ohlcv-1d",
 
 @contextmanager
 def _stub(*, intraday_result=None, daily_result=None):
-    """Patch the two cache-service singletons.
-
-    The v4 header rides on the FetchResult (``header=``), so the router no longer
-    re-reads the cache key — no raw cache client to stub.
-    """
+    """Patch the two cache-service singletons."""
     intraday = MagicMock()
     intraday.get_stock_intraday = AsyncMock(return_value=intraday_result)
     intraday.get_index_intraday = AsyncMock(return_value=intraday_result)

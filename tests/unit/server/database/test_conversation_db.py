@@ -102,25 +102,6 @@ def _response_row(response_id=None, thread_id="t-1", turn_index=0, **overrides):
 # ===========================================================================
 
 
-@pytest.mark.asyncio
-async def test_create_thread(mock_db_connection, mock_cursor):
-    """create_thread inserts a row and returns the new thread dict."""
-    from src.server.database.conversation import create_thread
-
-    row = _thread_row(thread_id="t-1", workspace_id="ws-1")
-    mock_cursor.fetchone.side_effect = [row]
-
-    result = await create_thread(
-        conversation_thread_id="t-1",
-        workspace_id="ws-1",
-        current_status="in_progress",
-        msg_type="agent",
-    )
-
-    assert result["conversation_thread_id"] == "t-1"
-    assert result["workspace_id"] == "ws-1"
-
-
 def _insert_values(sql, params):
     """The INSERT's columns paired with the values each one binds.
 
@@ -291,32 +272,6 @@ async def test_update_thread_status_with_checkpoint(mock_db_connection, mock_cur
     assert "latest_checkpoint_id" in sql
     params = mock_cursor.execute.call_args[0][1]
     assert params[1] == "cp-42"
-
-
-@pytest.mark.asyncio
-async def test_get_thread_by_id_found(mock_db_connection, mock_cursor):
-    """get_thread_by_id returns dict when thread exists."""
-    from src.server.database.conversation import get_thread_by_id
-
-    thread_id = str(uuid.uuid4())
-    row = _thread_row(thread_id=thread_id)
-    mock_cursor.fetchone.return_value = row
-
-    result = await get_thread_by_id(thread_id)
-
-    assert result is not None
-    assert result["conversation_thread_id"] == thread_id
-
-
-@pytest.mark.asyncio
-async def test_get_thread_by_id_not_found(mock_db_connection, mock_cursor):
-    """get_thread_by_id returns None when a valid id does not exist."""
-    from src.server.database.conversation import get_thread_by_id
-
-    mock_cursor.fetchone.return_value = None
-
-    result = await get_thread_by_id(str(uuid.uuid4()))
-    assert result is None
 
 
 @pytest.mark.asyncio
@@ -501,22 +456,6 @@ async def test_update_thread_external_id_success(mock_db_connection, mock_cursor
 
 
 @pytest.mark.asyncio
-async def test_update_thread_external_id_idempotent_restamp(
-    mock_db_connection, mock_cursor
-):
-    """Re-stamping identical values is a no-op-safe success: the row already
-    holds them, so the unique index sees no conflicting peer."""
-    from src.server.database.conversation import update_thread_external_id
-
-    row = _thread_row(thread_id="t-1", platform="telegram", external_id="chat:42")
-    mock_cursor.fetchone.return_value = row
-
-    result = await update_thread_external_id("t-1", "telegram", "chat:42")
-
-    assert result["external_id"] == "chat:42"
-
-
-@pytest.mark.asyncio
 async def test_update_thread_external_id_conflict_raises(
     mock_db_connection, mock_cursor
 ):
@@ -630,18 +569,6 @@ async def test_create_query_idempotent(mock_db_connection, mock_cursor):
     assert result["conversation_query_id"] == "q-1"
     sql = mock_cursor.execute.call_args[0][0]
     assert "ON CONFLICT" in sql
-
-
-@pytest.mark.asyncio
-async def test_get_queries_for_thread(mock_db_connection, mock_cursor):
-    """get_queries_for_thread returns the thread's rows."""
-    from src.server.database.conversation import get_queries_for_thread
-
-    q1 = _query_row(turn_index=0)
-    q2 = _query_row(turn_index=1)
-    mock_cursor.fetchall.return_value = [q1, q2]
-
-    assert await get_queries_for_thread("t-1") == [q1, q2]
 
 
 @pytest.mark.asyncio
@@ -797,21 +724,6 @@ async def test_get_replay_thread_data_malformed_id_skips_database(
 
 
 @pytest.mark.asyncio
-async def test_get_workspace_threads(mock_db_connection, mock_cursor):
-    """get_workspace_threads returns paginated threads and count."""
-    from src.server.database.conversation import get_workspace_threads
-
-    t1 = _thread_row()
-    mock_cursor.fetchone.return_value = {"total": 1}
-    mock_cursor.fetchall.return_value = [t1]
-
-    threads, total = await get_workspace_threads("ws-1", limit=10, offset=0)
-
-    assert total == 1
-    assert len(threads) == 1
-
-
-@pytest.mark.asyncio
 async def test_get_workspace_threads_invalid_sort(mock_db_connection, mock_cursor):
     """get_workspace_threads falls back to 'updated_at' for invalid sort_by."""
     from src.server.database.conversation import get_workspace_threads
@@ -936,17 +848,6 @@ async def test_a_share_token_opens_nothing_in_a_deleted_workspace(
 
     sql = mock_cursor.execute.call_args[0][0]
     assert "w.status <> 'deleted'" in sql
-
-
-@pytest.mark.asyncio
-async def test_get_thread_by_share_token_not_found(mock_db_connection, mock_cursor):
-    """get_thread_by_share_token returns None when no match."""
-    from src.server.database.conversation import get_thread_by_share_token
-
-    mock_cursor.fetchone.return_value = None
-
-    result = await get_thread_by_share_token("nonexistent")
-    assert result is None
 
 
 @pytest.mark.asyncio

@@ -9,29 +9,17 @@ from datetime import datetime, timezone
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-import pytest_asyncio
-from httpx import ASGITransport, AsyncClient
 
 from harness.agent.host import JobAddress
 from harness.core.sandbox.jobs.protocol import JobState
 from src.server.services.commands import output
 from src.server.services.job_progress import registry
 from src.server.utils import secret_redactor
-from tests.conftest import create_test_app
 from tests.unit.server.access_stub import owned_thread
 
 THREAD_ID = "11111111-1111-1111-1111-111111111111"
 CALLER = "test-user-123"  # create_test_app's auth override
 COMPUTER = {"computer_id": "c1", "user_id": "computer-owner"}
-
-
-@pytest_asyncio.fixture
-async def client():
-    from src.server.app.threads import router as threads_router
-
-    app = create_test_app(threads_router)
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
-        yield c
 
 
 def _ref(command_id):
@@ -113,7 +101,7 @@ async def _call_output(client, **params):
 
 
 @pytest.mark.asyncio
-async def test_a_running_call_reads_the_newest_job_of_its_id_in_its_lane(client):
+async def test_a_running_call_reads_the_newest_job_of_its_id_in_its_lane(threads_client):
     followed = [
         _followed("bg-old", at=100.0),
         _followed("bg-new", at=200.0),
@@ -122,81 +110,81 @@ async def test_a_running_call_reads_the_newest_job_of_its_id_in_its_lane(client)
     tails = {"bg-old": "old\n", "bg-new": "new\n", "bg-sub": "sub\n"}
     with owned_thread(CALLER), _registry(*followed), patch.object(output.time, "time", return_value=212.5):
         async with _computer(tails):
-            main = await _call_output(client)
-            sub = await _call_output(client, agent="task:abc")
+            main = await _call_output(threads_client)
+            sub = await _call_output(threads_client, agent="task:abc")
     assert main.json() == {"running": True, "output": "new\n", "truncated": False, "elapsed_s": 12.5}
     assert sub.json()["output"] == "sub\n"
 
 
 @pytest.mark.asyncio
-async def test_a_call_with_no_job_reads_as_not_running(client):
+async def test_a_call_with_no_job_reads_as_not_running(threads_client):
     with owned_thread(CALLER), _registry():
-        r = await _call_output(client)
+        r = await _call_output(threads_client)
     assert r.status_code == 200
     assert (r.json()["running"], r.json()["output"]) == (False, "")
 
 
 @pytest.mark.asyncio
-async def test_a_call_whose_id_an_earlier_command_had_never_reads_that_commands_log(client):
+async def test_a_call_whose_id_an_earlier_command_had_never_reads_that_commands_log(threads_client):
     # A provider that numbers calls afresh each turn: the earlier call's job is
     # still running in the background, and this call has yet to launch its own.
     with owned_thread(CALLER), _registry(_followed("bg-earlier")):
         async with _computer({"bg-earlier": "earlier\n"}, handed_off={"bg-earlier"}) as read:
-            r = await _call_output(client)
+            r = await _call_output(threads_client)
     assert (r.json()["running"], r.json()["output"]) == (False, "")
     read.assert_not_awaited()
 
 
 @pytest.mark.asyncio
-async def test_a_call_over_with_no_result_reads_what_its_stopped_command_left(client):
+async def test_a_call_over_with_no_result_reads_what_its_stopped_command_left(threads_client):
     stopped = _followed("bg-stopped")
     secrets = {CALLER: {"API_KEY": "my-secret-value"}}
     with owned_thread(CALLER), _registry(), _left(stopped) as left:
         async with _computer({"bg-stopped": "row 1 my-secret-value\n"}, secrets=secrets):
-            ended = await _call_output(client, ended="true")
+            ended = await _call_output(threads_client, ended="true")
             left.assert_awaited_once_with(THREAD_ID, "main:call_0")
             # One still waiting may have an earlier, stopped call's id.
-            waiting = await _call_output(client)
+            waiting = await _call_output(threads_client)
     assert ended.json()["output"] == "row 1 [REDACTED:API_KEY]\n"
     assert (waiting.json()["running"], waiting.json()["output"]) == (False, "")
     left.assert_awaited_once()
 
 
 @pytest.mark.asyncio
-async def test_a_thread_never_shows_what_a_deleted_one_of_its_id_left(client):
+async def test_a_thread_never_shows_what_a_deleted_one_of_its_id_left(threads_client):
     """A deleted thread's id can be taken again, by another account too."""
     left = _followed("bg-theirs", at=100.0)
     with owned_thread(CALLER), _registry(), _left(left, thread_began=101.0):
         async with _computer({"bg-theirs": "theirs\n"}) as read:
-            by_call = await _call_output(client, ended="true")
-            by_id = await client.get(f"/api/v1/threads/{THREAD_ID}/commands/bg-theirs/output")
+            by_call = await _call_output(threads_client, ended="true")
+            by_id = await threads_client.get(f"/api/v1/threads/{THREAD_ID}/commands/bg-theirs/output")
     assert (by_call.json()["running"], by_call.json()["output"]) == (False, "")
     assert by_id.status_code == 404
     read.assert_not_awaited()
 
 
 @pytest.mark.asyncio
-async def test_a_call_over_with_nothing_left_of_it_reads_as_empty_or_503(client):
+async def test_a_call_over_with_nothing_left_of_it_reads_as_empty_or_503(threads_client):
     with owned_thread(CALLER), _registry():
         with _left(None):
-            r = await _call_output(client, ended="true")
+            r = await _call_output(threads_client, ended="true")
             assert (r.status_code, r.json()["output"]) == (200, "")
         unread = AsyncMock(side_effect=registry.ProgressUnavailable("redis down"))
         with patch.object(registry, "unanswered_job", new=unread):
-            assert (await _call_output(client, ended="true")).status_code == 503
+            assert (await _call_output(threads_client, ended="true")).status_code == 503
 
 
 @pytest.mark.asyncio
-async def test_output_is_redacted_of_the_thread_owners_and_the_computer_owners_secrets(client):
+async def test_output_is_redacted_of_the_thread_owners_and_the_computer_owners_secrets(threads_client):
     secrets = {CALLER: {"API_KEY": "my-secret-value"}, "computer-owner": {"API_KEY": "their-secret-value"}}
     with owned_thread(CALLER), _registry(_followed("bg-1")):
         async with _computer({"bg-1": "a my-secret-value b their-secret-value\n"}, secrets=secrets):
-            r = await _call_output(client)
+            r = await _call_output(threads_client)
     assert r.json()["output"] == "a [REDACTED:API_KEY'] b [REDACTED:API_KEY]\n"
 
 
 @pytest.mark.asyncio
-async def test_a_secret_only_partly_in_the_read_is_not_shown(client):
+async def test_a_secret_only_partly_in_the_read_is_not_shown(threads_client):
     key = "-----BEGIN KEY-----\nfirst-half\nsecond-half\n-----END KEY-----"
     secrets = {CALLER: {"TOKEN": "my-secret-value", "KEY": key}}
     # Read between two writes of one, and with the start of another cut off.
@@ -210,7 +198,7 @@ async def test_a_secret_only_partly_in_the_read_is_not_shown(client):
     for tail, shown in written.items():
         with owned_thread(CALLER), _registry(_followed("bg-1")):
             async with _computer({"bg-1": tail}, secrets=secrets):
-                assert (await _call_output(client)).json()["output"] == shown
+                assert (await _call_output(threads_client)).json()["output"] == shown
 
 
 @pytest.mark.parametrize(
@@ -266,28 +254,28 @@ def test_a_log_of_one_repeated_secret_shows_nothing_and_takes_a_bounded_time():
 
 
 @pytest.mark.asyncio
-async def test_a_read_that_fails_is_503(client):
+async def test_a_read_that_fails_is_503(threads_client):
     with owned_thread(CALLER), _registry(_followed("bg-1")):
         async with _computer({}) as read:
             read.side_effect = RuntimeError("unreachable")
-            assert (await _call_output(client)).status_code == 503
+            assert (await _call_output(threads_client)).status_code == 503
     with owned_thread(CALLER), _registry(_followed("bg-1")):
         async with _computer({"bg-1": "line\n"}):
             with patch.object(output, "get_vault_secrets_of", new=AsyncMock(side_effect=RuntimeError("db down"))):
-                assert (await _call_output(client)).status_code == 503
+                assert (await _call_output(threads_client)).status_code == 503
     with owned_thread(CALLER), _registry(_followed("bg-1")), patch.object(output, "READ_BUDGET_S", 0.01):
         async with _computer({"bg-1": "line\n"}):
             with patch.object(output.cr_db, "get_thread_command", new=lambda *_: asyncio.sleep(30)):
-                assert (await _call_output(client)).status_code == 503
+                assert (await _call_output(threads_client)).status_code == 503
                 url = f"/api/v1/threads/{THREAD_ID}/commands/bg-1/output"
-                assert (await client.get(url)).status_code == 503
+                assert (await threads_client.get(url)).status_code == 503
     unread = AsyncMock(side_effect=registry.ProgressUnavailable("redis down"))
     with owned_thread(CALLER), patch.object(registry, "thread_jobs", new=unread):
-        assert (await _call_output(client)).status_code == 503
+        assert (await _call_output(threads_client)).status_code == 503
 
 
 @pytest.mark.asyncio
-async def test_a_background_command_reads_its_own_log_until_its_computer_stops(client):
+async def test_a_background_command_reads_its_own_log_until_its_computer_stops(threads_client):
     row = {"command_id": "bg-1", "computer_id": "c1", "job_ref": _ref("bg-1")}
     url = f"/api/v1/threads/{THREAD_ID}/commands/bg-1/output"
 
@@ -297,32 +285,32 @@ async def test_a_background_command_reads_its_own_log_until_its_computer_stops(c
     with owned_thread(CALLER):
         async with _computer({"bg-1": "line\n"}):
             with ledger(row):
-                assert (await client.get(url)).json()["output"] == "line\n"
+                assert (await threads_client.get(url)).json()["output"] == "line\n"
         async with _computer({"bg-1": "line\n"}, up=False):
             with ledger(row):
-                assert (await client.get(url)).json()["output"] == ""
+                assert (await threads_client.get(url)).json()["output"] == ""
         with ledger(None), _registry(), _left(None):
-            assert (await client.get(url)).status_code == 404
+            assert (await threads_client.get(url)).status_code == 404
 
 
 @pytest.mark.asyncio
-async def test_a_command_a_subagent_set_aside_is_read_by_its_id_though_it_has_no_row(client):
+async def test_a_command_a_subagent_set_aside_is_read_by_its_id_though_it_has_no_row(threads_client):
     url = f"/api/v1/threads/{THREAD_ID}/commands/bg-1/output"
     aside = _followed("bg-1", agent="task:abc")
     with owned_thread(CALLER), _registry(aside):
         async with _computer({"bg-1": "line\n"}):
-            assert (await client.get(url)).json()["output"] == "line\n"
+            assert (await threads_client.get(url)).json()["output"] == "line\n"
     # Stopped at its run's end, with no call left to answer with its output.
     with owned_thread(CALLER), _registry(), _left(aside) as left:
         async with _computer({"bg-1": "line\n"}):
-            assert (await client.get(url)).json()["output"] == "line\n"
+            assert (await threads_client.get(url)).json()["output"] == "line\n"
     left.assert_awaited_once_with(THREAD_ID, "bg-1")
 
 
 @pytest.mark.asyncio
-async def test_someone_elses_output_is_refused_before_anything_is_read(client):
+async def test_someone_elses_output_is_refused_before_anything_is_read(threads_client):
     with owned_thread("someone-else"), _registry() as jobs:
-        assert (await _call_output(client)).status_code in (403, 404)
-        other = await client.get(f"/api/v1/threads/{THREAD_ID}/commands/bg-1/output")
+        assert (await _call_output(threads_client)).status_code in (403, 404)
+        other = await threads_client.get(f"/api/v1/threads/{THREAD_ID}/commands/bg-1/output")
         assert other.status_code in (403, 404)
     jobs.assert_not_awaited()

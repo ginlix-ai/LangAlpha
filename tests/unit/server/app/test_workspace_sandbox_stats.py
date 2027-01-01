@@ -247,19 +247,6 @@ async def test_daytona_started_serializes_as_running(client):
 
 
 @pytest.mark.asyncio
-async def test_docker_running_passes_through_as_running(client):
-    """Non-discriminating by construction, and kept anyway as a smoke of the full
-    path: that path is gated on ``status == "running"``, so its seed is always
-    literally "running" and no fixture can make it differ from the expected value.
-    Pass-through is really pinned by ``test_non_running_provider_states_pass_through_verbatim``
-    and ``test_offline_path_keeps_stopped``, where the row and the provider disagree."""
-    resp = await _get_stats(client, _ws(), {"state": "running"})
-
-    assert resp.status_code == 200
-    assert resp.json()["state"] == "running"
-
-
-@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "provider_state",
     ["archiving", "stopping", "starting", "restoring", "resizing"],
@@ -283,6 +270,7 @@ async def test_provider_reaches_the_wire(client):
 
     assert resp.status_code == 200
     assert resp.json()["provider"] == "docker"
+    assert resp.json()["state"] == "running"
 
 
 @pytest.mark.asyncio

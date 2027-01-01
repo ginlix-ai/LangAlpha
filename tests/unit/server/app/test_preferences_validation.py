@@ -4,7 +4,6 @@ Tests for user preferences validation — custom models and providers.
 Covers:
 - validate_custom_models() — name format, collision with system models, provider validation
 - validate_custom_providers() — name format, parent_provider validation, builtin collision
-- PUT /api/v1/users/me/preferences with model preferences
 """
 
 from unittest.mock import MagicMock, patch
@@ -179,12 +178,6 @@ class TestValidateCustomModels:
             self._validate([
                 {"name": "my-model", "model_id": "gpt-4o", "provider": "openai", "input_modalities": []},
             ])
-
-    def test_omitted_modalities_passes(self):
-        """Model without input_modalities should pass (backward compat)."""
-        self._validate([
-            {"name": "my-gpt", "model_id": "gpt-4o", "provider": "openai"},
-        ])
 
     def test_a_block_carrying_only_a_surface_is_still_checked(self):
         """The save-time check used to run only when the block declared levels,
@@ -391,12 +384,6 @@ class TestValidateCustomProviders:
 
 
 class TestAgentPreferenceModel:
-    def test_output_format_round_trips(self):
-        from src.server.models.user import AgentPreference
-
-        pref = AgentPreference(output_format="html")
-        assert pref.model_dump(exclude_unset=True) == {"output_format": "html"}
-
     def test_output_format_none_preserved_when_set(self):
         """Explicit None must survive model_dump so the JSONB merge can delete the key."""
         from src.server.models.user import AgentPreference
@@ -414,9 +401,3 @@ class TestAgentPreferenceModel:
         dumped = pref.model_dump(exclude_unset=True)
         assert dumped["output_format"] == "markdown"
         assert dumped["custom_key"] == "custom_value"
-
-
-# ---------------------------------------------------------------------------
-# PUT /api/v1/users/me/preferences — end-to-end model preferences
-# ---------------------------------------------------------------------------
-

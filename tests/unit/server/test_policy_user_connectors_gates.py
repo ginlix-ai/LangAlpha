@@ -14,13 +14,13 @@ import pytest
 from fastapi import HTTPException
 
 from tests.unit.server.policy_standing import standing_under
+from tests.unit.server.test_account_suspended_work import _Claims
 from src.config.models import PolicyLayer
 from src.server.models.mcp_server import McpServerInput, ParsedMcpServer
 from src.server.services.policy import ALLOW_ALL, USER_CONNECTORS, merge
 
 pytestmark = pytest.mark.asyncio
 
-POLICY = "src.server.services.policy"
 NO_OWN = merge(None, PolicyLayer.model_validate({"user_connectors": False}))
 OWN_URL = "https://acme.example.test/mcp"
 BROKER_URL = "https://mcp.moomoo.com/mcp"
@@ -435,12 +435,6 @@ async def test_the_relay_refuses_before_any_credential_is_resolved():
     with standing_under(NO_OWN), pytest.raises(RelayRejection):
         await relay_frame(_own_grant(), resolve)
     resolve.assert_not_awaited()
-
-
-class _Claims:
-    def __init__(self, user_id):
-        self.user_id = user_id
-        self.caller = None
 
 
 async def test_a_brokerage_frame_or_an_allowed_one_is_not_refused():

@@ -11,6 +11,7 @@ from fastapi import HTTPException
 
 from src.server.app import sec_proxy
 from src.server.app.sec_proxy import _with_filing_scrollbars
+from tests.unit.server.app.test_egress_relay import _guard_lines
 
 _FILING = "https://www.sec.gov/Archives/edgar/data/320193/000032019326000010/a.htm"
 
@@ -18,13 +19,6 @@ _FILING = "https://www.sec.gov/Archives/edgar/data/320193/000032019326000010/a.h
 @pytest.fixture(autouse=True)
 def _fresh_refusals(monkeypatch):
     monkeypatch.setattr("src.utils.refusals._seen", {})
-
-
-def _guard_lines(caplog, guard: str) -> list[str]:
-    return [
-        r.getMessage() for r in caplog.records
-        if r.getMessage().startswith(f"[guard:{guard}]")
-    ]
 
 
 class _Unread(httpx.AsyncByteStream):
@@ -331,13 +325,11 @@ def test_a_small_compressed_chunk_is_never_inflated_past_the_cap(monkeypatch):
 
 
 def test_the_fifth_concurrent_fetch_waits_for_a_slot(monkeypatch):
-    release = asyncio.Event
     started = 0
-    gate: asyncio.Event
 
     async def run():
-        nonlocal started, gate
-        gate = release()
+        nonlocal started
+        gate = asyncio.Event()
         monkeypatch.setattr(sec_proxy, "_FETCH_SLOTS", asyncio.Semaphore(4))
         monkeypatch.setenv("EDGAR_IDENTITY", "Jane Doe jane@doe-research.dev")
 

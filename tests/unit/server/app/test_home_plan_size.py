@@ -6,10 +6,8 @@ import contextlib
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-import pytest_asyncio
-from httpx import ASGITransport, AsyncClient
 
-from tests.conftest import create_test_app
+from tests.unit.server.app import test_computers as computers_tests
 
 USER = "test-user-123"
 COMPUTER_ID = "11111111-1111-4111-8111-111111111111"
@@ -21,14 +19,7 @@ _SUCCEEDED = {
     "started_at": "2026-01-01T00:00:00Z",
 }
 
-
-@pytest_asyncio.fixture
-async def client():
-    from src.server.app.computers import router
-
-    app = create_test_app(router)
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
-        yield c
+client = computers_tests.client
 
 
 @pytest.fixture

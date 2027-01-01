@@ -7,16 +7,12 @@ fold row pairs with the query timestamp has to survive that copy.
 
 from __future__ import annotations
 
-import json
 from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, patch
 
 import pytest
-import pytest_asyncio
-from httpx import ASGITransport, AsyncClient
 
-from tests.conftest import create_test_app
-from tests.unit.server.services.history.replay_builders import replay_rows
+from tests.unit.server.services.history.replay_builders import parse_sse, replay_rows
 
 pytestmark = pytest.mark.asyncio
 
@@ -29,17 +25,6 @@ _TASK_DETAILS = "src.server.services.history.task_status.resolve_task_details"
 
 _STARTED = datetime(2026, 9, 21, 15, 4, 0, tzinfo=timezone.utc)
 _SETTLED = _STARTED + timedelta(seconds=78)
-
-
-@pytest_asyncio.fixture
-async def client():
-    from src.server.app.public import router
-
-    app = create_test_app(router)
-    async with AsyncClient(
-        transport=ASGITransport(app=app), base_url="http://test"
-    ) as c:
-        yield c
 
 
 async def _replay(client, response_row: dict | None) -> list[dict]:
@@ -73,17 +58,7 @@ async def _replay(client, response_row: dict | None) -> list[dict]:
         assert resp.status_code == 200
         body = resp.text
 
-    events = []
-    for block in body.split("\n\n"):
-        kind = payload = None
-        for line in block.splitlines():
-            if line.startswith("event: "):
-                kind = line[len("event: ") :]
-            elif line.startswith("data: "):
-                payload = json.loads(line[len("data: ") :])
-        if kind:
-            events.append({"event": kind, "data": payload})
-    return events
+    return parse_sse(body)
 
 
 def _row(**overrides) -> dict:
@@ -113,33 +88,33 @@ def test_the_public_query_actually_selects_the_settle_instant():
     assert "usage_settled_at" in _sql._LIGHT_RESPONSE_COLUMNS
 
 
-async def test_settled_turn_carries_its_end(client):
+async def test_settled_turn_carries_its_end(public_client):
     began = _STARTED + timedelta(seconds=30)
-    payload = _user_message(await _replay(client, _row(created_at=began)))
+    payload = _user_message(await _replay(public_client, _row(created_at=began)))
     assert payload["run_completed_at"] == _SETTLED.isoformat()
     # A reply regenerated later than its message is timed by its own run.
     assert payload["run_started_at"] == began.isoformat()
 
 
-async def test_falls_back_to_start_plus_duration(client):
+async def test_falls_back_to_start_plus_duration(public_client):
     row = _row(usage_settled_at=None, created_at=_STARTED, execution_time=78.0)
-    payload = _user_message(await _replay(client, row))
+    payload = _user_message(await _replay(public_client, row))
     assert payload["run_completed_at"] == _SETTLED.isoformat()
 
 
-async def test_running_turn_carries_no_end(client):
-    payload = _user_message(await _replay(client, _row(status="running")))
+async def test_running_turn_carries_no_end(public_client):
+    payload = _user_message(await _replay(public_client, _row(status="running")))
     assert "run_completed_at" not in payload
 
 
-async def test_run_id_stays_off_the_public_stream(client):
+async def test_run_id_stays_off_the_public_stream(public_client):
     # The owner's replay stamps it so the report-back catch-up can skip a turn
     # already on screen. A public viewer runs no catch-up, so the identifier has
     # no reason to leave the account.
-    payload = _user_message(await _replay(client, _row()))
+    payload = _user_message(await _replay(public_client, _row()))
     assert "run_id" not in payload
 
 
-async def test_open_run_id_stays_off_the_public_stream(client):
-    payload = _user_message(await _replay(client, None))
+async def test_open_run_id_stays_off_the_public_stream(public_client):
+    payload = _user_message(await _replay(public_client, None))
     assert "open_run_id" not in payload

@@ -81,11 +81,18 @@ async def test_yields_decoded_payloads_in_order():
 
 
 @pytest.mark.asyncio
-async def test_none_last_event_id_replays_from_start():
-    """``last_event_id=None`` (no resume cursor) → start at 0 to replay
-    everything in the stream. Subagent attaches need this; main first-
-    connect doesn't lose anything because the stream is empty at start.
-    """
+@pytest.mark.parametrize(
+    ("last_event_id", "cursor"),
+    [
+        # No resume cursor: replay the whole stream. A subagent attach needs
+        # this; a main first connect loses nothing, its stream starts empty.
+        (None, b"0"),
+        (0, b"0"),
+        (42, b"42-0"),
+    ],
+    ids=["no_cursor_replays_from_start", "zero_replays", "resume_uses_seq_dash_zero"],
+)
+async def test_last_event_id_picks_the_xread_cursor(last_event_id, cursor):
     cache = _make_cache([[], []])  # two empty rounds → terminal handshake
 
     async def terminal() -> bool:
@@ -98,59 +105,13 @@ async def test_none_last_event_id_replays_from_start():
         async for _ in _stream_from_redis_log(
             stream_key="k",
             terminal_check=terminal,
-            last_event_id=None,
+            last_event_id=last_event_id,
         ):
             pass
 
     args, kwargs = cache.client.xread.call_args_list[0]
     streams = args[0] if args else kwargs.get("streams")
-    assert streams == {b"k": b"0"}
-
-
-@pytest.mark.asyncio
-async def test_replay_uses_zero_cursor():
-    cache = _make_cache([[], []])
-
-    async def terminal() -> bool:
-        return True
-
-    with patch(
-        "src.server.handlers.chat.run_stream_reader.get_cache_client",
-        return_value=cache,
-    ):
-        async for _ in _stream_from_redis_log(
-            stream_key="k",
-            terminal_check=terminal,
-            last_event_id=0,
-        ):
-            pass
-
-    args, kwargs = cache.client.xread.call_args_list[0]
-    streams = args[0] if args else kwargs.get("streams")
-    assert streams == {b"k": b"0"}
-
-
-@pytest.mark.asyncio
-async def test_resume_uses_seq_dash_zero_cursor():
-    cache = _make_cache([[], []])
-
-    async def terminal() -> bool:
-        return True
-
-    with patch(
-        "src.server.handlers.chat.run_stream_reader.get_cache_client",
-        return_value=cache,
-    ):
-        async for _ in _stream_from_redis_log(
-            stream_key="k",
-            terminal_check=terminal,
-            last_event_id=42,
-        ):
-            pass
-
-    args, kwargs = cache.client.xread.call_args_list[0]
-    streams = args[0] if args else kwargs.get("streams")
-    assert streams == {b"k": b"42-0"}
+    assert streams == {b"k": cursor}
 
 
 @pytest.mark.asyncio
@@ -596,41 +557,20 @@ async def test_attach_skipped_when_cache_disabled_no_detach_either(monkeypatch):
         "src.server.handlers.chat.run_stream_reader.get_cache_client",
         return_value=cache,
     ):
-        async for _ in _stream_from_redis_log(
-            stream_key="k",
-            terminal_check=terminal,
-            last_event_id=0,
-            on_attach=on_attach,
-            on_detach=on_detach,
-        ):
-            pass
-
-    assert attach_calls == []
-    assert detach_calls == []
-
-
-@pytest.mark.asyncio
-async def test_disabled_cache_returns_empty_immediately():
-    cache = MagicMock()
-    cache.enabled = False
-    cache.client = None
-
-    async def terminal() -> bool:
-        return False
-
-    with patch(
-        "src.server.handlers.chat.run_stream_reader.get_cache_client",
-        return_value=cache,
-    ):
         out = [
             ev
             async for ev in _stream_from_redis_log(
                 stream_key="k",
                 terminal_check=terminal,
-                last_event_id=None,
+                last_event_id=0,
+                on_attach=on_attach,
+                on_detach=on_detach,
             )
         ]
+
     assert out == []
+    assert attach_calls == []
+    assert detach_calls == []
 
 
 # ---------------------------------------------------------------------------

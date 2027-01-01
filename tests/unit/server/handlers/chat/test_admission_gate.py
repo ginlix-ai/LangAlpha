@@ -51,8 +51,8 @@ class TestWaitOrSteer:
     @pytest.fixture(autouse=True)
     def ledger(self):
         with (
-            patch(_ADMIT, new_callable=AsyncMock, create=True) as admit,
-            patch(_GET_JOB, new_callable=AsyncMock, return_value=None, create=True) as job,
+            patch(_ADMIT, new_callable=AsyncMock) as admit,
+            patch(_GET_JOB, new_callable=AsyncMock, return_value=None) as job,
             patch(_FIND_KEY, new_callable=AsyncMock, return_value=None) as find,
             patch(_GET_RUN, new_callable=AsyncMock, return_value=_LIVE_RUN) as get_run,
         ):
@@ -324,8 +324,8 @@ class TestKeyedSendSteersOnce:
     @pytest.fixture(autouse=True)
     def ledger(self):
         with (
-            patch(_ADMIT, new_callable=AsyncMock, create=True) as admit,
-            patch(_GET_JOB, new_callable=AsyncMock, return_value=None, create=True) as job,
+            patch(_ADMIT, new_callable=AsyncMock) as admit,
+            patch(_GET_JOB, new_callable=AsyncMock, return_value=None) as job,
             patch(_FIND_KEY, new_callable=AsyncMock, return_value=None) as find,
             patch(_GET_RUN, new_callable=AsyncMock, return_value=_LIVE_RUN),
         ):
@@ -435,8 +435,8 @@ class TestHandOffSteer:
     @pytest.fixture(autouse=True)
     def ledger(self):
         with (
-            patch(_ADMIT, new_callable=AsyncMock, create=True) as admit,
-            patch(_GET_JOB, new_callable=AsyncMock, return_value=None, create=True),
+            patch(_ADMIT, new_callable=AsyncMock) as admit,
+            patch(_GET_JOB, new_callable=AsyncMock, return_value=None),
             patch(_FIND_KEY, new_callable=AsyncMock, return_value=None),
             patch(_GET_RUN, new_callable=AsyncMock, return_value=_LIVE_RUN),
         ):
@@ -536,26 +536,20 @@ class TestAdmissionConflictDetail:
         assert detail["code"] == "not_running"
         assert "running" in detail["message"].lower()
 
-    def test_running_state_is_the_generic_fallback(self):
+    @pytest.mark.parametrize("state", ["running", "wedged"], ids=["running", "unknown_state"])
+    def test_running_state_is_the_generic_fallback(self, state):
         from src.server.handlers.chat.admission_gate import admission_conflict_detail
 
-        # Any other non-fresh state (e.g. "running") falls through to the
-        # "still running" code.
-        detail = admission_conflict_detail("running")
+        # Any other non-fresh state, one the mapper has never heard of
+        # included, falls through to the "still running" code.
+        detail = admission_conflict_detail(state)
         assert isinstance(detail, dict)
         assert detail["code"] == "running"
         assert "still running" in detail["message"].lower()
-        # The actionable hint (reconnect / cancel) is part of the contract —
+        # The actionable hint (reconnect / cancel) is part of the contract:
         # the web UI renders this message verbatim, so keep it pinned.
         assert "reconnect" in detail["message"].lower()
         assert "cancel" in detail["message"].lower()
-
-    def test_unknown_state_falls_back_to_generic(self):
-        from src.server.handlers.chat.admission_gate import admission_conflict_detail
-
-        detail = admission_conflict_detail("wedged")
-        assert detail["code"] == "running"
-        assert "still running" in detail["message"].lower()
 
 
 @pytest.mark.asyncio
@@ -577,7 +571,7 @@ async def test_a_hand_off_naming_a_model_steers_only_a_turn_running_on_it(
     manager = AsyncMock()
     manager.wait_for_admission = AsyncMock(return_value=("running", row))
     with (
-        patch(_ADMIT, new_callable=AsyncMock, create=True, return_value=_accepted()) as admit,
+        patch(_ADMIT, new_callable=AsyncMock, return_value=_accepted()) as admit,
         patch(_FIND_KEY, new_callable=AsyncMock, return_value=None),
     ):
         if steered:

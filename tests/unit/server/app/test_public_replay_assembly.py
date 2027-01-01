@@ -7,12 +7,9 @@ from contextlib import ExitStack
 from unittest.mock import AsyncMock, patch
 
 import pytest
-import pytest_asyncio
-from httpx import ASGITransport, AsyncClient
 
 from src.server.services.history.replay.pages import ReplayPage
 from src.server.services.history.replay.lines import line_of
-from tests.conftest import create_test_app
 from tests.unit.server.services.history.replay_builders import replay_rows
 
 pytestmark = pytest.mark.asyncio
@@ -28,18 +25,7 @@ _TASK_DETAILS = "src.server.services.history.task_status.resolve_task_details"
 _ROW_FACTS = "src.server.database.conversation.replay_rows.get_replay_responses"
 
 
-@pytest_asyncio.fixture
-async def client():
-    from src.server.app.public import router
-
-    app = create_test_app(router)
-    async with AsyncClient(
-        transport=ASGITransport(app=app), base_url="http://test"
-    ) as c:
-        yield c
-
-
-async def test_public_stream_is_the_shared_page_through_redaction(client):
+async def test_public_stream_is_the_shared_page_through_redaction(public_client):
     thread = {
         "conversation_thread_id": _THREAD_ID,
         "workspace_id": "ws-1",
@@ -80,19 +66,10 @@ async def test_public_stream_is_the_shared_page_through_redaction(client):
         patch(_READ_PAGE, new=read_page),
         patch(_TASK_DETAILS, new=AsyncMock(return_value={})),
     ):
-        resp = await client.get(f"/api/v1/public/shared/{_SHARE_TOKEN}/replay")
+        resp = await public_client.get(f"/api/v1/public/shared/{_SHARE_TOKEN}/replay")
     assert resp.status_code == 200
 
-    events = []
-    for block in resp.text.split("\n\n"):
-        kind = payload = None
-        for line in block.splitlines():
-            if line.startswith("event: "):
-                kind = line[len("event: ") :]
-            elif line.startswith("data: "):
-                payload = json.loads(line[len("data: ") :])
-        if kind:
-            events.append((kind, payload))
+    events = _events(resp.text)
 
     kinds = [k for k, _ in events]
     assert kinds == ["user_message", "message_chunk", "replay_done"]
@@ -160,7 +137,7 @@ _FAILED_TURN = {
 }
 
 
-async def test_a_projected_failure_reaches_a_share_without_its_text(client):
+async def test_a_projected_failure_reaches_a_share_without_its_text(public_client):
     """The owner's assembly closes a failed turn with its error and settles a
     failed workflow run from its ledger row; a viewer gets the statuses."""
     from src.server.services.history import projector
@@ -205,7 +182,7 @@ async def test_a_projected_failure_reaches_a_share_without_its_text(client):
     )
 
     body = await _shared(
-        client,
+        public_client,
         {"conversation_thread_id": _THREAD_ID, "latest_checkpoint_id": "cp-1"},
         [_FAILED_TURN],
         read_page=AsyncMock(return_value=(page, "checkpoint")),
@@ -225,7 +202,7 @@ async def test_a_projected_failure_reaches_a_share_without_its_text(client):
     ]
 
 
-async def test_a_stub_failure_reaches_a_share_without_its_text(client):
+async def test_a_stub_failure_reaches_a_share_without_its_text(public_client):
     """The same for a turn replayed as its stub: the error its row records
     closes it for the owner, and a viewer gets the question alone."""
     from src.server.services.history.replay.pages import stub_page
@@ -236,13 +213,13 @@ async def test_a_stub_failure_reaches_a_share_without_its_text(client):
     assert [line.event for line in stubs.lines] == ["user_message", "error"]
     assert _FAULT in stubs.lines[1].data_json
 
-    body = await _shared(client, row, [_FAILED_TURN])
+    body = await _shared(public_client, row, [_FAILED_TURN])
 
     assert _FAULT not in body
     assert [k for k, _ in _events(body)] == ["user_message", "replay_done"]
 
 
-async def test_a_shared_task_card_gets_its_status_and_never_the_failure(client):
+async def test_a_shared_task_card_gets_its_status_and_never_the_failure(public_client):
     """A viewer's task card settles from current liveness like the owner's,
     but a failed task's reason is exception text and stays off."""
     card = {
@@ -267,7 +244,7 @@ async def test_a_shared_task_card_gets_its_status_and_never_the_failure(client):
         patch(_READ_PAGE, new=AsyncMock(return_value=(page, "checkpoint"))),
         patch(_TASK_DETAILS, new=AsyncMock(return_value=details)),
     ):
-        resp = await client.get(f"/api/v1/public/shared/{_SHARE_TOKEN}/replay")
+        resp = await public_client.get(f"/api/v1/public/shared/{_SHARE_TOKEN}/replay")
 
     (kind, data), _done = _events(resp.text)
     assert kind == "artifact"

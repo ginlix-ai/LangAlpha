@@ -124,9 +124,6 @@ class TestParseChartSelectionContexts:
 
 
 class TestBuildChartSelectionReminder:
-    def test_empty_returns_none(self):
-        assert build_chart_selection_reminder([]) is None
-
     def test_reminder_guard_contract(self):
         """Empty -> None (handler skips append); populated -> a <chart-selection> string."""
         assert build_chart_selection_reminder([]) is None

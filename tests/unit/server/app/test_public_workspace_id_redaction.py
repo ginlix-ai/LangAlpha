@@ -9,7 +9,6 @@ import pytest
 from tests.unit.server.app import test_public_order_privacy as replay_suite
 
 _replay = replay_suite._replay
-client = replay_suite.client
 
 pytestmark = pytest.mark.asyncio
 
@@ -134,8 +133,8 @@ _DISPATCH_RESULT = {
 }
 
 
-async def test_replay_carries_no_account_values_from_the_secretary_tools(client):
-    body, events = await _replay(client, _DISPATCH_TURN, later_events=[_DISPATCH_RESULT])
+async def test_replay_carries_no_account_values_from_the_secretary_tools(public_client):
+    body, events = await _replay(public_client, _DISPATCH_TURN, later_events=[_DISPATCH_RESULT])
     for value in _ACCOUNT_VALUES:
         assert value not in body
     assert _DISPATCHED_THREAD not in body
@@ -155,7 +154,7 @@ async def test_replay_carries_no_account_values_from_the_secretary_tools(client)
     assert message["data"]["content"] == "Dispatching a research run."
 
 
-async def test_replay_blanks_the_report_back_prompt_naming_the_dispatch(client):
+async def test_replay_blanks_the_report_back_prompt_naming_the_dispatch(public_client):
     report_back = (
         "<system>\nThe analysis you dispatched (thread "
         f"{_DISPATCHED_THREAD} in workspace {_DISPATCHED_WS}) has completed. "
@@ -184,7 +183,7 @@ async def test_replay_blanks_the_report_back_prompt_naming_the_dispatch(client):
         {"event": "message", "data": {"content": "NVDA leads on share."}},
     ]
     body, events = await _replay(
-        client,
+        public_client,
         [*_DISPATCH_TURN[4:], _DISPATCH_RESULT],
         later_events=read_output,
         later_query={"type": "system", "content": report_back},

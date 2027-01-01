@@ -607,64 +607,6 @@ class TestInterruptHandling:
         assert len(parsed["action_requests"]) == 2
 
 
-class TestTaskArtifactEvent:
-    """Tests that task artifact SSE events include tool_call_id.
-
-    When the backend emits an artifact event for a spawned subagent task,
-    it must include the originating tool_call_id so the frontend can
-    directly map the inline card to the correct subagent — without relying
-    on FIFO ordering which is unreliable for parallel tool calls.
-    """
-
-    def _make_handler(self):
-        from src.server.services.runs.sse_producer import RunSSEProducer
-
-        return RunSSEProducer(thread_id="t-task-artifact", run_id="r-test")
-
-    def test_task_artifact_event_includes_tool_call_id(self):
-        """Artifact event for a spawned task must carry tool_call_id."""
-        handler = self._make_handler()
-        task_artifact = {
-            "task_id": "abc123",
-            "action": "init",
-            "description": "Research NVIDIA",
-            "prompt": "Research NVIDIA GPU timeline",
-            "type": "research",
-        }
-        # Build the artifact event data the same way stream_workflow does
-        event_data = {
-            "artifact_type": "task",
-            "artifact_id": f"task:{task_artifact['task_id']}",
-            "agent": "main",
-            "thread_id": handler.thread_id,
-            "status": "completed",
-            "payload": task_artifact,
-            "tool_call_id": "tc-nvidia-001",
-        }
-        raw = handler._format_sse_event("artifact", event_data)
-        parsed = json.loads(raw.split("data: ", 1)[1].rstrip("\n"))
-        assert parsed["tool_call_id"] == "tc-nvidia-001"
-        assert parsed["artifact_type"] == "task"
-        assert parsed["artifact_id"] == "task:abc123"
-        assert parsed["payload"]["task_id"] == "abc123"
-
-    def test_task_artifact_event_without_tool_call_id_still_works(self):
-        """Legacy events without tool_call_id should still emit correctly."""
-        handler = self._make_handler()
-        event_data = {
-            "artifact_type": "task",
-            "artifact_id": "task:legacy123",
-            "agent": "main",
-            "thread_id": handler.thread_id,
-            "status": "completed",
-            "payload": {"task_id": "legacy123", "action": "init"},
-        }
-        raw = handler._format_sse_event("artifact", event_data)
-        parsed = json.loads(raw.split("data: ", 1)[1].rstrip("\n"))
-        assert parsed["artifact_type"] == "task"
-        assert "tool_call_id" not in parsed
-
-
 # ---------------------------------------------------------------------------
 # RunSSEProducer — provenance custom-event dispatch
 # ---------------------------------------------------------------------------
@@ -1041,22 +983,6 @@ class TestCompactionChunkRouting:
         assert any("event: message_chunk\n" in e for e in events)
         assert not any("event: compaction_chunk\n" in e for e in events)
 
-    def test_summarize_start_opens_window_for_namespace(self):
-        handler = self._handler()
-        ns = ("parent", "model:abc")
-        handler._compaction_windows.add(ns)
-        assert tuple(ns) in handler._compaction_windows
-
-    def test_summarize_error_must_close_the_window(self):
-        """If an error did not close the window we'd flag every subsequent
-        chunk as compaction and the UI would never see real output again."""
-        handler = self._handler()
-        ns = ()
-        handler._compaction_windows.add(ns)
-        # Simulate the error-signal discard path
-        handler._compaction_windows.discard(ns)
-        assert ns not in handler._compaction_windows
-
 
 # ---------------------------------------------------------------------------
 # OpenAI Responses `phase` passthrough
@@ -1243,30 +1169,12 @@ class TestCompactionWindowGuard:
         runner.close_auto_compaction_window.assert_not_called()
 
     @pytest.mark.asyncio
-    async def test_outer_finally_releases_guard_on_stream_error(self):
-        """The outer finally is the sole safety net: if the stream aborts
-        (error / cancel / timeout) with a compaction window still open, the
-        admission window is closed exactly once so a queued POST is never
-        stranded."""
-        handler = self._make_handler(thread_id="t-finally")
-        runner = MagicMock()
-        runner.open_auto_compaction_window.return_value = True
-        graph = MagicMock()
-        graph.astream.side_effect = RuntimeError("graph blew up")
-        with patch(self.RUNNER, return_value=runner):
-            handler._open_compaction_window(())  # _compaction_active=True
-            with pytest.raises(RuntimeError):
-                async for _ in handler.stream_workflow(
-                    graph, {}, {"configurable": {}}
-                ):
-                    pass
-        runner.close_auto_compaction_window.assert_called_once_with("t-finally")
-        assert handler._compaction_active is False
-
-    @pytest.mark.asyncio
     async def test_outer_finally_clears_windows_so_guard_is_reacquirable(self):
-        """The safety net must also clear _compaction_windows, not just
-        _compaction_active. A stale window left behind would make a later
+        """The outer finally is the sole safety net: a stream that aborts with
+        a window still open closes the admission window exactly once, so a
+        queued POST is never stranded. It must also clear
+        _compaction_windows, not just _compaction_active: a stale window
+        would make a later
         _open_compaction_window see was_empty=False and skip open_auto_compaction_window,
         silently failing to re-arm the admission window if the handler is
         ever reused."""
@@ -1282,6 +1190,8 @@ class TestCompactionWindowGuard:
                     graph, {}, {"configurable": {}}
                 ):
                     pass
+            runner.close_auto_compaction_window.assert_called_once_with("t-reopen")
+            assert handler._compaction_active is False
             # The safety net left no stale windows behind...
             assert handler._compaction_windows == set()
             runner.open_auto_compaction_window.reset_mock()

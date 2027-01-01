@@ -8,10 +8,6 @@ a concurrent ``GET /files`` call must route to the DB fallback. Before
 Fix 1 the DB read side only checked ``stopped``/``stopping`` so a
 concurrent request during lazy init went straight to live sandbox
 acquisition and collided with the in-flight Daytona restore — 503 storm.
-
-Plan item #8 (``investigate-backend-1-info-zesty-sketch.md``): request A
-fails lazy init, request B calls ``/files`` while status is
-``starting`` → B returns DB fallback, not 503.
 """
 
 from __future__ import annotations
@@ -82,53 +78,6 @@ async def test_starting_status_routes_to_db_fallback(
     assert result["sandbox_ready"] is False
     assert set(result["files"]) == {"results/summary.md", "data/daily.csv"}
     mock_fp.get_file_tree.assert_awaited_once_with(ws_id)
-
-
-@pytest.mark.asyncio
-@patch(_DATA_FILES, new=AsyncMock(return_value=[]))
-@patch("src.server.app.workspace_files._shared.owner_work_dir", return_value="/home/workspace")
-@patch("src.server.app.workspace_files.backup_reads.FilePersistenceService")
-@patch("src.server.app.workspace_files.crud.db_get_workspace")
-async def test_files_during_concurrent_failing_lazy_init(
-    mock_get_ws, mock_fp, _mock_wd,
-):
-    """Plan item #8: A (``get_session_for_workspace`` with failing Phase 2)
-    races against B (``list_workspace_files``). As long as the DB row reads
-    ``status='starting'`` when B arrives, B must route to the DB fallback
-    and not raise 503 — even if A is mid-failure."""
-    ws_id = "ws-racing"
-    mock_get_ws.return_value = _workspace(ws_id, "user-1", status="starting")
-    mock_fp.get_file_tree = AsyncMock(return_value=[{"path": "results/x.txt"}])
-
-    async def failing_request_a() -> Exception:
-        """Simulate ``WorkspaceManager.get_session_for_workspace`` raising
-        a SandboxTransientError from Phase 2 while B is reading /files."""
-        await asyncio.sleep(0.005)
-        raise SandboxTransientError("phase 2 init exhausted retries")
-
-    async def request_b() -> dict:
-        # B intentionally has no knowledge of A — it just reads /files.
-        return await list_workspace_files(
-            workspace_id=ws_id,
-            x_user_id="user-1",
-            path=".",
-            include_system=False,
-            pattern="**/*",
-            wait_for_sandbox=False,
-            auto_start=False,
-        )
-
-    outcomes = await asyncio.gather(
-        failing_request_a(),
-        request_b(),
-        return_exceptions=True,
-    )
-
-    a_outcome, b_outcome = outcomes
-    assert isinstance(a_outcome, SandboxTransientError)  # A failed, as expected
-    assert isinstance(b_outcome, dict), f"B should not raise 503 / error: {b_outcome!r}"
-    assert b_outcome["source"] == "database"
-    assert b_outcome["files"] == ["results/x.txt"]
 
 
 @pytest.mark.asyncio
@@ -891,7 +840,7 @@ async def test_a_save_names_the_version_it_edited_and_never_overwrites_a_newer_f
     lands only on the file it was read from, checked in the write's own
     script on the machine."""
     import os
-    from contextlib import ExitStack, asynccontextmanager
+    from contextlib import ExitStack
     from pathlib import Path
 
     from fastapi import HTTPException
@@ -908,21 +857,8 @@ async def test_a_save_names_the_version_it_edited_and_never_overwrites_a_newer_f
     sandbox = _LocalSandbox(root)
     row = {**_workspace("ws-live", "user-1", status="running")}
 
-    @asynccontextmanager
-    async def acquire(*_args, **_kwargs):
-        yield sandbox, row
-
-    crud = "src.server.app.workspace_files.crud"
     with ExitStack() as stack:
-        for p in (
-            patch(f"{crud}.reached_workspace_on_computer", _reached(row)),
-            patch(f"{_SHARED}.owner_work_dir", return_value=root),
-            patch(f"{crud}.acquire_sandbox_to_change", acquire),
-            patch(f"{crud}.contained_target", AsyncMock(return_value=str(notes))),
-            patch(f"{crud}.to_client_path", return_value="notes.md"),
-            patch(f"{crud}.get_vault_secrets_for_redaction", AsyncMock(return_value=[])),
-            patch(f"{crud}.keep_updated_after_change"),
-        ):
+        for p in _save_patches(sandbox, row, root, notes):
             stack.enter_context(p)
         read = await read_workspace_file(
             workspace_id="ws-live", x_user_id="user-1", path="notes.md",

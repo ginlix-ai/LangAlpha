@@ -18,8 +18,6 @@ Three spellings reach for B, and each has a different mechanism:
   computer root, so only a check anchored on A's folder denies it.
 * a symlink inside A pointing at ``../B`` is the one the lexical checks cannot
   see at all, which is why the canonical path is what every gate runs on.
-
-Written against WP7 and red until it lands.
 """
 
 from __future__ import annotations
@@ -114,7 +112,35 @@ class _ShellRuntime:
         )
 
 
-class _ComputerSandbox:
+class _TreeSandbox:
+    """The path gates and byte reads of a sandbox double over a real tree."""
+
+    def validate_path(self, filepath: str, project=None) -> bool:
+        filesystem = self.config.filesystem
+        for denied in filesystem.denied_directories:
+            if filepath == denied or filepath.startswith(f"{denied}/"):
+                return False
+        return any(
+            filepath == allowed or filepath.startswith(f"{allowed}/")
+            for allowed in filesystem.allowed_directories
+        )
+
+    def virtualize_path(self, path: str, project=None) -> str:
+        if path.startswith(f"{self.root}/"):
+            return path[len(self.root):]
+        if path == self.root:
+            return "/"
+        return path
+
+    async def adownload_file_bytes(self, filepath: str) -> bytes | None:
+        self.reads.append(filepath)
+        try:
+            return Path(filepath).read_bytes()
+        except OSError:
+            return None
+
+
+class _ComputerSandbox(_TreeSandbox):
     """One sandbox serving a computer root that holds two workspace folders.
 
     ``validate_and_normalize_path`` keeps the production shape: a lexical prefix
@@ -140,16 +166,6 @@ class _ComputerSandbox:
         self.bash: list[str] = []
 
     # -- path layer ---------------------------------------------------------
-    def validate_path(self, filepath: str, project=None) -> bool:
-        filesystem = self.config.filesystem
-        for denied in filesystem.denied_directories:
-            if filepath == denied or filepath.startswith(f"{denied}/"):
-                return False
-        return any(
-            filepath == allowed or filepath.startswith(f"{allowed}/")
-            for allowed in filesystem.allowed_directories
-        )
-
     def normalize_path(self, path: str, project=None) -> str:
         for allowed in self.config.filesystem.allowed_directories:
             if path.startswith(allowed):
@@ -164,24 +180,10 @@ class _ComputerSandbox:
             return absolute, f"Access denied: {path} is not in allowed directories"
         return absolute, None
 
-    def virtualize_path(self, path: str, project=None) -> str:
-        if path.startswith(f"{self.root}/"):
-            return path[len(self.root):]
-        if path == self.root:
-            return "/"
-        return path
-
     def is_ready(self) -> bool:
         return True
 
     # -- io -----------------------------------------------------------------
-    async def adownload_file_bytes(self, filepath: str) -> bytes | None:
-        self.reads.append(filepath)
-        try:
-            return Path(filepath).read_bytes()
-        except OSError:
-            return None
-
     async def awrite_file_text(self, filepath: str, content: str) -> bool:
         self.writes.append(filepath)
         try:
@@ -460,7 +462,6 @@ async def test_shared_listing_never_names_the_sibling(computer, requested) -> No
         try:
             result = await list_shared_files("tok", path=requested)
         except HTTPException as exc:
-            assert exc.value.status_code == 404 if hasattr(exc, "value") else True
             assert exc.status_code == 404
         else:
             assert all("secret.txt" not in f for f in result["files"]), result

@@ -290,9 +290,7 @@ async def test_listing_bounds_the_compiles_a_single_request_can_spend(
     executor. Past the budget a row is reported without a verdict, which is
     not the same as reporting it invalid.
     """
-    from src.server.app import workflows as workflows_router
-
-    monkeypatch.setattr(workflows_router, "_MAX_LIST_COMPILES", 2)
+    monkeypatch.setattr(workflows_mod, "_MAX_LIST_COMPILES", 2)
     names = [f"row{index}" for index in range(5)]
     for name in names:
         await _seed(store, name, _script(name, f"description {name}"))
