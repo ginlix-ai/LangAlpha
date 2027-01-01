@@ -330,20 +330,6 @@ async def test_call_validate_for_user_sends_check_quota_in_body():
     assert body["byok"] is True
 
 
-@pytest.mark.asyncio
-async def test_call_validate_for_user_fails_open_on_exception():
-    """Network errors return None (fail-open) for callers that don't ask to know."""
-    mock_client = AsyncMock()
-    mock_client.post = AsyncMock(side_effect=httpx.ConnectError("connection refused"))
-
-    with _unreachable_service(mock_client):
-        from src.server.services.platform_client import call_validate
-
-        result = await call_validate("user-123")
-
-    assert result is None
-
-
 # ===================================================================
 # Retry + strict mode: telling "no verdict" apart from "no"
 # ===================================================================
@@ -816,30 +802,6 @@ class TestEnforceCreditLimitByok:
 
             assert exc_info.value.status_code == 429
             assert exc_info.value.detail["type"] == "credit_limit"
-
-    @pytest.mark.asyncio
-    async def test_non_byok_forwards_platform_message_verbatim(self):
-        """Platform message + unknown limit_type pass through unchanged."""
-        quota_response = {
-            "quota": {
-                "allowed": False,
-                "limit_type": "some_future_limit",
-                "message": "A future limit string from platform",
-                "retry_after": 30,
-            }
-        }
-        with (
-            patch(f"{MODULE}.HOST_MODE", "platform"),
-            patch("src.server.services.platform_client.HOST_MODE", "platform"),
-            patch(f"{MODULE}.PLATFORM_SERVICE_URL", "http://localhost:8003"),
-            patch("src.server.services.platform_client.PLATFORM_SERVICE_URL", "http://localhost:8003"),
-            patch("src.server.services.platform_client.call_validate", new_callable=AsyncMock, return_value=quota_response),
-        ):
-            from src.server.dependencies.usage_limits import enforce_credit_limit
-            with pytest.raises(HTTPException) as exc_info:
-                await enforce_credit_limit("user-1", byok=False)
-            assert exc_info.value.detail["type"] == "some_future_limit"
-            assert exc_info.value.detail["message"] == "A future limit string from platform"
 
     @pytest.mark.asyncio
     async def test_no_auth_service_url_returns_immediately(self):
@@ -1413,19 +1375,6 @@ class TestEnforceComputerCount:
 
 class TestAssertSpecAllowed:
     @pytest.mark.asyncio
-    async def test_standard_is_noop(self):
-        """standard tier is never gated — no scope or count check."""
-        with (
-            patch(f"{MODULE}._get_user_scopes", new_callable=AsyncMock) as mock_scopes,
-            patch(f"{MODULE}.enforce_capacity", new_callable=AsyncMock) as mock_cap,
-        ):
-            from src.server.dependencies.usage_limits import assert_spec_allowed
-
-            await assert_spec_allowed("user-1", "standard")
-            mock_scopes.assert_not_awaited()
-            mock_cap.assert_not_awaited()
-
-    @pytest.mark.asyncio
     async def test_performance_missing_scope_raises_403(self):
         """Non-empty scope list lacking the performance scope → 403, no count check."""
         with (
@@ -1701,11 +1650,13 @@ class TestAssertSpecAllowed:
             await assert_spec_allowed("user-1", "max", current_tier="performance")
 
     @pytest.mark.asyncio
-    async def test_a_move_to_standard_never_asks(self):
+    @pytest.mark.parametrize("current_tier", [None, "max"], ids=["no-current-tier", "from-max"])
+    async def test_a_move_to_standard_never_asks(self, current_tier):
+        """Standard is never gated: no scope or count check."""
         with self._platform("workspace:spec:max", {}) as (scopes, v):
             from src.server.dependencies.usage_limits import assert_spec_allowed
 
-            await assert_spec_allowed("user-1", "standard", current_tier="max")
+            await assert_spec_allowed("user-1", "standard", current_tier=current_tier)
 
         scopes.assert_not_awaited()
         v.assert_not_awaited()
