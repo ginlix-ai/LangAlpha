@@ -137,21 +137,6 @@ def test_uncurated_tools_are_in_no_group(vendor: str) -> None:
         assert tool not in every
 
 
-@pytest.mark.parametrize("vendor", sorted(UNCURATED))
-def test_uncurated_tools_are_refused_however_much_is_granted(vendor: str) -> None:
-    """Being in no group stopped meaning "unreachable" when the gate inverted.
-
-    A tool in no group now passes, which is the point: a vendor's new one is
-    not refused until we ship. UNCURATED is the opposite case wearing the same
-    shape -- read, understood, and deliberately kept away -- so it has to be
-    denied explicitly or the list that exists to block a tool becomes the thing
-    that lets it through.
-    """
-    everything = curated(vendor).denied_tools(curated(vendor).group_keys())
-    for tool in UNCURATED[vendor]:
-        assert tool in everything
-
-
 def test_the_two_tools_a_prefix_rule_misfiles() -> None:
     """Both read like reads and are not, which is why curation is by hand."""
     quotes = curated("moomoo").tools_for(["market_data"])
@@ -274,6 +259,11 @@ def test_denial_is_the_complement_of_the_grant(vendor: str) -> None:
 
 @pytest.mark.parametrize("vendor", VENDORS)
 def test_granting_everything_denies_only_what_we_set_aside(vendor: str) -> None:
+    """A tool in no group passes: a vendor's new one is not refused until we
+    ship. UNCURATED is the opposite case, read and deliberately kept away, so
+    it has to be denied explicitly or the list that exists to block a tool
+    lets it through.
+    """
     assert curated(vendor).denied_tools(curated(vendor).group_keys()) == frozenset(
         UNCURATED.get(vendor, ())
     )

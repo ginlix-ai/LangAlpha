@@ -145,8 +145,6 @@ async def test_a_read_asks_whether_the_bot_was_called_and_a_post_only_its_seat(d
         (" GROUP: tsmc-4821 ", None),
         ("group:tsmc-4821#41", 41),
         ("tsmc-4821#41", 41),
-        ("group:tsmc-4821#41", 41),
-        ("tsmc-4821#41", 41),
     ],
 )
 async def test_an_address_names_the_chat_with_or_without_its_prefix(db, address, number):
