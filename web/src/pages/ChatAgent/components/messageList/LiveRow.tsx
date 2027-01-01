@@ -35,8 +35,9 @@ import { rowContent } from './rowContent';
  * this row's own ResizeObserver instead is also a frame late for the follow:
  * the transcript's observer sits above this one, so a size it is handed from
  * a deeper callback is delivered on the next pass, with a loop error on every
- * growth frame. The ResizeObserver stays for growth that is not a mutation
- * (fonts, images).
+ * growth frame. A fold inside the row writes its height to its own style, so
+ * the same observer watches for that. The ResizeObserver stays for growth that
+ * is not a mutation (fonts, images).
  *
  * Only the live zone folds while the follow is pinning the reader to the end,
  * which is where the clamp shows; panels the reader opens and closes by hand
@@ -402,8 +403,11 @@ export function LiveRow({ opacity = 1, className, gap = ROW_GAP, gapBottom = gap
       if (arrives) content.hold();
       settle();
     }
-    const mo = new MutationObserver(() => settle(false, true));
-    mo.observe(inner, { childList: true, characterData: true, subtree: true });
+    const mo = new MutationObserver((records) => {
+      const changed = records.some((record) => record.type !== 'attributes');
+      if (changed || records.some((record) => (record.target as Element).hasAttribute('data-fold-panel'))) settle(false, changed);
+    });
+    mo.observe(inner, { childList: true, characterData: true, subtree: true, attributeFilter: ['style'] });
     const ro = new ResizeObserver(() => settle());
     ro.observe(inner);
     return () => {
