@@ -2,19 +2,15 @@
 
 The raw-httpx providers repeat the same moves: issue a JSON API call and map
 its HTTP failure to the normalized taxonomy, read the result list out of a
-search response, normalize a date or a time-range filter, poll an async
-research job until terminal, unwrap a research report, and assemble per-URL
+search response, normalize a date or a time-range filter, and assemble per-URL
 fetch results back into request order. Provider quirks stay local and come in
 as ``overrides`` / format strings.
 """
 
-import asyncio
-import json
 import logging
-import time
 from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
-from typing import Any, Awaitable, Callable, Dict, List, Mapping, Optional, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 import httpx
 
@@ -182,55 +178,6 @@ async def request_json(
         json_body=json_body, params=params, timeout=timeout,
     )
     return response.json()
-
-
-# Terminal states shared by the async research/task poll loops.
-RESEARCH_TERMINAL_STATUSES = frozenset({"completed", "failed", "cancelled"})
-
-
-async def poll_until_terminal(
-    refresh: Callable[[], Awaitable[Tuple[str, Dict[str, Any]]]],
-    *,
-    status: str,
-    data: Dict[str, Any],
-    max_wait_seconds: float,
-    poll_interval: float,
-    provider: str,
-) -> Tuple[str, Dict[str, Any]]:
-    """Poll ``refresh`` until the run reaches a terminal state or the deadline.
-
-    ``refresh`` returns the latest ``(status, data)``. Raises a TIMEOUT
-    ``WebToolError`` once ``max_wait_seconds`` elapses; ``provider`` is the
-    message prefix (e.g. ``"Tavily research <id>"``). The caller keeps any
-    non-``completed`` terminal handling.
-    """
-    deadline = time.monotonic() + max_wait_seconds
-    while status not in RESEARCH_TERMINAL_STATUSES:
-        if time.monotonic() >= deadline:
-            raise WebToolError(
-                WebError(
-                    type=WebErrorType.TIMEOUT,
-                    message=f"{provider} still '{status}' after {max_wait_seconds:.0f}s",
-                )
-            )
-        await asyncio.sleep(poll_interval)
-        status, data = await refresh()
-    return status, data
-
-
-def report_or_empty(content: Any, provider: str) -> str:
-    """Unwrap research ``content`` to a markdown report, raising EMPTY if blank.
-
-    Strings pass through; anything else is JSON-encoded. Citation extraction
-    stays per-provider; providers that need custom content unwrapping do it
-    before calling here.
-    """
-    report = content if isinstance(content, str) else json.dumps(content or {})
-    if not report or report == "{}":
-        raise WebToolError(
-            WebError(type=WebErrorType.EMPTY, message=f"{provider} research returned no output")
-        )
-    return report
 
 
 # Time-range aliases → canonical single-letter form; canonical → day count.
