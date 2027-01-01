@@ -189,6 +189,7 @@ overrides:
 patchedDependencies:
   exceljs@4.4.0: 126a493db47a54c7d0225bb0d8bcd6bfba5e6ae080929eb7e5e4fa45c411b4b4
   motion-dom@15.0.3: 8b2585f84296fccf0decae64d13730b2f0f29d82212813c42429a0a66a65821c
+  react-syntax-highlighter@16.1.2: 60350386e80e11ebd01068598e06ed34b7060d8bb620a2e863f7df0127b347ac
 
 importers:
 
@@ -319,7 +320,7 @@ importers:
         version: 8.5.5(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       react-syntax-highlighter:
         specifier: ^16.1.2
-        version: 16.1.2(react@19.3.1)
+        version: 16.1.2(patch_hash=60350386e80e11ebd01068598e06ed34b7060d8bb620a2e863f7df0127b347ac)(react@19.3.1)
       react-to-print:
         specifier: ^3.3.0
         version: 3.3.0(react@19.3.1)
@@ -9061,7 +9062,7 @@ snapshots:
     optionalDependencies:
       '@types/react': 19.3.4
 
-  react-syntax-highlighter@16.1.2(react@19.3.1):
+  react-syntax-highlighter@16.1.2(patch_hash=60350386e80e11ebd01068598e06ed34b7060d8bb620a2e863f7df0127b347ac)(react@19.3.1):
     dependencies:
       '@babel/runtime': 7.29.20
       highlight.js: 10.7.3

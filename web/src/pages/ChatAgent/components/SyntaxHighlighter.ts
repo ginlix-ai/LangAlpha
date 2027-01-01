@@ -1,4 +1,4 @@
-import { createElement, useState, type ComponentProps, type CSSProperties, type Key, type ReactNode } from 'react';
+import { createElement, memo, useEffect, useState, type ComponentProps, type CSSProperties, type Key, type ReactNode } from 'react';
 import PrismAsyncLight from 'react-syntax-highlighter/dist/esm/prism-async-light';
 import createNode, { createClassNameString, createStyleObject } from 'react-syntax-highlighter/dist/esm/create-element';
 import { oneDark as prismOneDark, oneLight as prismOneLight } from 'react-syntax-highlighter/dist/esm/styles/prism';
@@ -166,6 +166,89 @@ function createHighlightRenderer(): Renderer {
 function SyntaxHighlighter(props: HighlighterProps): ReactNode {
   const [renderer] = useState(createHighlightRenderer);
   return createElement(PrismAsyncLight, { ...props, renderer, wrapLines: props.wrapLines ?? false });
+}
+
+/** Lines a long file adds at a time: few enough that no step holds up a click. */
+const STEP_LINES = 250;
+/** Past this many lines it adds two steps at a time, as each paint costs more the longer the page is. */
+const LONG = 2000;
+
+// A box per step, so adding one lays out its own lines and not every line above.
+const STEP_BOX = { style: { display: 'block' } satisfies CSSProperties };
+
+interface LinesProps {
+  rows: RendererNode[];
+  stylesheet: Stylesheet;
+}
+
+// Its lines keep their elements while later ones are added (the memo), and
+// those an edit left alone keep theirs (the renderer's own cache).
+const Step = memo(function Step({ rows, stylesheet, at }: LinesProps & { at: number }): ReactNode {
+  const [render] = useState(createHighlightRenderer);
+  return createElement('span', STEP_BOX, render({ rows: rows.slice(at, at + STEP_LINES), stylesheet, useInlineStyles: true }));
+});
+
+function LinesInSteps({ rows, stylesheet, through, onDrawn }: LinesProps & { through: number; onDrawn: () => void }): ReactNode {
+  // Infinity once every line is in: an edit to the open file is then drawn whole.
+  const upTo = (line: number) => (line >= rows.length ? Infinity : line);
+  const [drawn, setDrawn] = useState(() => upTo(through + STEP_LINES));
+  const wanted = upTo(Math.max(drawn, through + STEP_LINES));
+  if (wanted !== drawn) setDrawn(wanted);
+  const done = wanted === Infinity;
+  const next = upTo(wanted + (wanted < LONG ? 1 : 2) * STEP_LINES);
+  useEffect(() => {
+    if (done) {
+      onDrawn();
+      return;
+    }
+    // After the paint, so each step is on screen and input gets in between.
+    let timer: number | undefined;
+    const frame = requestAnimationFrame(() => { timer = window.setTimeout(() => setDrawn(next)); });
+    return () => {
+      cancelAnimationFrame(frame);
+      window.clearTimeout(timer);
+    };
+  }, [done, next, onDrawn]);
+  const steps: ReactNode[] = [];
+  for (let at = 0; at < Math.min(wanted, rows.length); at += STEP_LINES) {
+    steps.push(createElement(Step, { key: at, rows, stylesheet, at }));
+  }
+  return steps;
+}
+
+// The two statics its types leave out.
+const highlighter = PrismAsyncLight as unknown as { astGenerator: unknown; preload(): Promise<void> };
+
+/**
+ * A highlighter for a whole file: its first lines are drawn at once and the
+ * rest below them in steps, so a long file opens as fast as a short one. They
+ * are only ever added at the end, which moves nothing the reader is looking
+ * at. Line `through` (a place the file is opened at) is in the first draw, and
+ * `onDrawn` is called once every line is in.
+ */
+export function FileHighlighter({ through = 0, onDrawn, ...props }: HighlighterProps & { children: string; through?: number; onDrawn: () => void }): ReactNode {
+  // Until its own code has loaded, once per page, the highlighter shows plain
+  // text. That starts as short as the first draw, or the file would shrink
+  // under a reader once it is highlighted. A failed load leaves it plain, whole.
+  const [loaded, setLoaded] = useState(() => highlighter.astGenerator != null);
+  useEffect(() => {
+    if (loaded) return;
+    let open = true;
+    const settle = () => { if (open) setLoaded(true); };
+    highlighter.preload().then(settle, settle);
+    return () => { open = false; };
+  }, [loaded]);
+  // Kept, so a jump to a late line that is let go again takes no lines away.
+  const [furthest, setFurthest] = useState(through);
+  if (through > furthest) setFurthest(through);
+  if (!loaded) {
+    const start: HighlighterProps = { ...props, children: props.children.split('\n', furthest + STEP_LINES).join('\n') };
+    return createElement(PrismAsyncLight, start);
+  }
+  return createElement(PrismAsyncLight, {
+    ...props,
+    renderer: ({ rows, stylesheet }) => createElement(LinesInSteps, { rows, stylesheet, through: furthest, onDrawn }),
+  });
 }
 
 export default SyntaxHighlighter;

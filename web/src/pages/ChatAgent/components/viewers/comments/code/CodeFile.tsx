@@ -1,15 +1,18 @@
 import React, { useCallback, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useTheme } from '@/contexts/ThemeContext';
-import SyntaxHighlighter, { oneDark, oneLight } from '../../../SyntaxHighlighter';
+import { FileHighlighter, oneDark, oneLight } from '../../../SyntaxHighlighter';
 import { ViewerComments, type ViewerCommentsTarget } from '../ViewerComments';
 import { scrollParent } from '../scrollParent';
 import { codeSpots } from './codeSpots';
 
 const CODE_STYLE: React.CSSProperties = { margin: 0, padding: 0, backgroundColor: 'transparent', fontSize: '0.75rem', lineHeight: '1.6' };
-const CODE_TAG_PROPS = { style: { backgroundColor: 'transparent' } };
+const CODE_TAG_PROPS = { style: { backgroundColor: 'transparent', display: 'block' } };
+// Half strength by its ink and not by `opacity`, which gives every line's
+// number a layer of its own for the browser to go through at each frame.
 const LINE_NUMBER_STYLE: React.CSSProperties = {
-  minWidth: '2.5em', paddingRight: '1em', color: 'var(--color-text-tertiary)', userSelect: 'none', fontSize: '0.6875rem', opacity: 0.5,
+  minWidth: '2.5em', paddingRight: '1em', userSelect: 'none', fontSize: '0.6875rem',
+  WebkitTextFillColor: 'color-mix(in srgb, currentColor 50%, transparent)',
 };
 
 /**
@@ -32,6 +35,8 @@ export function CodeFile({ content, language, lineRange, comments }: {
     setRoot(el);
     setScroller(el && scrollParent(el));
   }, []);
+  const [drawn, setDrawn] = useState(false);
+  const onDrawn = useCallback(() => setDrawn(true), []);
   const strategy = useMemo(() => (root ? codeSpots(root) : null), [root]);
 
   // The highlighter tokenizes the whole file on every render it gets, so it
@@ -39,7 +44,7 @@ export function CodeFile({ content, language, lineRange, comments }: {
   const from = lineRange?.[0];
   const to = lineRange?.[1];
   const code = useMemo(() => (
-    <SyntaxHighlighter
+    <FileHighlighter
       language={language}
       style={theme === 'light' ? oneLight : oneDark}
       customStyle={CODE_STYLE}
@@ -52,15 +57,18 @@ export function CodeFile({ content, language, lineRange, comments }: {
         return { 'data-line': lineNumber, ...(focused ? { className: 'file-focus-line' } : {}) } as React.HTMLProps<HTMLElement>;
       }}
       wrapLongLines
+      through={to}
+      onDrawn={onDrawn}
     >
       {content}
-    </SyntaxHighlighter>
-  ), [content, language, theme, from, to]);
+    </FileHighlighter>
+  ), [content, language, theme, from, to, onDrawn]);
 
   return (
     <>
       <div ref={placed}>{code}</div>
-      {comments && (
+      {/* A comment on a line not drawn yet would be reported as gone from the file. */}
+      {comments && drawn && (
         <ViewerComments
           scroller={scroller}
           content={root}

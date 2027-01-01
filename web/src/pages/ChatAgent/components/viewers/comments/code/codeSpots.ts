@@ -23,6 +23,25 @@ function lineNo(line: Element | null): number {
   return Number(line?.getAttribute('data-line')) || 0;
 }
 
+/** The line a range's end sits in; an end between lines (an element's offset) takes the line beside it. */
+function lineAt(node: Node, offset: number, end: boolean): Element | null {
+  let at: Node | null = node;
+  if (node instanceof Element && !node.closest(LINE)) {
+    at = node.childNodes[end ? offset - 1 : offset] ?? (end ? node.previousSibling : node.nextSibling);
+  }
+  const el = at instanceof Element ? at : at?.parentElement;
+  // Beside a block of lines, the end is at the block's near line.
+  return el?.closest(LINE) ?? [...(el?.querySelectorAll(LINE) ?? [])].at(end ? -1 : 0) ?? null;
+}
+
+/** The line above or below, which may be at the edge of the next block over (`FileHighlighter` draws a file in blocks). */
+function lineBeside(line: Element, below: boolean): Element | null {
+  const beside = below
+    ? line.nextElementSibling ?? line.parentElement?.nextElementSibling?.firstElementChild
+    : line.previousElementSibling ?? line.parentElement?.previousElementSibling?.lastElementChild;
+  return beside?.matches(LINE) ? beside : null;
+}
+
 /** A line's own text, without its number or its newline. */
 export function lineText(line: Element): string {
   let text = '';
@@ -54,17 +73,24 @@ export function runsOf(lines: Element[]): Element[][] {
   return runs;
 }
 
+/** The first and last lines selected words are on, each null where that end is on no line. */
+export function linesOf(range: Range): { start: Element | null; end: Element | null } {
+  const first = lineAt(range.startContainer, range.startOffset, false);
+  const last = lineAt(range.endContainer, range.endOffset, true);
+  if (!first || !last || first === last) return { start: first, end: last };
+  // Words picked up at the very end of a line start on the line below, and
+  // words that stop at the very start of one, past the newline before it, end on the line above.
+  const head = range.cloneRange();
+  head.setEnd(first, first.childNodes.length);
+  const start = textOf(head).trim() ? first : lineBeside(first, true) ?? first;
+  if (start === last) return { start, end: last };
+  const tail = range.cloneRange();
+  tail.setStart(last, 0);
+  return { start, end: textOf(tail).trim() ? last : lineBeside(last, false) ?? last };
+}
+
 export function codeSpots(root: Element): SpotStrategy {
   const lines = () => [...root.querySelectorAll(LINE)];
-
-  /** The line a range's end sits in; an end between lines (an element's offset) takes the node it is beside. */
-  const lineAt = (node: Node, offset: number, end: boolean): Element | null => {
-    let at: Node | null = node;
-    if (node instanceof Element && !node.closest(LINE)) at = node.childNodes[end ? offset - 1 : offset] ?? null;
-    const el = at instanceof Element ? at : at?.parentElement;
-    const line = el?.closest(LINE) ?? null;
-    return line && root.contains(line) ? line : null;
-  };
 
   /**
    * A line is named by the scope it is in: the nearest line above it that is
@@ -75,8 +101,7 @@ export function codeSpots(root: Element): SpotStrategy {
     const own = lineText(spot);
     if (!own.trim()) return null;
     const indent = indentOf(own);
-    for (let prev = spot.previousElementSibling; prev && indent > 0; prev = prev.previousElementSibling) {
-      if (!prev.matches(LINE)) continue;
+    for (let prev = lineBeside(spot, false); prev && indent > 0; prev = lineBeside(prev, false)) {
       const text = lineText(prev);
       if (text.trim() && indentOf(text) < indent) return clip(squash(text), MAX_LABEL);
     }
@@ -143,16 +168,9 @@ export function codeSpots(root: Element): SpotStrategy {
 
     words(range) {
       const quote = squash(textOf(range));
-      const start = lineAt(range.startContainer, range.startOffset, false);
-      let end = lineAt(range.endContainer, range.endOffset, true) ?? start;
-      if (!quote || !start || !end) return null;
-      // Words that stop at the very start of a line, past the newline before it, end on the line above.
-      if (end !== start) {
-        const tail = document.createRange();
-        tail.setStart(end, 0);
-        tail.setEnd(range.endContainer, range.endOffset);
-        if (!textOf(tail).trim() && end.previousElementSibling?.matches(LINE)) end = end.previousElementSibling;
-      }
+      const { start, end: last } = linesOf(range);
+      if (!quote || !start || !root.contains(start)) return null;
+      const end = last && root.contains(last) ? last : start;
       const label = labelOf(start);
       return {
         kind: 'text',

@@ -4,6 +4,7 @@ import { useStableHandler } from '@/hooks/useStableHandler';
 import { lineCountOf, makeQuoteAnchor, type RectAnchor, type SelectionAnchor } from '../selectionQuote/quoteAnchor';
 import { useQuoteSession } from '../selectionQuote/useQuoteSession';
 import { useTextSelectionCapture } from '../selectionQuote/useTextSelectionCapture';
+import { linesOf } from '../viewers/comments/code/codeSpots';
 import type { AskedWords } from '../viewers/html/comments/useCommentUi';
 import type { ContextMenuData, EditorTextSelectData, FileQuoteAnchor } from './types';
 
@@ -50,13 +51,9 @@ export function useSelectionContext({ selectedFile, fileContent, onAddContext }:
     const startNode = range.startContainer.nodeType === 3
       ? range.startContainer.parentElement
       : range.startContainer as Element;
-    const endNode = range.endContainer.nodeType === 3
-      ? range.endContainer.parentElement
-      : range.endContainer as Element;
 
     // Method 1: data-line attributes from SyntaxHighlighter
-    const startLineEl = startNode?.closest?.('[data-line]');
-    const endLineEl = endNode?.closest?.('[data-line]');
+    const { start: startLineEl, end: endLineEl } = linesOf(range);
     if (startLineEl && endLineEl) {
       lineStart = parseInt((startLineEl as HTMLElement).dataset.line!, 10);
       lineEnd = parseInt((endLineEl as HTMLElement).dataset.line!, 10);

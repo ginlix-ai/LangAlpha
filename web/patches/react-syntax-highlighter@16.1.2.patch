@@ -1,0 +1,47 @@
+diff --git a/dist/esm/highlight.js b/dist/esm/highlight.js
+index 856dc51..0e3d295 100644
+--- a/dist/esm/highlight.js
++++ b/dist/esm/highlight.js
+@@ -137,6 +137,9 @@ function processLines(codeTree, wrapLines, lineProps, showLineNumbers, showInlin
+   var newTree = [];
+   var lastLineBreakIndex = -1;
+   var index = 0;
++  // The start of the line after a token that broke, which its next line begins
++  // with. Upstream splices it into the tree, which moves every later node.
++  var carried = [];
+   function createWrappedLine(children, lineNumber) {
+     var className = arguments.length > 2 && arguments[2] !== undefined ? arguments[2] : [];
+     return createLineElement({
+@@ -178,12 +181,13 @@ function processLines(codeTree, wrapLines, lineProps, showLineNumbers, showInlin
+ 
+         // if it's the first line
+         if (i === 0) {
+-          var _children = tree.slice(lastLineBreakIndex + 1, index).concat(createLineElement({
++          var _children = carried.concat(tree.slice(lastLineBreakIndex + 1, index), createLineElement({
+             children: [newChild],
+             className: node.properties.className
+           }));
+           var _line = createLine(_children, lineNumber);
+           newTree.push(_line);
++          carried = [];
+ 
+           // if it's the last line
+         } else if (i === splitValue.length - 1) {
+@@ -197,7 +201,7 @@ function processLines(codeTree, wrapLines, lineProps, showLineNumbers, showInlin
+               children: [lastLineInPreviousSpan],
+               className: node.properties.className
+             });
+-            tree.splice(index + 1, 0, newElem);
++            carried = [newElem];
+           } else {
+             var _children2 = [lastLineInPreviousSpan];
+             var _line2 = createLine(_children2, lineNumber, node.properties.className);
+@@ -219,7 +223,7 @@ function processLines(codeTree, wrapLines, lineProps, showLineNumbers, showInlin
+     _loop();
+   }
+   if (lastLineBreakIndex !== tree.length - 1) {
+-    var children = tree.slice(lastLineBreakIndex + 1, tree.length);
++    var children = carried.concat(tree.slice(lastLineBreakIndex + 1, tree.length));
+     if (children && children.length) {
+       var lineNumber = showLineNumbers && newTree.length + startingLineNumber;
+       var line = createLine(children, lineNumber);
