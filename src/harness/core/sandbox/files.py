@@ -438,7 +438,7 @@ async def aread_file_text(sandbox: "Sandbox", filepath: str) -> str | None:
     ``adownload_file_bytes``.
     """
     content_bytes = await sandbox.adownload_file_bytes(filepath)
-    if not content_bytes:
+    if content_bytes is None:
         return None
     try:
         return content_bytes.decode("utf-8")

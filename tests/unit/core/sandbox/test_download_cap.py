@@ -140,6 +140,26 @@ async def test_a_file_within_the_cap_arrives_whole(sandbox):
 
 
 @pytest.mark.asyncio
+async def test_an_empty_text_file_is_not_a_missing_one(sandbox):
+    async def empty(path: str):
+        for chunk in ():
+            yield chunk
+
+    sandbox.runtime.download_file_stream = empty
+    assert await sandbox.aread_file_text("/home/workspace/agent.md") == ""
+    edited = await sandbox.aedit_file_text("/home/workspace/agent.md", "a", "b")
+    assert edited["error"].startswith("old_string not found")
+
+    async def missing(path: str):
+        raise FileNotFoundError(path)
+        yield b""
+
+    sandbox.runtime.download_file_stream = missing
+    sandbox.provider.classify_error.return_value = SandboxFailureKind.PATH_ABSENT
+    assert await sandbox.aread_file_text("/home/workspace/agent.md") is None
+
+
+@pytest.mark.asyncio
 async def test_a_skill_archive_past_its_ceiling_is_refused_as_it_arrives(sandbox):
     closed: list[str] = []
     sent = 0
