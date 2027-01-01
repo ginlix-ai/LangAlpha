@@ -28,7 +28,7 @@ import './widgets/index';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { useSavedDashboards } from '@/lib/dashboards';
 import { Loader } from '@/components/ui/loader';
-import { isUnclaimedEscape } from '@/lib/ime';
+import { isImeComposing, isUnclaimedEscape } from '@/lib/ime';
 import { DashboardSwitcher } from './components/DashboardSwitcher';
 import { usePreferences } from '@/hooks/usePreferences';
 import { queryKeys } from '@/lib/queryKeys';
@@ -356,7 +356,7 @@ function DashboardPage({ switcher, notice }: DashboardPageProps) {
             <div
               className="grid gap-3"
               onKeyDown={(e) => {
-                if (e.key === 'Enter') {
+                if (e.key === 'Enter' && !isImeComposing(e)) {
                   e.preventDefault();
                   portfolio.handleUpdate?.();
                 }

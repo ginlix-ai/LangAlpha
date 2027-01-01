@@ -46,6 +46,17 @@ describe('SymbolSearch', () => {
     expect(onPick).toHaveBeenCalledWith('GOOGL', expect.objectContaining({ name: 'Alphabet Inc.' }));
   });
 
+  it('leaves the Enter that commits IME text to the field', async () => {
+    const onPick = vi.fn();
+    render(<SymbolSearch onPick={onPick} />);
+    const input = screen.getByRole('combobox');
+    fireEvent.change(input, { target: { value: 'goog' } });
+    await rest();
+    fireEvent.keyDown(input, { key: 'Enter', isComposing: true });
+    fireEvent.keyDown(input, { key: 'Enter', keyCode: 229 });
+    expect(onPick).not.toHaveBeenCalled();
+  });
+
   it('opens a typed ticker on Enter when the search has nothing', async () => {
     searchStocks.mockResolvedValue({ query: 'nvda', results: [], count: 0 });
     const onPick = vi.fn();

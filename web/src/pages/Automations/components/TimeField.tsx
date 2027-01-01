@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { Popover } from '@/components/ui/aria-popover';
 import { Input } from '@/components/ui/input';
 import { useLocale } from '@/hooks/useLocale';
+import { isImeComposing } from '@/lib/ime';
 import { cn } from '@/lib/utils';
 import { DAY_SLOTS, MORNING, parseTime, sameTime, stepTime, type TimeOfDay } from '../utils/timeOfDay';
 import { formatTimeOfDay } from '../utils/time';
@@ -105,7 +106,7 @@ export function TimeInput({ value, onCommit, onEnter, onKeyDown, onBlur, classNa
       }}
       onKeyDown={(e) => {
         onKeyDown?.(e);
-        if (e.defaultPrevented) return;
+        if (e.defaultPrevented || isImeComposing(e)) return;
         if (e.key === 'Enter') {
           // Inside the form, Enter would otherwise submit it.
           e.preventDefault();

@@ -7,6 +7,7 @@ import { Loader } from '@/components/ui/loader';
 import { toast } from '@/components/ui/use-toast';
 import { useSymbolSearch } from '@/hooks/useSymbolSearch';
 import { TickerLabel } from '@/components/TickerLogo';
+import { isImeComposing } from '@/lib/ime';
 import type { StockSearchHit } from '@/lib/marketUtils';
 import { asksHoldingCurrency, isCurrencyCode, typedCurrencyCode } from '@/lib/holdingCurrency';
 import { apiErrorReason, apiErrorStatus } from '@/pages/ChatAgent/utils/api';
@@ -99,6 +100,7 @@ export function HoldingsEntry({ onPreparing }: HoldingsEntryProps) {
   }
 
   function onSearchKeyDown(event: KeyboardEvent<HTMLInputElement>) {
+    if (isImeComposing(event)) return;
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       if (hits.length === 0) return;
       event.preventDefault();

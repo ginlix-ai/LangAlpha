@@ -27,6 +27,7 @@ import { useKeepAccountLocale } from '@/hooks/useLocaleChoice';
 import { useUpdatePreferences } from '@/hooks/useUpdatePreferences';
 import { useUser } from '@/hooks/useUser';
 import { formatList } from '@/lib/format';
+import { isImeComposing } from '@/lib/ime';
 import { queryKeys } from '@/lib/queryKeys';
 import { scrollMotion } from '@/lib/reducedMotion';
 import { warmWorkspace } from '@/pages/ChatAgent/utils/warmWorkspace';
@@ -619,7 +620,7 @@ export function WelcomeFlow({
   // dialog over the flow (the brokerage consent) is its own, and so is a menu
   // open over it (the language), which holds focus before an item has it.
   const onEnter = useEffectEvent((event: KeyboardEvent) => {
-    if (event.key !== 'Enter' || event.defaultPrevented || event.isComposing) return;
+    if (event.key !== 'Enter' || event.defaultPrevented || isImeComposing(event)) return;
     if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
     const target = event.target instanceof Element ? event.target : null;
     if (

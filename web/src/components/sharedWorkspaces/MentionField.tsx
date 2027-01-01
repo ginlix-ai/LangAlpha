@@ -1,5 +1,6 @@
 import { useId, useRef, useState, type ClipboardEventHandler, type ReactNode } from 'react';
 import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover';
+import { isImeComposing } from '@/lib/ime';
 import { cn } from '@/lib/utils';
 import { SelectionField } from './SelectionField';
 
@@ -67,7 +68,7 @@ export function MentionField({
               onFocus={show}
               onClick={show}
               onKeyDown={(e) => {
-                if (e.nativeEvent.isComposing) return;
+                if (isImeComposing(e)) return;
                 if (e.key === 'Escape' && (showResults || (open && value))) {
                   e.preventDefault();
                   e.stopPropagation();

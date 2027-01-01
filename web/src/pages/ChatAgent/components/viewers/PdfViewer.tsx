@@ -4,6 +4,7 @@ import type { PDFDocumentProxy } from 'pdfjs-dist';
 import { PanelLeft } from 'lucide-react';
 import { useElement } from '@/hooks/useElement';
 import { useStableHandler } from '@/hooks/useStableHandler';
+import { isImeComposing } from '@/lib/ime';
 import { isRangedFile, markStale, type RangedFile, type Span } from '@/lib/rangedFile';
 import { Document, Page, pdfjs } from 'react-pdf';
 import PdfRail, { type RailTab } from './pdf/PdfRail';
@@ -553,6 +554,11 @@ export default function PdfViewer({ data, onFileChanged, focusPage = null, focus
                 setPageDraft(e.target.value.replace(/\D/g, ''));
               }}
               onKeyDown={(e) => {
+                if (isImeComposing(e)) {
+                  // It cancels the candidate, and is still not the file panel's.
+                  if (e.key === 'Escape') e.stopPropagation();
+                  return;
+                }
                 if (e.key === 'Enter') {
                   e.currentTarget.blur();
                 } else if (e.key === 'Escape') {

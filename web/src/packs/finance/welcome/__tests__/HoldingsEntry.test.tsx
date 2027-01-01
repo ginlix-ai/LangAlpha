@@ -160,6 +160,14 @@ describe('HoldingsEntry', () => {
     expect(screen.getByText('AAPL')).toBeInTheDocument();
   });
 
+  it('leaves the Enter that commits IME text to the search field', () => {
+    renderWithProviders(<HoldingsEntry />);
+    const input = search('aap');
+    fireEvent.keyDown(input, { key: 'Enter', keyCode: 229 });
+    expect(screen.getByRole('listbox')).toBeInTheDocument();
+    expect(screen.queryByTestId('welcome-holdings-quantity')).toBeNull();
+  });
+
   it('says so when a remove fails, and keeps the row', async () => {
     holdingRows = [{ user_portfolio_id: 'p1', symbol: 'AAPL', quantity: 25 }];
     watchRows = [{ watchlist_item_id: 'w1', symbol: 'MSFT' }];

@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 
 import { toast } from '@/components/ui/use-toast';
 import { useIsPresent } from '@/lib/framer';
+import { isImeComposing } from '@/lib/ime';
 
 import { COMPUTER_NAME_MAX, computerNameTakenMessage } from '../utils/computerName';
 
@@ -94,6 +95,7 @@ export function ComputerHeading({ name, editing, onEditing, onCommit, marks, chi
             // Left with the refused name still standing, the field backs out.
             onBlur={refused ? leave : save}
             onKeyDown={(e) => {
+              if (isImeComposing(e)) return;
               if (e.key === 'Enter') {
                 e.preventDefault();
                 // Enter on a refused name keeps the field and its reason.

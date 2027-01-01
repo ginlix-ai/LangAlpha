@@ -4,6 +4,7 @@ import { Link } from 'react-router';
 import { FileArchive, Upload } from 'lucide-react';
 import { useLocale } from '@/hooks/useLocale';
 import { formatBytes } from '@/lib/format';
+import { isImeComposing } from '@/lib/ime';
 import type { Refusal } from '@/pages/ChatAgent/utils/api/refusal';
 import {
   validatePluginSourceUrl,
@@ -225,7 +226,7 @@ export function PluginSourceStep({
             if (e.target.value.trim()) setFile(null);
           }}
           onKeyDown={(e) => {
-            if (e.key === 'Enter') submit();
+            if (e.key === 'Enter' && !isImeComposing(e)) submit();
           }}
           placeholder="https://github.com/owner/repo"
           spellCheck={false}

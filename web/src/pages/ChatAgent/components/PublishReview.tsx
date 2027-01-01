@@ -17,6 +17,7 @@ import { toast } from '@/components/ui/use-toast';
 import { cn } from '@/lib/utils';
 import { refreshArtifactRecord } from '@/lib/artifactCache';
 import { formatBytes, shortMonthDay } from '@/lib/format';
+import { isImeComposing } from '@/lib/ime';
 import { useCopyShareLink } from '@/hooks/useCopyShareLink';
 import { useLocale } from '@/hooks/useLocale';
 import {
@@ -658,7 +659,7 @@ export function PublishReview({ owned, statusQuery, scout, workspaceId, name, dr
             value={label}
             onChange={(e) => setLabel(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+              if (e.key === 'Enter' && !isImeComposing(e)) {
                 e.preventDefault();
                 void send();
               }

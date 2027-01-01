@@ -3,6 +3,7 @@ import { useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { choiceEdge } from '@/components/ui/choice-edge';
 import { Input } from '@/components/ui/input';
+import { isImeComposing } from '@/lib/ime';
 import { cn } from '@/lib/utils';
 import type { CustomModelEntry } from '@/components/model/types';
 import type { ListedModel } from '@/api/model';
@@ -113,7 +114,7 @@ export function CustomModelFields({
   const contextValue = parseTokenCount(draft.context);
   const contextBad = !!draft.context.trim() && (contextValue === null || contextValue < MIN_CONTEXT || contextValue > MAX_CONTEXT);
   const maxBad = !!draft.maxOutput.trim() && parseTokenCount(draft.maxOutput) === null;
-  const enter = onSubmit ? (e: React.KeyboardEvent) => { if (e.key === 'Enter') onSubmit(); } : undefined;
+  const enter = onSubmit ? (e: React.KeyboardEvent) => { if (e.key === 'Enter' && !isImeComposing(e)) onSubmit(); } : undefined;
   const labelClass = 'text-xs font-medium';
   const labelStyle = { color: 'var(--color-text-secondary)' };
 
