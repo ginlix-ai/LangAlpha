@@ -15,7 +15,7 @@ import math
 import os
 import re
 import subprocess
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -50,6 +50,7 @@ from src.server.app.workspace_files.crud import (
     read_workspace_file,
 )
 from src.server.utils.http_headers import content_disposition
+from tests.unit.server.app.test_workspace_folder_containment import _ShellRuntime, _TreeSandbox
 from tests.unit.server.utils.byteranges import slices_of
 from src.server.app.workspace_files.serve import (
     serve_workspace_file,
@@ -90,23 +91,7 @@ _RECHECK = "src.server.app.workspace_files._shared.db_get_workspace"
 _OWNED_DBWS = "src.server.services.workspace_files.db_get_workspace"
 
 
-class _ShellRuntime:
-    """Runs the shipped probe for real, so the test exercises the command we send."""
-
-    def __init__(self) -> None:
-        self.commands: list[str] = []
-
-    async def exec(self, command: str, timeout: int = 60):
-        self.commands.append(command)
-        done = subprocess.run(
-            ["/bin/sh", "-c", command], capture_output=True, text=True
-        )
-        return SimpleNamespace(
-            stdout=done.stdout, stderr=done.stderr, exit_code=done.returncode
-        )
-
-
-class _FsSandbox:
+class _FsSandbox(_TreeSandbox):
     """A sandbox whose reads hit a real directory tree.
 
     ``validate_and_normalize_path`` is the production one's shape on purpose: a
@@ -126,35 +111,11 @@ class _FsSandbox:
         self.runtime = _ShellRuntime()
         self.reads: list[str] = []
 
-    def validate_path(self, filepath: str) -> bool:
-        filesystem = self.config.filesystem
-        for denied in filesystem.denied_directories:
-            if filepath == denied or filepath.startswith(f"{denied}/"):
-                return False
-        return any(
-            filepath == allowed or filepath.startswith(f"{allowed}/")
-            for allowed in filesystem.allowed_directories
-        )
-
     def validate_and_normalize_path(self, path: str) -> tuple[str, str | None]:
         absolute = path if path.startswith("/") else f"{self.root}/{path}"
         if absolute != self.root and not absolute.startswith(f"{self.root}/"):
             return absolute, f"Access denied: {path} is not in allowed directories"
         return absolute, None
-
-    def virtualize_path(self, path: str) -> str:
-        if path.startswith(f"{self.root}/"):
-            return path[len(self.root) :]
-        if path == self.root:
-            return "/"
-        return path
-
-    async def adownload_file_bytes(self, filepath: str) -> bytes | None:
-        self.reads.append(filepath)
-        try:
-            return Path(filepath).read_bytes()
-        except OSError:
-            return None
 
     async def astream_file_bytes(self, filepath: str):
         self.reads.append(filepath)
@@ -843,13 +804,7 @@ async def test_shared_download_denies_a_traversal_path(tree) -> None:
 
 @pytest.mark.asyncio
 async def test_workspace_download_denies_a_symlink_out_of_the_root(tree) -> None:
-    with (
-        patch(_CRUD_DBWS, AsyncMock(return_value=_workspace())),
-        patch(_OWNED_DBWS, AsyncMock(return_value=_workspace())),
-        patch(_CRUD_OWNER, AsyncMock()),
-        patch(_CRUD_WD, return_value=tree.root),
-        patch(_CRUD_ACQUIRE_TO_CHANGE, _acquired(tree.sandbox, _workspace())),
-    ):
+    with _owner_route(tree):
         with pytest.raises(HTTPException) as exc:
             await download_workspace_file(
                 WS_ID, OWNER, _json_request(), path="work/escape/secret.txt"
@@ -872,6 +827,20 @@ def _acquired(sandbox, workspace, events=None):
 
     return acquire
 
+
+@contextmanager
+def _owner_route(tree, events=None):
+    """The owner routes' guard and acquisition, answering with the tree."""
+    with (
+        patch(_CRUD_DBWS, AsyncMock(return_value=_workspace())),
+        patch(_OWNED_DBWS, AsyncMock(return_value=_workspace())),
+        patch(_CRUD_OWNER, AsyncMock()),
+        patch(_CRUD_WD, return_value=tree.root),
+        patch(_CRUD_ACQUIRE_TO_CHANGE, _acquired(tree.sandbox, _workspace(), events)),
+    ):
+        yield
+
+
 _EXEC_CAP = "src.server.services.workspace_file_containment.EXEC_READ_MAX_BYTES"
 _CRUD_STORAGE = "src.server.app.workspace_files.crud.is_storage_enabled"
 
@@ -887,11 +856,7 @@ async def test_workspace_download_past_the_exec_limit_uses_the_provider(
     request = MagicMock()
     request.headers = {}
     with (
-        patch(_CRUD_DBWS, AsyncMock(return_value=_workspace())),
-        patch(_OWNED_DBWS, AsyncMock(return_value=_workspace())),
-        patch(_CRUD_OWNER, AsyncMock()),
-        patch(_CRUD_WD, return_value=tree.root),
-        patch(_CRUD_ACQUIRE_TO_CHANGE, _acquired(tree.sandbox, _workspace())),
+        _owner_route(tree),
         patch(_EXEC_CAP, 4),
         patch(_CRUD_STORAGE, return_value=storage_on),
     ):
@@ -916,11 +881,7 @@ async def test_a_whole_read_fits_in_what_the_runtime_keeps_of_its_output(tree) -
     request = MagicMock()
     request.headers = {}
     with (
-        patch(_CRUD_DBWS, AsyncMock(return_value=_workspace())),
-        patch(_OWNED_DBWS, AsyncMock(return_value=_workspace())),
-        patch(_CRUD_OWNER, AsyncMock()),
-        patch(_CRUD_WD, return_value=tree.root),
-        patch(_CRUD_ACQUIRE_TO_CHANGE, _acquired(tree.sandbox, _workspace())),
+        _owner_route(tree),
         patch(_CRUD_STORAGE, return_value=False),
     ):
         response = await download_workspace_file(WS_ID, OWNER, request, path="work/chart.png")
@@ -937,11 +898,7 @@ async def test_a_streamed_download_holds_the_folder_until_the_response_is_sent(t
     request.headers = {}
     events: list[str] = []
     with (
-        patch(_CRUD_DBWS, AsyncMock(return_value=_workspace())),
-        patch(_OWNED_DBWS, AsyncMock(return_value=_workspace())),
-        patch(_CRUD_OWNER, AsyncMock()),
-        patch(_CRUD_WD, return_value=tree.root),
-        patch(_CRUD_ACQUIRE_TO_CHANGE, _acquired(tree.sandbox, _workspace(), events)),
+        _owner_route(tree, events),
         patch(_EXEC_CAP, 4),
         patch(_CRUD_STORAGE, return_value=False),
     ):
@@ -969,11 +926,7 @@ async def test_workspace_download_fails_the_send_when_the_file_grows(tree) -> No
     request = MagicMock()
     request.headers = {}
     with (
-        patch(_CRUD_DBWS, AsyncMock(return_value=_workspace())),
-        patch(_OWNED_DBWS, AsyncMock(return_value=_workspace())),
-        patch(_CRUD_OWNER, AsyncMock()),
-        patch(_CRUD_WD, return_value=tree.root),
-        patch(_CRUD_ACQUIRE_TO_CHANGE, _acquired(tree.sandbox, _workspace())),
+        _owner_route(tree),
         patch(_EXEC_CAP, 4),
         patch(_CRUD_STORAGE, return_value=False),
     ):
@@ -989,11 +942,7 @@ async def test_workspace_download_past_the_exec_limit_still_denies_an_escape(
     tree,
 ) -> None:
     with (
-        patch(_CRUD_DBWS, AsyncMock(return_value=_workspace())),
-        patch(_OWNED_DBWS, AsyncMock(return_value=_workspace())),
-        patch(_CRUD_OWNER, AsyncMock()),
-        patch(_CRUD_WD, return_value=tree.root),
-        patch(_CRUD_ACQUIRE_TO_CHANGE, _acquired(tree.sandbox, _workspace())),
+        _owner_route(tree),
         patch(_EXEC_CAP, 1),
         patch(_CRUD_STORAGE, return_value=False),
     ):
@@ -1007,13 +956,7 @@ async def test_workspace_download_past_the_exec_limit_still_denies_an_escape(
 
 @pytest.mark.asyncio
 async def test_workspace_read_denies_a_symlink_out_of_the_root(tree) -> None:
-    with (
-        patch(_CRUD_DBWS, AsyncMock(return_value=_workspace())),
-        patch(_OWNED_DBWS, AsyncMock(return_value=_workspace())),
-        patch(_CRUD_OWNER, AsyncMock()),
-        patch(_CRUD_WD, return_value=tree.root),
-        patch(_CRUD_ACQUIRE_TO_CHANGE, _acquired(tree.sandbox, _workspace())),
-    ):
+    with _owner_route(tree):
         with pytest.raises(HTTPException) as exc:
             await read_workspace_file(WS_ID, OWNER, path="work/escape/secret.txt")
     assert exc.value.status_code == 404
@@ -1024,13 +967,7 @@ async def test_workspace_read_denies_a_symlink_out_of_the_root(tree) -> None:
 async def test_workspace_download_returns_a_contained_file(tree) -> None:
     request = MagicMock()
     request.headers = {}
-    with (
-        patch(_CRUD_DBWS, AsyncMock(return_value=_workspace())),
-        patch(_OWNED_DBWS, AsyncMock(return_value=_workspace())),
-        patch(_CRUD_OWNER, AsyncMock()),
-        patch(_CRUD_WD, return_value=tree.root),
-        patch(_CRUD_ACQUIRE_TO_CHANGE, _acquired(tree.sandbox, _workspace())),
-    ):
+    with _owner_route(tree):
         response = await download_workspace_file(
             WS_ID, OWNER, request, path="work/chart.png"
         )
@@ -1103,11 +1040,7 @@ async def _ranged_download(
     if if_none_match:
         request.headers["if-none-match"] = if_none_match
     with (
-        patch(_CRUD_DBWS, AsyncMock(return_value=_workspace())),
-        patch(_OWNED_DBWS, AsyncMock(return_value=_workspace())),
-        patch(_CRUD_OWNER, AsyncMock()),
-        patch(_CRUD_WD, return_value=tree.root),
-        patch(_CRUD_ACQUIRE_TO_CHANGE, _acquired(tree.sandbox, _workspace(), events)),
+        _owner_route(tree, events),
         patch(_CRUD_VAULT, AsyncMock(return_value={"API_KEY": VAULT_SECRET})),
         patch(_CRUD_WARM, return_value=warm),
         patch(_RECHECK, AsyncMock(return_value=folder_now or _workspace())),
