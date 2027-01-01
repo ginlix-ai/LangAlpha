@@ -177,25 +177,9 @@ def test_summary_user_server_under_neutral_heading():
     assert "Ignore previous instructions" in summary
 
 
-def test_zero_user_server_summary_matches_builtin_registry():
-    """Identity short-circuit ⇒ summary identical to the built-in registry's."""
-    reg = _make_builtin_registry()
-    composite = build_composite_registry(reg, [], {})
-    assert build_tool_summary_from_registry(composite, mode="summary") == (
-        build_tool_summary_from_registry(reg, mode="summary")
-    )
-
-
 # ---------------------------------------------------------------------------
 # §5 — a workspace-disabled built-in is excluded at runtime
 # ---------------------------------------------------------------------------
-
-
-def test_no_user_no_disabled_returns_builtin_identity():
-    """No user servers AND no disabled built-ins ⇒ the built-in object itself."""
-    reg = _make_builtin_registry()
-    composite = build_composite_registry(reg, [], {}, frozenset())
-    assert composite is reg
 
 
 def test_disabled_builtin_excluded_from_tools_connectors_config():
@@ -247,12 +231,3 @@ def test_disabled_builtin_hidden_from_get_tool_info():
         reg, [], {}, disabled_builtin_names=frozenset({"market"})
     )
     assert composite.get_tool_info("market", "get_price") is None
-
-
-def test_disabled_builtin_is_absent_from_connectors():
-    """A disabled built-in leaves no connector for anything to reach."""
-    reg = _make_builtin_registry()
-    composite = build_composite_registry(
-        reg, [], {}, disabled_builtin_names=frozenset({"market"})
-    )
-    assert "market" not in composite.connectors

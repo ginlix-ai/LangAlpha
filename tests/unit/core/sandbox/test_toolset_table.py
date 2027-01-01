@@ -144,7 +144,7 @@ def test_an_image_build_fails_on_the_files_units_and_not_on_a_parts_wheel(tmp_pa
 
     assert code == 0
     assert answer["units"] == {"agent-browser": "current", "toypkg": "failed:digest"}
-    assert answer["version"] == units.version(file_table) != units.version(made)
+    assert answer["version"] == file_table.version != made.version
     assert box.converge("--strict")[0] == 1
 
 
@@ -222,7 +222,7 @@ def test_a_machine_takes_another_deployments_wheels_at_the_same_revision(tmp_pat
     code, answer = box.converge()
 
     assert code == 0 and "refused" not in answer
-    assert answer["version"] == units.version(without)
+    assert answer["version"] == without.version
     assert not Path(wheel["expose"][0]).exists()
 
     box.write(engine, wheel, revision=3)

@@ -109,8 +109,6 @@ async def test_history_is_hidden_until_the_path_or_pattern_names_it(tmp_path):
 async def test_a_wildcard_never_walks_into_the_file_mount(tmp_path, monkeypatch):
     """Every stat below the mount is a server request, so only a pattern or
     path that names a mounted folder reads it."""
-    from harness.core.sandbox import files
-
     mount = tmp_path / "mnt"
     (mount / "memory").mkdir(parents=True)
     (mount / "memory" / "notes.csv").write_text("x")
@@ -142,8 +140,6 @@ async def test_a_link_reaching_the_mount_another_way_is_still_the_mount(
 ):
     """A link to a link into the mount, or straight to the generation the
     mount link points at, costs the same requests as a link into the mount."""
-    from harness.core.sandbox import files
-
     generation = tmp_path / ".mnt" / "1"
     (generation / "memory").mkdir(parents=True)
     (generation / "memory" / "notes.csv").write_text("x")

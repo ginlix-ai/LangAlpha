@@ -9,34 +9,22 @@ from __future__ import annotations
 
 import re
 import shlex
-from unittest.mock import AsyncMock, patch
 
 import pytest
 
 from harness.agent.backends.sandbox import SandboxBackend
 from harness.agent.tools.bash import create_execute_bash_tool
 from harness.agent.tools.code_execution import create_execute_code_tool
-from harness.config.core import (
-    CoreConfig,
-    DaytonaConfig,
-    FilesystemConfig,
-    LoggingConfig,
-    MCPConfig,
-    SandboxConfig,
-    SecurityConfig,
-)
 from harness.core.sandbox import mcp_client_runtime as client
 from harness.core.sandbox._shared import ALLOWED_SERVERS_ENV, PREVIOUS_ENV_NAMES
-from harness.core.sandbox.runtime import (
-    ExecResult,
-    SandboxProvider,
-    SandboxRuntime,
-)
 from tests.unit.harness.agent.job_fakes import invoked
+from tests.unit.harness.core.sandbox.test_turn_cwd import (  # noqa: F401 - fixtures
+    runtime,
+    sandbox,
+)
 
 ENV = ALLOWED_SERVERS_ENV
 PREVIOUS = PREVIOUS_ENV_NAMES[ALLOWED_SERVERS_ENV]
-WORK_DIR = "/home/workspace"
 
 
 class TestTheClientGate:
@@ -105,49 +93,6 @@ class TestTheClientGate:
         assert ENV not in env
         assert PREVIOUS not in env
         assert env["LANGALPHA_PLACEHOLDER_KEPT"] == "1"
-
-
-async def _passthrough_runtime_call(func, *args, **kwargs):
-    for retry_kwarg in (
-        "retry_policy",
-        "allow_reconnect",
-        "retries",
-        "initial_delay_s",
-        "total_timeout",
-    ):
-        kwargs.pop(retry_kwarg, None)
-    return await func(*args, **kwargs)
-
-
-@pytest.fixture
-def runtime():
-    fake = AsyncMock(spec=SandboxRuntime)
-    fake.working_dir = WORK_DIR
-    fake.fetch_working_dir = AsyncMock(return_value=WORK_DIR)
-    fake.exec = AsyncMock(return_value=ExecResult("", "", 0))
-    fake.upload_file = AsyncMock()
-    return fake
-
-
-@pytest.fixture
-def sandbox(runtime):
-    from harness.core.sandbox.sandbox import Sandbox
-
-    config = CoreConfig(
-        sandbox=SandboxConfig(daytona=DaytonaConfig(api_key="test-key")),
-        security=SecurityConfig(),
-        mcp=MCPConfig(),
-        logging=LoggingConfig(),
-        filesystem=FilesystemConfig(),
-    )
-    with patch("harness.core.sandbox.sandbox.create_provider"):
-        box = Sandbox(config=config)
-    box.provider = AsyncMock(spec=SandboxProvider)
-    box.runtime = runtime
-    box._work_dir = WORK_DIR
-    box._runtime_call = AsyncMock(side_effect=_passthrough_runtime_call)
-    box.aread_file_text = AsyncMock(return_value="")
-    return box
 
 
 def _launch_env(runtime) -> dict[str, str]:

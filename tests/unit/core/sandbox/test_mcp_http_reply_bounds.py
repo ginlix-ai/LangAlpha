@@ -58,10 +58,6 @@ class _FakeResp:
         pass
 
 
-def _match_id() -> int:
-    return 1
-
-
 class TestByteCap:
     def test_an_oversized_sse_stream_without_a_reply_is_refused(self, monkeypatch):
         monkeypatch.setattr(m, "_REPLY_MAX_BYTES", 64)
@@ -70,13 +66,13 @@ class TestByteCap:
             lines=[f"data: {i}" for i in range(200)],  # no blank line, no id match
         )
         with pytest.raises(RuntimeError, match="reply_too_large"):
-            m._parse_http_reply(resp, _match_id(), "srv")
+            m._parse_http_reply(resp, 1, "srv")
 
     def test_an_oversized_json_body_is_refused(self, monkeypatch):
         monkeypatch.setattr(m, "_REPLY_MAX_BYTES", 64)
         resp = _FakeResp(ctype="application/json", body=b"x" * 4096)
         with pytest.raises(RuntimeError, match="reply_too_large"):
-            m._parse_http_reply(resp, _match_id(), "srv")
+            m._parse_http_reply(resp, 1, "srv")
 
     def test_a_data_line_that_never_terminates_still_trips_the_cap(
         self, monkeypatch
@@ -89,7 +85,7 @@ class TestByteCap:
         flood = ["data: spew spew " for _ in range(1000)]  # no newline, ever
         resp = _FakeResp(ctype="text/event-stream", chunks=flood)
         with pytest.raises(RuntimeError, match="reply_too_large"):
-            m._parse_http_reply(resp, _match_id(), "srv")
+            m._parse_http_reply(resp, 1, "srv")
         # ...and it tripped mid-stream, not after draining the flood.
         assert resp.served <= 64 + len("data: spew spew ")
 
@@ -190,9 +186,6 @@ class _FakeStream:
 
     def iter_bytes(self):
         yield self._body
-
-    def iter_lines(self):
-        return iter(())
 
     def raise_for_status(self):
         if self.status_code >= 400:

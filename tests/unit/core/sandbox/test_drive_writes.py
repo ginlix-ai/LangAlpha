@@ -60,14 +60,14 @@ def test_notices_go_in_bodies_under_the_servers_cap(tmp_path, monkeypatch):
     class Client:
         def notices(self, batch):
             sent.append(len(json.dumps({"notices": batch})))
-            if len(notices) == len(batch):
+            if len(notices.peek()) == len(batch):
                 stop.set()
             return {}
 
     monkeypatch.setattr(drive_notices, "SEND_EVERY_S", 0.01)
     drive_notices.deliver(notices, Client(), threading.Event(), stop, {"sent": 0, "errors": 0})
     assert len(sent) > 1 and max(sent) < 1 << 20
-    assert len(notices) == 0
+    assert notices.peek() == []
 
 
 def test_a_name_that_is_not_utf8_is_refused_before_the_server(tmp_path):

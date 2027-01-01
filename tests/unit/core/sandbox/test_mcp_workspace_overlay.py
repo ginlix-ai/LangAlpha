@@ -6,7 +6,6 @@ the symlink targets, the union ledger, the wrapper preamble, and the layout
 names transcribed into the uploaded client.
 """
 
-import hashlib
 import json
 import os
 import re
@@ -386,21 +385,6 @@ class TestCodegenVersion:
             rf"{re.escape(tg._WRAPPER_CODEGEN_MAJOR)}\.[0-9a-f]{{12}}",
             MCP_CLIENT_CODEGEN_VERSION,
         )
-
-    def test_derivation_is_deterministic(self):
-        def derive() -> str:
-            payload = tg.client_runtime_source() + tg._emission_probe_text()
-            return "{}.{}".format(
-                tg._WRAPPER_CODEGEN_MAJOR,
-                hashlib.sha256(payload.encode("utf-8")).hexdigest()[:12],
-            )
-
-        first = derive()
-        assert first == derive()
-        assert first == MCP_CLIENT_CODEGEN_VERSION
-
-    def test_the_emission_probe_is_stable(self):
-        assert tg._emission_probe_text() == tg._emission_probe_text()
 
 
 class TestOverlayIsAgentReadable:

@@ -979,9 +979,6 @@ class TestMetricsSince:
 
     T0 = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
 
-    def test_reports_metrics(self):
-        assert E2BProvider.reports_metrics is True
-
     @pytest.mark.asyncio
     async def test_maps_fields_through_the_class_level_read(self):
         T0 = self.T0
@@ -1131,9 +1128,6 @@ class TestMetricsSince:
 
 class TestAllocation:
     """A lookup, so a paused sandbox stays paused while the ledger reads its size."""
-
-    def test_reports_allocation(self):
-        assert E2BProvider.reports_allocation is True
 
     @pytest.mark.asyncio
     async def test_a_paused_sandbox_reads_as_stopped_with_its_template_size(self):

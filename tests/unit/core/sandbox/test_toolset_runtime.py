@@ -170,7 +170,7 @@ def test_a_fresh_machine_installs_every_unit_and_records_the_set(box):
     code, answer = box.converge()
 
     assert code == 0
-    target = units.version(table)
+    target = table.version
     assert answer == {
         "version": target,
         "target": target,
@@ -207,7 +207,7 @@ def test_a_unit_the_table_drops_is_taken_off_the_machine(box):
     code, answer = box.converge()
 
     assert code == 0
-    assert answer == {"version": units.version(table), "target": units.version(table), "units": {"agent-browser": "current"}}
+    assert answer == {"version": table.version, "target": table.version, "units": {"agent-browser": "current"}}
     assert not os.path.lexists(policy["expose"][0])
     assert not (box.root / "chrome-policy").exists()
     assert box.record()["exposed"] == {"agent-browser": engine["expose"]}
@@ -266,7 +266,7 @@ def test_a_dropped_unit_whose_name_cannot_be_removed_keeps_the_set_behind(box, m
     code, answer = box.converge()
 
     assert code == 0
-    assert answer["version"] == units.version(first)
+    assert answer["version"] == first.version
     assert answer["units"] == {"agent-browser": "current", "chrome-policy": "failed:retire"}
     assert box.record()["exposed"]["chrome-policy"] == policy["expose"]
 
@@ -292,7 +292,7 @@ def test_a_name_a_kept_unit_drops_that_cannot_be_removed_keeps_the_set_behind(bo
     monkeypatch.setattr(converge.os, "unlink", refuse)
     code, answer = box.converge()
 
-    assert answer["version"] == units.version(first)
+    assert answer["version"] == first.version
     assert answer["units"] == {"agent-browser": "failed:retire"}
     assert box.record()["exposed"]["agent-browser"] == [extra, *engine["expose"]]
 
@@ -480,7 +480,7 @@ def test_a_release_not_the_pinned_one_fails_and_keeps_the_old_version(box):
     code, answer = box.converge()
 
     assert code == 0
-    assert answer == {"version": first["version"], "target": units.version(table), "units": {"agent-browser": "failed:digest"}}
+    assert answer == {"version": first["version"], "target": table.version, "units": {"agent-browser": "failed:digest"}}
     assert box.versions("agent-browser") == {"current", "1.0.0"}
     assert Path(table.units[0]["expose"][0]).read_bytes() == b"engine 1.0.0"
     assert box.state() == {"revision": 1, "version": first["version"], "units": {"agent-browser": "1.0.0"}}
@@ -659,14 +659,14 @@ def test_an_image_s_engine_at_the_pinned_digest_is_adopted_where_it_is(box):
     code, answer = box.converge()
 
     assert code == 0
-    assert answer == {"version": units.version(table), "target": units.version(table), "units": {"agent-browser": "adopted"}}
+    assert answer == {"version": table.version, "target": table.version, "units": {"agent-browser": "adopted"}}
     assert not engine.is_symlink()
     assert engine.stat().st_ino == before.st_ino
     assert engine.stat().st_mtime_ns == before.st_mtime_ns
     assert not (box.root / "agent-browser").exists()
     assert box.state() == {
         "revision": 1,
-        "version": units.version(table),
+        "version": table.version,
         "units": {"agent-browser": "1.0.0"},
     }
 
@@ -969,7 +969,7 @@ def test_the_set_version_is_written_only_once_every_unit_is_current(box):
     _, answer = box.converge()
 
     assert answer["units"] == {"agent-browser": "current", "chrome-for-testing": "installed"}
-    assert answer["version"] == units.version(table) == box.state()["version"]
+    assert answer["version"] == table.version == box.state()["version"]
 
 
 def test_a_file_renamed_in_a_new_version_moves_its_names_with_current(box):
@@ -1072,7 +1072,7 @@ def test_a_release_pinned_anew_under_the_same_version_is_installed(box):
     _, answer = box.converge()
 
     assert answer["units"] == {"agent-browser": "installed"}
-    assert answer["version"] == units.version(table)
+    assert answer["version"] == table.version
     assert Path(repinned["expose"][0]).read_bytes() == b"engine 1.0.0 rebuilt"
     assert os.path.realpath(repinned["expose"][0]) != started_on
     assert Path(started_on).read_bytes() == b"engine 1.0.0"
@@ -1111,7 +1111,7 @@ def test_an_older_table_is_refused_and_a_newer_one_taken(box):
     code, answer = box.converge()
 
     assert code == 0
-    assert answer == {"version": taken["version"], "target": units.version(older), "units": {}, "refused": "older"}
+    assert answer == {"version": taken["version"], "target": older.version, "units": {}, "refused": "older"}
     assert box.current("agent-browser") == "2.0.0"
     assert box.versions("agent-browser") == {"current", "2.0.0"}
     assert box.state()["revision"] == 2
@@ -1123,7 +1123,7 @@ def test_an_older_table_is_refused_and_a_newer_one_taken(box):
     assert code == 0
     assert "refused" not in answer
     assert answer["units"] == {"agent-browser": "installed"}
-    assert answer["version"] == units.version(newer)
+    assert answer["version"] == newer.version
     assert box.state()["revision"] == 3
     assert box.status()["revision"] == 3
 
@@ -1150,12 +1150,12 @@ def test_a_record_that_lists_adopted_units_is_read_as_before(box):
     policy.chmod(0o644)
     table = box.write(unit)
     box.root.mkdir()
-    record = {"revision": 1, "version": units.version(table), "units": {"chrome-policy": units.pin(unit)}}
+    record = {"revision": 1, "version": table.version, "units": {"chrome-policy": units.pin(unit)}}
     (box.root / "state.json").write_text(json.dumps({**record, "adopted": ["chrome-policy"]}))
 
     _, answer = box.converge()
 
-    assert answer == {"version": units.version(table), "target": units.version(table), "units": {"chrome-policy": "current"}}
+    assert answer == {"version": table.version, "target": table.version, "units": {"chrome-policy": "current"}}
     assert not policy.is_symlink()
     assert box.status()["units"] == record["units"]
 
@@ -1169,7 +1169,7 @@ def test_a_root_that_cannot_be_made_fails_every_unit(box):
     assert code == 1
     assert answer == {
         "version": None,
-        "target": units.version(table),
+        "target": table.version,
         "units": {"agent-browser": "failed:root", "chrome-policy": "failed:root"},
     }
 
@@ -1268,8 +1268,8 @@ def test_the_browser_reads_the_set_version_and_a_converge_under_way(box, monkeyp
     assert protocol.toolset_seen() == protocol.Toolset(None, converging=False)
     box.converge()
     with converge._locked(str(box.root)):
-        assert protocol.toolset_seen() == protocol.Toolset(units.version(table), converging=True)
-    assert protocol.toolset_seen() == protocol.Toolset(units.version(table), converging=False)
+        assert protocol.toolset_seen() == protocol.Toolset(table.version, converging=True)
+    assert protocol.toolset_seen() == protocol.Toolset(table.version, converging=False)
 
 
 def test_the_package_runs_as_a_folder_under_isolated_python_without_site(box):
@@ -1365,12 +1365,11 @@ def test_the_set_version_follows_the_revision_the_order_and_every_unit_but_not_k
     bumped = copy.deepcopy(table.units)
     bumped[1]["version"] = "2"
 
-    assert table.version == units.version(table) == units.version(reordered)
-    assert units.version(table) != units.version(units.Table(1, bumped))
-    assert units.version(table) != units.version(units.Table(2, table.units))
-    assert units.version(table) != units.version(units.Table(1, table.units[::-1]))
-    assert len(units.version(table)) == 16
-    assert units.version() == units.version(units.load())
+    assert table.version == reordered.version
+    assert table.version != units.Table(1, bumped).version
+    assert table.version != units.Table(2, table.units).version
+    assert table.version != units.Table(1, table.units[::-1]).version
+    assert len(table.version) == 16
 
 
 #: Every table that has shipped, by revision. A change to the table takes a
@@ -1388,7 +1387,7 @@ def test_every_change_to_the_shipped_table_raises_its_revision():
     table = units.load()
 
     assert table.revision == max(_SHIPPED)
-    assert units.version(table) == _SHIPPED[table.revision], "raise the table's revision and add it to _SHIPPED"
+    assert table.version == _SHIPPED[table.revision], "raise the table's revision and add it to _SHIPPED"
 
 
 def test_the_guard_installs_before_what_it_guards():
@@ -1465,8 +1464,6 @@ def test_the_runtime_ships_beside_the_browsers():
 
 
 def test_the_browser_looks_for_the_policy_where_the_table_puts_it():
-    from harness.core.sandbox.browser_runtime import protocol
-
     (policy,) = (u for u in units.load().units if u["name"] == "chrome-policy")
     assert policy["expose"] == [protocol.CHROME_POLICY_FILE]
 

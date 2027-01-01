@@ -21,17 +21,10 @@ from harness.core.sandbox.browser_runtime.cdp import CdpError
 from harness.core.sandbox.browser_runtime.launch import Launch
 from harness.core.sandbox.browser_runtime.screen_video import ScreenSource
 from harness.core.sandbox.browser_runtime.websocket import BINARY, CLOSE, TEXT
+from tests.unit.core.sandbox.test_browser_screen import state  # noqa: F401 - fixture
 
 _ON_SCREEN = Launch("", "standard", screen=True, display=":7")
 _IN_APP = Launch("", "standard", attach="ws://127.0.0.1:1/devtools/browser/" + "k" * 43)
-
-
-@pytest.fixture
-def state(tmp_path, monkeypatch):
-    monkeypatch.setattr(protocol, "_STATE_ROOT", tmp_path)
-    directory = tmp_path / protocol.STATE_DIR
-    directory.mkdir()
-    return directory
 
 
 # -- when a browser can be watched as video ------------------------------------
@@ -1141,7 +1134,7 @@ def test_tabs_open_when_the_hub_starts_are_not_new_ones_loading(monkeypatch):
     hub, _ = _hub()
     monkeypatch.setattr(hub, "_spawn", lambda work: work.close())
     hub._event("Target.targetCreated", {"targetInfo": {"targetId": "A", "type": "page", "url": "https://a.example/"}}, None)
-    assert hub._front() is None and hub._tabs_message()["tabs"][0]["loading"] is False
+    assert hub.source.front(hub.tabs) is None and hub._tabs_message()["tabs"][0]["loading"] is False
 
 
 def test_a_new_tab_that_cannot_be_attached_is_not_shown(monkeypatch):
