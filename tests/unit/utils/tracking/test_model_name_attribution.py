@@ -117,14 +117,6 @@ class TestTrackerBillsOnTheManifestKey:
         assert record["model_name"] == "glm-5.2"
         assert record["served_model"] == "glm-5.2glm-5.2"
 
-    def test_the_aggregate_buckets_under_the_same_key(self):
-        tracker = PerCallTokenTracker()
-        for echo in ("glm-5.2", "glm-5.2glm-5.2", "glm-5.2glm-5.2glm-5.2"):
-            tracker.on_llm_end(_result(echo), run_id=uuid4())
-
-        assert list(tracker.get_aggregated_usage()) == ["glm-5.2"]
-        assert len(tracker.get_per_call_records()) == 3
-
     def test_a_failed_attempt_leaves_no_stamp_behind(self):
         """Each fallback attempt is its own run_id; a dead one must not leak its key."""
         tracker = PerCallTokenTracker()

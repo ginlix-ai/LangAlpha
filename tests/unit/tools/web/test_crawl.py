@@ -15,7 +15,6 @@ from langsmith.run_helpers import tracing_context
 from langsmith.run_trees import RunTree
 
 import src.tools.web.crawl as crawl_mod
-from src.utils.tracking.tool_usage import set_tool_tracker, start_tool_tracking
 from src.tools.web.types import (
     BAD_ARGUMENTS,
     CrawlJob,
@@ -33,11 +32,6 @@ from src.tools.web.types import (
 SITE = "https://docs.site.example"
 PAGE_A = f"{SITE}/guide/intro"
 PAGE_B = f"{SITE}/guide/setup"
-
-
-# ---------------------------------------------------------------------------
-# FirecrawlCrawlAdapter — payload mapping, pagination, error taxonomy
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
@@ -371,11 +365,6 @@ class TestFirecrawlCrawlAdapter:
         await adapter.cancel_crawl("job-123")  # must not raise
 
 
-# ---------------------------------------------------------------------------
-# Tool factory + WebCrawl / WebMap behavior (fake adapter + fake backend)
-# ---------------------------------------------------------------------------
-
-
 class FakeBackend:
     def __init__(self):
         self.files: dict = {}
@@ -472,15 +461,11 @@ class TestWebCrawlTool:
             ),
         ]
 
-    async def test_dumps_pages_and_meters_per_page(self, monkeypatch):
+    async def test_dumps_pages_and_meters_per_page(self, monkeypatch, usage_tracker):
         adapter = FakeAdapter(statuses=self._statuses())
         tools, backend = _make_tools(monkeypatch, adapter)
         web_crawl = tools[0]
-        tracker = start_tool_tracking()
-        try:
-            content, artifact = await web_crawl.coroutine(url=SITE, limit=10)
-        finally:
-            set_tool_tracker(None)
+        content, artifact = await web_crawl.coroutine(url=SITE, limit=10)
 
         # Two ok pages written under work/crawl/<host>/ plus the index.
         assert backend.files["work/crawl/docs.site.example/guide-intro.md"].endswith("intro body")
@@ -495,7 +480,7 @@ class TestWebCrawlTool:
         assert "error" in index_lines[2]
 
         # Metered per delivered page, batch by batch.
-        assert tracker.get_summary() == {"FirecrawlCrawlTool": 2}
+        assert usage_tracker.get_summary() == {"FirecrawlCrawlTool": 2}
         # Incremental skip offsets passed to the adapter.
         assert adapter.status_skips == [0, 1]
 
@@ -709,20 +694,16 @@ class TestWebCrawlTool:
             await tools[0].coroutine(url=SITE)
         assert adapter.cancelled
 
-    async def test_a_stop_while_a_batch_is_written_still_counts_it(self, monkeypatch):
+    async def test_a_stop_while_a_batch_is_written_still_counts_it(self, monkeypatch, usage_tracker):
         tools, backend = _make_tools(monkeypatch, FakeAdapter(statuses=self._statuses()))
 
         async def stopped_write(p, content):
             raise asyncio.CancelledError()
 
         backend.awrite_text = stopped_write
-        tracker = start_tool_tracking()
-        try:
-            with pytest.raises(asyncio.CancelledError):
-                await tools[0].coroutine(url=SITE)
-        finally:
-            set_tool_tracker(None)
-        assert tracker.get_summary() == {"FirecrawlCrawlTool": 1}
+        with pytest.raises(asyncio.CancelledError):
+            await tools[0].coroutine(url=SITE)
+        assert usage_tracker.get_summary() == {"FirecrawlCrawlTool": 1}
 
     async def test_repeated_poll_failures_abort_and_cancel(self, monkeypatch):
         adapter = FakeAdapter()
@@ -776,19 +757,15 @@ class TestWebCrawlTool:
 
 @pytest.mark.asyncio
 class TestWebMapTool:
-    async def test_lists_links_and_bills_flat(self, monkeypatch):
+    async def test_lists_links_and_bills_flat(self, monkeypatch, usage_tracker):
         adapter = FakeAdapter(
             links=[UrlInfo(url=PAGE_A, title="Intro"), UrlInfo(url=PAGE_B)]
         )
         tools, _ = _make_tools(monkeypatch, adapter)
         web_map = tools[1]
-        tracker = start_tool_tracking()
-        try:
-            content, artifact = await web_map.coroutine(url=SITE, query="guide")
-        finally:
-            set_tool_tracker(None)
+        content, artifact = await web_map.coroutine(url=SITE, query="guide")
 
-        assert tracker.get_summary() == {"FirecrawlMapTool": 1}
+        assert usage_tracker.get_summary() == {"FirecrawlMapTool": 1}
         assert "Discovered 2 URL(s)" in content and PAGE_A in content
         assert artifact["links"][0]["title"] == "Intro"
 
@@ -813,18 +790,14 @@ class TestWebMapTool:
         assert artifact["error"] == "rate_limited"
 
     @pytest.mark.parametrize("limit", [0, 301])
-    async def test_a_map_limit_out_of_range_is_refused_unbilled(self, monkeypatch, limit):
+    async def test_a_map_limit_out_of_range_is_refused_unbilled(self, monkeypatch, usage_tracker, limit):
         adapter = FakeAdapter(links=[UrlInfo(url=PAGE_A)])
         tools, _ = _make_tools(monkeypatch, adapter)
-        tracker = start_tool_tracking()
-        try:
-            content, _ = await tools[1].coroutine(url=SITE, limit=limit)
-        finally:
-            set_tool_tracker(None)
+        content, _ = await tools[1].coroutine(url=SITE, limit=limit)
         assert content.startswith(f"limit must be 1 to 300 links; {limit} given.")
-        assert tracker.get_summary() == {}
+        assert usage_tracker.get_summary() == {}
 
-    async def test_a_failed_map_bills_nothing(self, monkeypatch):
+    async def test_a_failed_map_bills_nothing(self, monkeypatch, usage_tracker):
         adapter = FakeAdapter()
 
         async def failing_map(req, native_params):
@@ -832,12 +805,8 @@ class TestWebMapTool:
 
         adapter.map_site = failing_map
         tools, _ = _make_tools(monkeypatch, adapter)
-        tracker = start_tool_tracking()
-        try:
-            await tools[1].coroutine(url=SITE)
-        finally:
-            set_tool_tracker(None)
-        assert tracker.get_summary() == {}
+        await tools[1].coroutine(url=SITE)
+        assert usage_tracker.get_summary() == {}
 
     async def test_a_map_that_reaches_its_limit_says_the_site_may_have_more(
         self, monkeypatch

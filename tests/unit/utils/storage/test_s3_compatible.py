@@ -49,19 +49,17 @@ def _no_key_prefix(monkeypatch):
     monkeypatch.setattr(key_prefix, "KEY_PREFIX", "")
 
 
-def test_default_timeouts_applied_to_boto3_config():
+def _client_config():
+    """The boto3 config a fresh client is built with under the current env."""
     mod = _reload_module()
     mod._reset_client_for_test()
-    captured: dict = {}
-
-    def fake_client(*_args, **kwargs):
-        captured["config"] = kwargs.get("config")
-        return object()
-
-    with patch.object(mod.boto3, "client", side_effect=fake_client):
+    with patch.object(mod.boto3, "client") as client:
         mod._get_client()
+    return client.call_args.kwargs["config"]
 
-    cfg = captured["config"]
+
+def test_default_timeouts_applied_to_boto3_config():
+    cfg = _client_config()
     assert cfg.connect_timeout == 5
     assert cfg.read_timeout == 30
 
@@ -69,18 +67,7 @@ def test_default_timeouts_applied_to_boto3_config():
 def test_env_overrides_timeouts(monkeypatch):
     monkeypatch.setenv("STORAGE_CONNECT_TIMEOUT_S", "2")
     monkeypatch.setenv("STORAGE_READ_TIMEOUT_S", "11")
-    mod = _reload_module()
-    mod._reset_client_for_test()
-    captured: dict = {}
-
-    def fake_client(*_args, **kwargs):
-        captured["config"] = kwargs.get("config")
-        return object()
-
-    with patch.object(mod.boto3, "client", side_effect=fake_client):
-        mod._get_client()
-
-    cfg = captured["config"]
+    cfg = _client_config()
     assert cfg.connect_timeout == 2
     assert cfg.read_timeout == 11
 
@@ -88,35 +75,13 @@ def test_env_overrides_timeouts(monkeypatch):
 def test_default_addressing_style_is_virtual():
     """Default addressing is virtual — most cloud S3-compatible providers need it,
     and it avoids boto3's path-style default doubling keys against the endpoint."""
-    mod = _reload_module()
-    mod._reset_client_for_test()
-    captured: dict = {}
-
-    def fake_client(*_args, **kwargs):
-        captured["config"] = kwargs.get("config")
-        return object()
-
-    with patch.object(mod.boto3, "client", side_effect=fake_client):
-        mod._get_client()
-
-    assert captured["config"].s3 == {"addressing_style": "virtual"}
+    assert _client_config().s3 == {"addressing_style": "virtual"}
 
 
 def test_addressing_style_env_override(monkeypatch):
     """STORAGE_ADDRESSING_STYLE=path is honored (e.g. MinIO / path-only backends)."""
     monkeypatch.setenv("STORAGE_ADDRESSING_STYLE", "path")
-    mod = _reload_module()
-    mod._reset_client_for_test()
-    captured: dict = {}
-
-    def fake_client(*_args, **kwargs):
-        captured["config"] = kwargs.get("config")
-        return object()
-
-    with patch.object(mod.boto3, "client", side_effect=fake_client):
-        mod._get_client()
-
-    assert captured["config"].s3 == {"addressing_style": "path"}
+    assert _client_config().s3 == {"addressing_style": "path"}
 
 
 def test_addressing_style_trims_and_rejects_invalid(monkeypatch):
@@ -124,17 +89,7 @@ def test_addressing_style_trims_and_rejects_invalid(monkeypatch):
 
     def addressing_for(value):
         monkeypatch.setenv("STORAGE_ADDRESSING_STYLE", value)
-        mod = _reload_module()
-        mod._reset_client_for_test()
-        captured: dict = {}
-
-        def fake_client(*_args, **kwargs):
-            captured["config"] = kwargs.get("config")
-            return object()
-
-        with patch.object(mod.boto3, "client", side_effect=fake_client):
-            mod._get_client()
-        return captured["config"].s3
+        return _client_config().s3
 
     assert addressing_for("  path  ") == {"addressing_style": "path"}
     assert addressing_for("bogus") == {"addressing_style": "virtual"}

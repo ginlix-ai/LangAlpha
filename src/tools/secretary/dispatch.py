@@ -632,8 +632,6 @@ async def dispatch(
             # The lost reply was a real acceptance of THIS request, of which
             # nothing more is known.
             run_id, steered, steer_id, runs_at = None, False, None, None
-        else:
-            slot.commit()
 
     # The handle is read once the reservation is let go, so the wait for a new
     # thread's handle holds no lock. The card for a pre-approved hand-off is

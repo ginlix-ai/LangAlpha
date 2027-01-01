@@ -64,9 +64,6 @@ class ContentExtractor(ABC):
     @abstractmethod
     async def extract(self, url: str) -> CrawlOutput | None: ...
 
-    async def shutdown(self) -> None:
-        await self._client.aclose()
-
 
 def register_extractor(cls: type[ContentExtractor]) -> type[ContentExtractor]:
     """Class decorator — instantiate and register an extractor."""

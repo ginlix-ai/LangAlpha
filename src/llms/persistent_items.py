@@ -16,10 +16,9 @@ call that is not persistent goes out without these items.
 from __future__ import annotations
 
 import functools
-import logging
 from typing import Any
 
-logger = logging.getLogger(__name__)
+from langchain_openai.chat_models.base import BaseChatOpenAI
 
 PERSISTENT_ITEM_TYPES = frozenset(
     {"reasoning_deadline", "current_time_reminder", "clock_call", "clock_call_output"}
@@ -41,12 +40,6 @@ def is_hosted_persistent(payload: dict) -> bool:
 
 def install() -> None:
     """Patch the request hook, once."""
-    try:
-        from langchain_openai.chat_models.base import BaseChatOpenAI
-    except Exception as e:  # noqa: BLE001 - the SDK is optional at import time
-        logger.warning(f"persistent items: langchain-openai unavailable: {e}")
-        return
-
     payload_fn = BaseChatOpenAI._get_request_payload
     if not getattr(payload_fn, "_keeps_persistent_items", False):
 

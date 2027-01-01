@@ -89,38 +89,7 @@ class TestPricingFallback:
 
         assert result is not None
         assert result["input"] == 0.80
-
-    def test_parent_pricing_returns_correct_rates(self):
-        """Verify actual pricing values when falling back to parent provider."""
-        manifest = _build_manifest(
-            models={
-                "dashscope": [
-                    {
-                        "id": "qwen-turbo",
-                        "pricing": {
-                            "input": 0.30,
-                            "output": 0.60,
-                            "pricing_type": "token",
-                        },
-                    },
-                ],
-            },
-        )
-        flat_providers = {
-            "dashscope": {"sdk": "openai", "display_name": "Dashscope"},
-            "dashscope-coding": {"sdk": "openai", "parent_provider": "dashscope"},
-        }
-        mc = _build_model_config(manifest, flat_providers)
-
-        with patch("src.llms.llm.LLM.get_model_config", return_value=mc):
-            from src.llms.pricing_utils import find_model_pricing
-
-            result = find_model_pricing("qwen-turbo", provider="dashscope-coding")
-
-        assert result is not None
-        assert result["input"] == 0.30
-        assert result["output"] == 0.60
-        assert result["pricing_type"] == "token"
+        assert result["output"] == 1.60
 
     def test_no_parent_no_pricing_falls_to_global(self):
         """Provider with no models and no real parent searches globally."""
@@ -155,6 +124,26 @@ class TestPricingFallback:
                 "nonexistent-model", provider="unknown-provider"
             )
             assert result_none is None
+
+    def test_an_exact_match_on_the_parent_beats_a_normalized_one_on_the_variant(self):
+        """And within a provider the earlier model wins, by alias or by id."""
+        manifest = _build_manifest(
+            models={
+                "z-ai-cn": [{"id": "z-model-2.0", "pricing": {"input": 9.0}}],
+                "z-ai": [
+                    {"id": "other", "alias": ["z-model-2-0"], "pricing": {"input": 1.0}},
+                    {"id": "z-model-2-0", "pricing": {"input": 2.0}},
+                ],
+            },
+        )
+        mc = _build_model_config(
+            manifest, {"z-ai": {}, "z-ai-cn": {"parent_provider": "z-ai"}}
+        )
+
+        with patch("src.llms.llm.LLM.get_model_config", return_value=mc):
+            from src.llms.pricing_utils import find_model_pricing
+
+            assert find_model_pricing("z-model-2-0", provider="z-ai-cn") == {"input": 1.0}
 
     def test_subscription_pricing_type_skips_cost_calc(self):
         """Seat-priced models meter tokens but contribute zero cost.

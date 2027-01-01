@@ -64,6 +64,7 @@ class TestFlattenProviders:
         assert entry["env_key"] == "CODEX_OAUTH_TOKEN"
         assert entry["access_type"] == "oauth"
         assert entry["use_response_api"] is True
+        assert result["openai"]["access_type"] == "api_key"
 
     def test_pattern_b_self_variant_no_parent_provider(self):
         """Pattern B: self-variant (key == group key) should NOT have parent_provider."""
@@ -172,35 +173,6 @@ class TestFlattenProviders:
         assert entry["display_name"] == "Google Gemini"
         assert "parent_provider" not in entry
 
-    def test_access_type_present_in_flattened(self):
-        """Flattened entries should preserve access_type correctly per variant."""
-        grouped = {
-            "openai": {
-                "sdk": "openai",
-                "base_url": "https://api.openai.com/v1",
-                "env_key": "OPENAI_API_KEY",
-                "access_type": "api_key",
-                "variants": {
-                    "codex-oauth": {
-                        "sdk": "openai",
-                        "base_url": "https://api.openai.com/v1/codex",
-                        "env_key": "CODEX_OAUTH_TOKEN",
-                        "access_type": "oauth",
-                    }
-                },
-            }
-        }
-
-        result = ModelConfig._flatten_providers(grouped)
-
-        # Parent entry keeps api_key access
-        assert result["openai"]["access_type"] == "api_key"
-        # Variant overrides to oauth
-        assert result["codex-oauth"]["access_type"] == "oauth"
-        # No entry should have auth_type (it's not a valid field)
-        for key, entry in result.items():
-            assert "auth_type" not in entry, f"{key} should not have auth_type"
-
     def test_post_flatten_validation_missing_sdk(self):
         """Pattern B with no self-variant and no sdk on group should raise ValueError."""
         grouped = {
@@ -248,31 +220,6 @@ class TestFlattenProviders:
             assert entry.get("requires_own_key") == "true", (
                 f"{model_name} (moonshot-coding) should have requires_own_key='true'"
             )
-
-    def test_get_display_name_prefers_own_over_parent(self):
-        """Variant with its own display_name should use it, not parent's."""
-        grouped = {
-            "parent-brand": {
-                "sdk": "openai",
-                "display_name": "Parent Brand",
-                "env_key": "PARENT_KEY",
-                "variants": {
-                    "child-variant": {
-                        "display_name": "Child Display Name",
-                        "access_type": "oauth",
-                    }
-                },
-            }
-        }
-        flat = ModelConfig._flatten_providers(grouped)
-
-        # Simulate what get_display_name does: prefer own display_name
-        child = flat["child-variant"]
-        assert child.get("display_name") == "Child Display Name"
-        assert child.get("parent_provider") == "parent-brand"
-        # The parent's display_name should NOT override the child's
-        parent = flat["parent-brand"]
-        assert parent.get("display_name") == "Parent Brand"
 
 
 class TestModelsUrl:

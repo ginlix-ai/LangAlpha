@@ -4,10 +4,11 @@ Safe wrapper for crawler operations with isolation and fault tolerance.
 Three-layer health model:
   - Blocked-host cache: hosts that returned 401/403/451. TTL 15 min, LRU 256.
     Hit → fast-fail with [blocked]. Never trips any breaker.
-  - Per-host circuit breaker: transient host-level failures (timeout, 5xx,
-    rate-limited, stealth_failed). LRU 256. Trips after N consecutive failures.
-  - Global infra breaker: cross-cutting crawler-side failures (browser crash,
-    DNS, conn refused). Trips → all hosts fail-fast until recovery.
+  - Per-host circuit breaker: transient host-level failures (timeout,
+    unreachable, rate-limited, stealth_failed). LRU 256. Trips after N
+    consecutive failures.
+  - Global infra breaker: crawler-side failures only (_INFRA_ERROR_TYPES, the
+    browser closing under a crawl). Trips → all hosts fail-fast until recovery.
 
 A failing Reuters cannot poison Wikipedia: each host has its own breaker, and
 permanent blocks bypass breakers entirely via the cache.
@@ -94,8 +95,8 @@ class SafeCrawlerWrapper:
 
     Per-host breaker isolates one bad host from the rest. Blocked-host cache
     fast-fails permanent rejections in <1ms without touching any breaker.
-    Global infra breaker only trips on cross-cutting failures (browser crash,
-    DNS resolver down) — never on host-specific issues.
+    Global infra breaker only trips when our own browser fails, never on a
+    host that is down or does not resolve.
     """
 
     def __init__(
@@ -155,14 +156,12 @@ class SafeCrawlerWrapper:
                     http_concurrency=self._http_concurrency,
                     browser_concurrency=self._browser_concurrency,
                 )
-            elif self._backend == "router":
+            else:
                 from .content_router import ContentRouter
                 self._crawler = ContentRouter(
                     http_concurrency=self._http_concurrency,
                     browser_concurrency=self._browser_concurrency,
                 )
-            else:
-                raise ValueError(f"Unknown crawler backend: {self._backend}")
         return self._crawler
 
     # ------------------------------------------------------------------ #
@@ -532,7 +531,6 @@ class SafeCrawlerWrapper:
 
 # Global singleton instance
 _safe_wrapper: Optional[SafeCrawlerWrapper] = None
-_wrapper_lock = asyncio.Lock()
 
 
 def _build_configured_wrapper() -> SafeCrawlerWrapper:
@@ -566,17 +564,7 @@ def _build_configured_wrapper() -> SafeCrawlerWrapper:
 
 async def get_safe_crawler() -> SafeCrawlerWrapper:
     """Get or create safe crawler wrapper singleton."""
-    global _safe_wrapper
-
-    if _safe_wrapper is not None:
-        return _safe_wrapper
-
-    async with _wrapper_lock:
-        if _safe_wrapper is not None:
-            return _safe_wrapper
-
-        _safe_wrapper = _build_configured_wrapper()
-        return _safe_wrapper
+    return get_safe_crawler_sync()
 
 
 def get_safe_crawler_sync() -> SafeCrawlerWrapper:

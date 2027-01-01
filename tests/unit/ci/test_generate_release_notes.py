@@ -198,22 +198,6 @@ class TestFormatNotes:
         assert "Full Changelog" not in result
 
 
-class TestOutputFile:
-    """Test file output mode."""
-
-    def test_output_to_file(self, tmp_path):
-        """format_notes output can be written to a file."""
-        parsed = {
-            "New Features": [
-                {"scope": None, "message": "a", "sha": "1234567"}
-            ]
-        }
-        content = format_notes(parsed)
-        out_file = tmp_path / "notes.md"
-        out_file.write_text(content)
-        assert out_file.read_text() == content
-
-
 class TestExtractNewContributors:
     """Test parsing of GitHub generate-notes bodies."""
 

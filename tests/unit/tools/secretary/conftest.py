@@ -1,11 +1,13 @@
 """Fixtures and fakes shared by the secretary tool suite.
 
-The fakes below, imported via ``from .conftest import ...``, stand in for the
-background dispatch POST.
+The names below are imported via ``from .conftest import ...``: a hand-off's
+tool call and its decoded answer, and fakes that stand in for the background
+dispatch POST.
 """
 
 from __future__ import annotations
 
+import json
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -22,6 +24,22 @@ def _no_committed_texts():
         AsyncMock(return_value=CommittedTexts({}, frozenset())),
     ):
         yield
+
+
+def hand_off_call(args: dict, call_id: str = "call_test") -> dict:
+    """Build a ToolCall-shaped dict so ``ainvoke`` injects ``tool_call_id``."""
+    # ``state`` is what the graph injects; nothing here was approved in advance.
+    return {
+        "name": "delegate_to_analyst",
+        "args": {**args, "state": {}},
+        "id": call_id,
+        "type": "tool_call",
+    }
+
+
+def hand_off_payload(result) -> dict:
+    """Decode the JSON body of the ToolMessage carried by the Command."""
+    return json.loads(result.update["messages"][0].content)
 
 
 class FakeResp:

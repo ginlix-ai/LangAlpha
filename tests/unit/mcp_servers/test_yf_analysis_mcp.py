@@ -1,7 +1,7 @@
 """Tests for yf_analysis_mcp_server — standard envelope + machine error codes."""
 
 from datetime import datetime
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, PropertyMock, patch
 
 import pandas as pd
 import pytest
@@ -45,8 +45,35 @@ def mock_search():
         yield mock_cls
 
 
-def _df(data, columns=None, index=None):
-    return pd.DataFrame(data, columns=columns, index=index)
+# --- Every tool that reads one Ticker attribute ---
+
+_FRAME_TOOLS = [
+    (get_analyst_recommendations, "recommendations"),
+    (get_institutional_holders, "institutional_holders"),
+    (get_mutualfund_holders, "mutualfund_holders"),
+    (get_insider_transactions, "insider_transactions"),
+    (get_insider_roster, "insider_roster_holders"),
+    (get_upgrades_downgrades, "upgrades_downgrades"),
+    (get_earnings_history, "earnings_history"),
+    (get_earnings_estimates, "earnings_estimate"),
+    (get_revenue_estimates, "revenue_estimate"),
+    (get_growth_estimates, "growth_estimates"),
+    (get_major_holders, "major_holders"),
+]
+
+
+@pytest.mark.parametrize("tool, attribute", _FRAME_TOOLS)
+def test_an_empty_frame_is_no_rows(mock_ticker, tool, attribute):
+    setattr(mock_ticker, attribute, pd.DataFrame())
+    assert_ok_envelope(tool("AAPL"), count=0)
+
+
+@pytest.mark.parametrize(
+    "tool, attribute", [*_FRAME_TOOLS, (get_analyst_price_targets, "analyst_price_targets")]
+)
+def test_a_raising_attribute_is_an_upstream_error(mock_ticker, tool, attribute):
+    setattr(type(mock_ticker), attribute, PropertyMock(side_effect=Exception("API error")))
+    assert_error(tool("AAPL"), "upstream_error", symbol="AAPL")
 
 
 # --- get_analyst_recommendations ---
@@ -54,7 +81,7 @@ def _df(data, columns=None, index=None):
 
 class TestGetAnalystRecommendations:
     def test_success(self, mock_ticker):
-        mock_ticker.recommendations = _df(
+        mock_ticker.recommendations = pd.DataFrame(
             [["2024-01-15", "Firm A", "Buy", "Hold", "upgrade"]],
             columns=["Date", "Firm", "To Grade", "From Grade", "Action"],
         )
@@ -62,22 +89,10 @@ class TestGetAnalystRecommendations:
         assert_ok_envelope(result, source="yfinance", symbol="AAPL", count=1)
         assert result["data"][0]["firm"] == "Firm A"
 
-    def test_empty(self, mock_ticker):
-        mock_ticker.recommendations = pd.DataFrame()
-        result = get_analyst_recommendations("AAPL")
-        assert_ok_envelope(result, count=0)
-
     def test_none(self, mock_ticker):
         mock_ticker.recommendations = None
         result = get_analyst_recommendations("AAPL")
         assert_ok_envelope(result, count=0)
-
-    def test_exception(self, mock_ticker):
-        type(mock_ticker).recommendations = property(
-            lambda self: (_ for _ in ()).throw(Exception("API error"))
-        )
-        result = get_analyst_recommendations("AAPL")
-        assert_error(result, "upstream_error", symbol="AAPL")
 
 
 # --- get_sustainability_data ---
@@ -94,7 +109,7 @@ def test_retired_esg_is_explicit_without_calling_yahoo():
 
 class TestGetInstitutionalHolders:
     def test_success(self, mock_ticker):
-        mock_ticker.institutional_holders = _df(
+        mock_ticker.institutional_holders = pd.DataFrame(
             [[datetime(2024, 3, 31), "Vanguard", 1200000, 250000000, 0.07]],
             columns=["Date Reported", "Holder", "Shares", "Value", "pctHeld"],
         )
@@ -103,25 +118,13 @@ class TestGetInstitutionalHolders:
         assert result["data"][0]["holder"] == "Vanguard"
         assert result["data"][0]["shares"] == 1200000
 
-    def test_empty(self, mock_ticker):
-        mock_ticker.institutional_holders = pd.DataFrame()
-        result = get_institutional_holders("AAPL")
-        assert_ok_envelope(result, count=0)
-
-    def test_exception(self, mock_ticker):
-        type(mock_ticker).institutional_holders = property(
-            lambda self: (_ for _ in ()).throw(Exception("fail"))
-        )
-        result = get_institutional_holders("AAPL")
-        assert_error(result, "upstream_error")
-
 
 # --- get_mutualfund_holders ---
 
 
 class TestGetMutualfundHolders:
     def test_success(self, mock_ticker):
-        mock_ticker.mutualfund_holders = _df(
+        mock_ticker.mutualfund_holders = pd.DataFrame(
             [[datetime(2024, 3, 31), "Fidelity Fund", 500000, 100000000, 0.03]],
             columns=["Date Reported", "Holder", "Shares", "Value", "pctHeld"],
         )
@@ -129,25 +132,13 @@ class TestGetMutualfundHolders:
         assert_ok_envelope(result, symbol="AAPL")
         assert result["data"][0]["holder"] == "Fidelity Fund"
 
-    def test_empty(self, mock_ticker):
-        mock_ticker.mutualfund_holders = pd.DataFrame()
-        result = get_mutualfund_holders("AAPL")
-        assert_ok_envelope(result, count=0)
-
-    def test_exception(self, mock_ticker):
-        type(mock_ticker).mutualfund_holders = property(
-            lambda self: (_ for _ in ()).throw(Exception("fail"))
-        )
-        result = get_mutualfund_holders("AAPL")
-        assert_error(result, "upstream_error")
-
 
 # --- get_insider_transactions ---
 
 
 class TestGetInsiderTransactions:
     def test_success(self, mock_ticker):
-        mock_ticker.insider_transactions = _df(
+        mock_ticker.insider_transactions = pd.DataFrame(
             [[
                 "2024-01-10",
                 "John Doe",
@@ -169,25 +160,13 @@ class TestGetInsiderTransactions:
         assert result["data"][0]["insider"] == "John Doe"
         assert result["data"][0]["transaction"] == "Sale"
 
-    def test_empty(self, mock_ticker):
-        mock_ticker.insider_transactions = pd.DataFrame()
-        result = get_insider_transactions("AAPL")
-        assert_ok_envelope(result, count=0)
-
-    def test_exception(self, mock_ticker):
-        type(mock_ticker).insider_transactions = property(
-            lambda self: (_ for _ in ()).throw(Exception("fail"))
-        )
-        result = get_insider_transactions("AAPL")
-        assert_error(result, "upstream_error")
-
 
 # --- get_insider_roster ---
 
 
 class TestGetInsiderRoster:
     def test_success(self, mock_ticker):
-        mock_ticker.insider_roster_holders = _df(
+        mock_ticker.insider_roster_holders = pd.DataFrame(
             [[
                 "Jane Smith",
                 "CFO",
@@ -210,18 +189,6 @@ class TestGetInsiderRoster:
         assert_ok_envelope(result, symbol="AAPL")
         assert result["data"][0]["name"] == "Jane Smith"
         assert result["data"][0]["position"] == "CFO"
-
-    def test_empty(self, mock_ticker):
-        mock_ticker.insider_roster_holders = pd.DataFrame()
-        result = get_insider_roster("AAPL")
-        assert_ok_envelope(result, count=0)
-
-    def test_exception(self, mock_ticker):
-        type(mock_ticker).insider_roster_holders = property(
-            lambda self: (_ for _ in ()).throw(Exception("fail"))
-        )
-        result = get_insider_roster("AAPL")
-        assert_error(result, "upstream_error")
 
 
 # --- get_news ---
@@ -382,20 +349,13 @@ class TestGetAnalystPriceTargets:
         result = get_analyst_price_targets("AAPL")
         assert result["data"] == {}
 
-    def test_exception(self, mock_ticker):
-        type(mock_ticker).analyst_price_targets = property(
-            lambda self: (_ for _ in ()).throw(Exception("fail"))
-        )
-        result = get_analyst_price_targets("AAPL")
-        assert_error(result, "upstream_error")
-
 
 # --- get_upgrades_downgrades ---
 
 
 class TestGetUpgradesDowngrades:
     def test_success(self, mock_ticker):
-        mock_ticker.upgrades_downgrades = _df(
+        mock_ticker.upgrades_downgrades = pd.DataFrame(
             [["Morgan Stanley", "Overweight", "Equal-Weight", "upgrade"]],
             columns=["Firm", "ToGrade", "FromGrade", "Action"],
             index=pd.DatetimeIndex(["2024-01-20"]),
@@ -405,25 +365,13 @@ class TestGetUpgradesDowngrades:
         assert result["data"][0]["firm"] == "Morgan Stanley"
         assert result["data"][0]["to_grade"] == "Overweight"
 
-    def test_empty(self, mock_ticker):
-        mock_ticker.upgrades_downgrades = pd.DataFrame()
-        result = get_upgrades_downgrades("AAPL")
-        assert_ok_envelope(result, count=0)
-
-    def test_exception(self, mock_ticker):
-        type(mock_ticker).upgrades_downgrades = property(
-            lambda self: (_ for _ in ()).throw(Exception("fail"))
-        )
-        result = get_upgrades_downgrades("AAPL")
-        assert_error(result, "upstream_error")
-
 
 # --- get_earnings_history ---
 
 
 class TestGetEarningsHistory:
     def test_success(self, mock_ticker):
-        mock_ticker.earnings_history = _df(
+        mock_ticker.earnings_history = pd.DataFrame(
             [[1.52, 1.46, 0.06, 4.1]],
             columns=["epsEstimate", "epsActual", "epsDifference", "surprisePercent"],
             index=pd.DatetimeIndex(["2024-01-25"]),
@@ -432,25 +380,13 @@ class TestGetEarningsHistory:
         assert_ok_envelope(result, symbol="AAPL")
         assert result["data"][0]["eps_actual"] == 1.46
 
-    def test_empty(self, mock_ticker):
-        mock_ticker.earnings_history = pd.DataFrame()
-        result = get_earnings_history("AAPL")
-        assert_ok_envelope(result, count=0)
-
-    def test_exception(self, mock_ticker):
-        type(mock_ticker).earnings_history = property(
-            lambda self: (_ for _ in ()).throw(Exception("fail"))
-        )
-        result = get_earnings_history("AAPL")
-        assert_error(result, "upstream_error")
-
 
 # --- get_earnings_estimates ---
 
 
 class TestGetEarningsEstimates:
     def test_success(self, mock_ticker):
-        mock_ticker.earnings_estimate = _df(
+        mock_ticker.earnings_estimate = pd.DataFrame(
             [[1.5, 1.2, 1.8, 5]],
             columns=["avg", "low", "high", "numberOfAnalysts"],
             index=["0q"],
@@ -458,25 +394,13 @@ class TestGetEarningsEstimates:
         result = get_earnings_estimates("AAPL")
         assert_ok_envelope(result, symbol="AAPL", count=1)
 
-    def test_empty(self, mock_ticker):
-        mock_ticker.earnings_estimate = pd.DataFrame()
-        result = get_earnings_estimates("AAPL")
-        assert_ok_envelope(result, count=0)
-
-    def test_exception(self, mock_ticker):
-        type(mock_ticker).earnings_estimate = property(
-            lambda self: (_ for _ in ()).throw(Exception("fail"))
-        )
-        result = get_earnings_estimates("AAPL")
-        assert_error(result, "upstream_error")
-
 
 # --- get_revenue_estimates ---
 
 
 class TestGetRevenueEstimates:
     def test_success(self, mock_ticker):
-        mock_ticker.revenue_estimate = _df(
+        mock_ticker.revenue_estimate = pd.DataFrame(
             [[90e9, 85e9, 95e9, 30]],
             columns=["avg", "low", "high", "numberOfAnalysts"],
             index=["0q"],
@@ -484,25 +408,13 @@ class TestGetRevenueEstimates:
         result = get_revenue_estimates("AAPL")
         assert_ok_envelope(result, symbol="AAPL", count=1)
 
-    def test_empty(self, mock_ticker):
-        mock_ticker.revenue_estimate = pd.DataFrame()
-        result = get_revenue_estimates("AAPL")
-        assert_ok_envelope(result, count=0)
-
-    def test_exception(self, mock_ticker):
-        type(mock_ticker).revenue_estimate = property(
-            lambda self: (_ for _ in ()).throw(Exception("fail"))
-        )
-        result = get_revenue_estimates("AAPL")
-        assert_error(result, "upstream_error")
-
 
 # --- get_growth_estimates ---
 
 
 class TestGetGrowthEstimates:
     def test_success(self, mock_ticker):
-        mock_ticker.growth_estimates = _df(
+        mock_ticker.growth_estimates = pd.DataFrame(
             [[0.12, 0.08, 0.10, 0.09]],
             columns=["AAPL", "Industry", "Sector", "Index"],
             index=["0q"],
@@ -510,42 +422,18 @@ class TestGetGrowthEstimates:
         result = get_growth_estimates("AAPL")
         assert_ok_envelope(result, symbol="AAPL", count=1)
 
-    def test_empty(self, mock_ticker):
-        mock_ticker.growth_estimates = pd.DataFrame()
-        result = get_growth_estimates("AAPL")
-        assert_ok_envelope(result, count=0)
-
-    def test_exception(self, mock_ticker):
-        type(mock_ticker).growth_estimates = property(
-            lambda self: (_ for _ in ()).throw(Exception("fail"))
-        )
-        result = get_growth_estimates("AAPL")
-        assert_error(result, "upstream_error")
-
 
 # --- get_major_holders ---
 
 
 class TestGetMajorHolders:
     def test_success(self, mock_ticker):
-        mock_ticker.major_holders = _df(
+        mock_ticker.major_holders = pd.DataFrame(
             [["0.07%", "Insiders"], ["58.21%", "Institutions"]],
             columns=["Value", "Breakdown"],
         )
         result = get_major_holders("AAPL")
         assert_ok_envelope(result, symbol="AAPL", count=2)
-
-    def test_empty(self, mock_ticker):
-        mock_ticker.major_holders = pd.DataFrame()
-        result = get_major_holders("AAPL")
-        assert_ok_envelope(result, count=0)
-
-    def test_exception(self, mock_ticker):
-        type(mock_ticker).major_holders = property(
-            lambda self: (_ for _ in ()).throw(Exception("fail"))
-        )
-        result = get_major_holders("AAPL")
-        assert_error(result, "upstream_error")
 
 
 # --- estimate periods after a report ---
@@ -558,10 +446,10 @@ class TestEstimatePeriods:
         stock._analysis._earnings_trend = {
             None: {"trend": [{"period": p, "endDate": e} for p, e in ends.items()]}
         }
-        stock.earnings_history = _df(
+        stock.earnings_history = pd.DataFrame(
             [[2.1]], columns=["epsActual"], index=pd.DatetimeIndex([reported])
         )
-        stock.earnings_estimate = _df(
+        stock.earnings_estimate = pd.DataFrame(
             [[2.9, 1.85, 0.57], [2.15, 2.01, 0.07], [9.4, 7.46, 0.27], [10.6, 8.8, 0.2]],
             columns=["avg", "yearAgoEps", "growth"],
             index=pd.Index(["0q", "+1q", "0y", "+1y"], name="period"),
@@ -605,7 +493,7 @@ class TestEstimatePeriods:
 
 class TestMajorHoldersKey:
     def test_rows_are_keyed_breakdown(self, mock_ticker):
-        mock_ticker.major_holders = _df(
+        mock_ticker.major_holders = pd.DataFrame(
             [[0.016], [7724.0]],
             columns=["Value"],
             index=pd.Index(["insidersPercentHeld", "institutionsCount"]),
@@ -617,7 +505,7 @@ class TestMajorHoldersKey:
 
 class TestGradeDatesAreUtc:
     def test_naive_grade_times_are_marked_utc(self, mock_ticker):
-        mock_ticker.upgrades_downgrades = _df(
+        mock_ticker.upgrades_downgrades = pd.DataFrame(
             [["JP Morgan", "Overweight"]],
             columns=["Firm", "ToGrade"],
             index=pd.DatetimeIndex(["2026-11-03 18:16:44"], name="GradeDate"),

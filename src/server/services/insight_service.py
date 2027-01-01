@@ -18,7 +18,7 @@ from datetime import datetime, timedelta
 from typing import Optional
 from zoneinfo import ZoneInfo
 
-from src.config.settings import get_config, get_langsmith_metadata
+from src.config.settings import get_langsmith_metadata, get_nested_config
 from src.llms.reply_end import early_end
 from src.packs.finance.database import market_insight as insight_db
 from src.packs.finance.insight_translation import add_translations
@@ -405,7 +405,7 @@ class InsightService:
 
     async def start(self) -> None:
         """Load config and start the schedule loop."""
-        config = get_config("market_insight") or {}
+        config = get_nested_config("market_insight") or {}
         self._enabled = config.get("enabled", True)
         self._generation_timeout = config.get(
             "generation_timeout", DEFAULT_GENERATION_TIMEOUT

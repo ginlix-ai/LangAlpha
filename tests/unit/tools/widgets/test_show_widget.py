@@ -362,24 +362,16 @@ class TestDescribe:
 # _is_text_file
 # ---------------------------------------------------------------------------
 
-class TestIsTextFile:
-    def test_json_is_text(self):
-        assert _is_text_file("data.json") is True
-
-    def test_csv_is_text(self):
-        assert _is_text_file("report.csv") is True
-
-    def test_png_is_not_text(self):
-        assert _is_text_file("image.png") is False
-
-    def test_jpg_is_not_text(self):
-        assert _is_text_file("photo.jpg") is False
-
-    def test_uppercase_extension_is_text(self):
-        assert _is_text_file("DATA.JSON") is True
-
-    def test_no_extension_is_not_text(self):
-        assert _is_text_file("README") is False
+@pytest.mark.parametrize("name, is_text", [
+    ("data.json", True),
+    ("report.csv", True),
+    ("image.png", False),
+    ("photo.jpg", False),
+    ("DATA.JSON", True),
+    ("README", False),
+])
+def test_is_text_file(name, is_text):
+    assert _is_text_file(name) is is_text
 
 
 # ---------------------------------------------------------------------------

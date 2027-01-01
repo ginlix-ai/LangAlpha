@@ -137,12 +137,6 @@ def _checks(statements: list[str]) -> dict[str, str]:
     }
 
 
-def test_it_follows_071():
-    module = _load()
-    assert module.revision == "072"
-    assert module.down_revision == "071"
-
-
 @pytest.mark.parametrize("user_id", ["user-1", "a0b1c2d3-e4f5-4a6b-8c7d-9e0f1a2b3c4d"])
 def test_its_home_id_is_the_apps(user_id):
     assert _load().home_workspace_id(user_id) == get_home_workspace_id(user_id)

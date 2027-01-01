@@ -322,10 +322,6 @@ class FetchResponse:
     provider: Optional[str] = None
     attempts: List[FetchAttempt] = field(default_factory=list)
 
-    @property
-    def providers_tried(self) -> List[str]:
-        return [a.provider for a in self.attempts]
-
 
 @dataclass(frozen=True)
 class CrawlRequest:
@@ -419,50 +415,6 @@ class CrawlStatus:
     completed: int = 0
     pages: List[CrawlPage] = field(default_factory=list)
     error: Optional[WebError] = None
-
-
-@dataclass(frozen=True)
-class ResearchRequest:
-    """A provider-side deep research request.
-
-    ``output_schema`` (JSON Schema) requests structured output where the
-    provider supports it; None means a plain markdown/text report.
-    ``max_wait_seconds`` bounds the adapter's internal polling for async
-    providers — a run still incomplete at the deadline raises WebToolError.
-    """
-
-    query: str
-    output_schema: Optional[Dict[str, Any]] = None
-    max_wait_seconds: float = 600.0
-    poll_interval: float = 5.0
-
-
-@dataclass(frozen=True)
-class ResearchCitation:
-    """One source the provider's research run cited."""
-
-    url: str
-    title: Optional[str] = None
-    excerpts: tuple = ()
-    confidence: Optional[str] = None
-
-
-@dataclass
-class ResearchResult:
-    """A completed research run, normalized across providers.
-
-    ``report`` is the synthesized text (or JSON-encoded structured output
-    when an output_schema was requested). ``usage`` keeps the provider's raw
-    cost/usage telemetry verbatim for billing calibration.
-    """
-
-    provider: str
-    report: str
-    citations: List[ResearchCitation] = field(default_factory=list)
-    request_id: Optional[str] = None
-    model: Optional[str] = None
-    response_time: Optional[float] = None
-    usage: Optional[Dict[str, Any]] = None
 
 
 def billed_units(results: Iterable["FetchResult | CrawlPage"]) -> int:

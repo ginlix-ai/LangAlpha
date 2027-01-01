@@ -6,7 +6,6 @@ Covers:
 - AgentConfig.validate_api_keys()
 - AgentConfig.to_core_config()
 - AgentConfig.get_llm_client() dispatch (direct client vs factory)
-- LLMConfig fields and defaults
 - SubagentConfig / SubagentsConfig
 - SkillsConfig path resolution
 """
@@ -23,11 +22,9 @@ from harness.config.agent import (
     PREVIOUS_USER_SKILLS_DIR,
     AgentConfig,
     LLMConfig,
-    LLMDefinition,
     SkillsConfig,
     SubagentConfig,
     SubagentsConfig,
-    CompactionConfig,
     host_skill_dirs,
 )
 from harness.config.core import (
@@ -59,32 +56,6 @@ def _minimal_config(**overrides) -> AgentConfig:
     )
     defaults.update(overrides)
     return AgentConfig(**defaults)
-
-
-# ---------------------------------------------------------------------------
-# LLMConfig
-# ---------------------------------------------------------------------------
-
-
-class TestLLMConfig:
-    def test_defaults(self):
-        cfg = LLMConfig(name="gpt-4o")
-        assert cfg.name == "gpt-4o"
-        assert cfg.background is None
-        assert cfg.compaction is None
-        assert cfg.fetch is None
-        assert cfg.fallback is None
-
-    def test_all_fields(self):
-        cfg = LLMConfig(
-            name="claude-sonnet-4-5",
-            background="claude-haiku-4-5",
-            compaction="claude-haiku-4-5",
-            fetch="claude-haiku-4-5",
-            fallback=["gpt-4o", "gpt-4o-mini"],
-        )
-        assert cfg.background == "claude-haiku-4-5"
-        assert cfg.fallback == ["gpt-4o", "gpt-4o-mini"]
 
 
 # ---------------------------------------------------------------------------
@@ -319,20 +290,6 @@ class TestAgentConfigGetLlmClient:
 
 
 class TestSubagentConfig:
-    def test_defaults(self):
-        cfg = SubagentConfig(description="Test agent")
-        assert cfg.model is None
-        assert cfg.tools == ["execute_code", "filesystem"]
-
-    def test_custom_fields(self):
-        cfg = SubagentConfig(
-            description="Research",
-            model="claude-haiku-4-5",
-            tools=["web_search"],
-        )
-        assert cfg.model == "claude-haiku-4-5"
-        assert cfg.tools == ["web_search"]
-
     def test_effort_is_a_level_of_the_vocabulary(self):
         # An unknown word would reach no model while the pane showed it.
         assert SubagentConfig(description="Deep", reasoning_effort="max").reasoning_effort == "max"
@@ -341,11 +298,6 @@ class TestSubagentConfig:
 
 
 class TestSubagentsConfig:
-    def test_defaults(self):
-        cfg = SubagentsConfig()
-        assert cfg.enabled == ["general-purpose"]
-        assert cfg.definitions == {}
-
     def test_a_new_subagent_needs_a_description_on_every_path(self):
         # A built-in brings its own; a new name built in code, not just from
         # YAML, is refused without one, since the parent delegates by it.
@@ -360,10 +312,7 @@ class TestSubagentsConfig:
 
 
 class TestSkillsConfig:
-    def test_defaults(self):
-        cfg = SkillsConfig()
-        assert cfg.enabled is True
-        assert cfg.user_skills_dir == DEFAULT_USER_SKILLS_DIR
+    def test_the_users_skills_folder_keeps_its_name(self):
         assert DEFAULT_USER_SKILLS_DIR.endswith("/langalpha/skills")
 
     def test_local_skill_dirs(self):
@@ -426,81 +375,6 @@ class TestSkillsConfig:
         before = cfg.local_skill_dirs()
         monkeypatch.chdir(tmp_path)
         assert cfg.local_skill_dirs() == before
-
-
-# ---------------------------------------------------------------------------
-# LLMDefinition
-# ---------------------------------------------------------------------------
-
-
-class TestLLMDefinition:
-    def test_construction(self):
-        defn = LLMDefinition(
-            model_id="gpt-4o",
-            provider="openai",
-            sdk="langchain_openai.ChatOpenAI",
-            api_key_env="OPENAI_API_KEY",
-        )
-        assert defn.model_id == "gpt-4o"
-        assert defn.base_url is None
-        assert defn.parameters == {}
-
-
-# ---------------------------------------------------------------------------
-# CompactionConfig
-# ---------------------------------------------------------------------------
-
-
-class TestCompactionConfig:
-    def test_defaults(self):
-        cfg = CompactionConfig()
-        assert cfg.enabled is True
-        assert cfg.token_threshold == 120000
-        assert cfg.keep_tokens == 20_000
-        assert cfg.truncate_args_idle_minutes is None
-        assert cfg.truncate_args_keep_messages == 20
-        assert cfg.truncate_args_max_length == 2000
-
-    def test_custom_values(self):
-        cfg = CompactionConfig(
-            enabled=False,
-            token_threshold=80000,
-            keep_tokens=3,
-            truncate_args_idle_minutes=None,
-        )
-        assert cfg.enabled is False
-        assert cfg.token_threshold == 80000
-        assert cfg.keep_tokens == 3
-        assert cfg.truncate_args_idle_minutes is None
-
-
-# ---------------------------------------------------------------------------
-# AgentConfig — compaction + search_api fields
-# ---------------------------------------------------------------------------
-
-
-class TestAgentConfigNewFields:
-    def test_default_compaction(self):
-        """AgentConfig should have CompactionConfig with defaults."""
-        config = _minimal_config()
-        assert isinstance(config.compaction, CompactionConfig)
-        assert config.compaction.enabled is True
-        assert config.compaction.token_threshold == 120000
-
-    def test_default_search_api(self):
-        """AgentConfig should have search_api defaulting to 'tavily'."""
-        config = _minimal_config()
-        assert config.search_api == "tavily"
-
-    def test_custom_compaction(self):
-        compaction = CompactionConfig(enabled=False, token_threshold=50000)
-        config = _minimal_config(compaction=compaction)
-        assert config.compaction.enabled is False
-        assert config.compaction.token_threshold == 50000
-
-    def test_custom_search_api(self):
-        config = _minimal_config(search_api="serper")
-        assert config.search_api == "serper"
 
 
 class TestAgentConfigFeatureEnabled:

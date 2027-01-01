@@ -12,14 +12,13 @@ workspace's holder goes without such a server.
 from __future__ import annotations
 
 import functools
-import json
 import logging
 from unittest.mock import AsyncMock
 
 import pytest
 
 from harness.agent.host import Host
-from harness.config import ConfigRefused, plugins
+from harness.config import ConfigRefused
 from harness.config.core import MCPServerConfig
 from harness.config.utils import create_mcp_config
 from src.packs import Pack, PackError, ServerPart
@@ -224,28 +223,9 @@ def test_a_value_of_a_pack_that_does_not_run_is_named_as_that_packs(deploy):
         create_mcp_config(_section(_warehouse()))
 
 
-def _bundle(root, meta: dict) -> None:
-    (root / "data").mkdir(parents=True)
-    (root / "data" / "plugin.json").write_text(json.dumps({
-        "name": "data", "extensions": {"ai.langalpha": {"servers": {"warehouse": meta}}},
-    }))
-    (root / "data" / "mcp.json").write_text(json.dumps({"mcpServers": {"warehouse": {
-        "type": "streamable-http", "url": URL,
-        "headers": {"Authorization": "Bearer ${WAREHOUSE_KEY}"},
-    }}}))
-
-
-@pytest.fixture
-def bundled(monkeypatch, tmp_path):
-    root = tmp_path / "bundles"
-    monkeypatch.setattr(plugins, "BUNDLES_DIR", root)
-    monkeypatch.setattr(plugins, "bundle_folders", lambda: [root])
-    return lambda meta: _bundle(root, meta)
-
-
 def test_a_bundle_declares_them_in_its_meta(deploy, bundled):
     deploy("acme", on_disk=[_declaring()])
-    bundled({"relay": True, "identity_headers": {"X-Desk": WORD}})
+    bundled("warehouse", {"relay": True, "identity_headers": {"X-Desk": WORD}})
 
     (server,) = create_mcp_config(_section()).servers
 
@@ -272,7 +252,7 @@ def test_a_bundled_server_whose_headers_cannot_be_sent_is_left_out(
     kind = CredentialKind(sets=frozenset({"x-ledger"}), credential_for=_credential)
     pack = _declaring(credential_kinds=lambda: {"ledger_ticket": kind})
     deploy(*(["acme"] if running else []), on_disk=[pack])
-    bundled(meta)
+    bundled("warehouse", meta)
 
     with caplog.at_level(logging.INFO):
         assert create_mcp_config(_section()).servers == []

@@ -394,21 +394,6 @@ def emit_subagent_launch(
         pass
 
 
-@contextlib.contextmanager
-def safe_span(name: str, attributes: dict | None = None):
-    """``tracer.start_as_current_span`` wrapper that records exceptions and
-    sets ERROR status without re-raising responsibility on the caller. Used
-    by the simpler hook sites that don't need the chat_turn_observed plumbing.
-    """
-    with tracer.start_as_current_span(name, attributes=attributes or {}) as span:
-        try:
-            yield span
-        except Exception as exc:
-            span.record_exception(exc)
-            span.set_status(Status(StatusCode.ERROR))
-            raise
-
-
 @contextlib.asynccontextmanager
 async def safe_aspan(name: str, attributes: dict | None = None):
     """A span around an async block. ``start_as_current_span`` itself records an
@@ -433,6 +418,5 @@ __all__ = [
     "observe_replay_stream",
     "record_thread_open",
     "emit_subagent_launch",
-    "safe_span",
     "safe_aspan",
 ]

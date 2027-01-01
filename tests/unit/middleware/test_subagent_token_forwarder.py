@@ -357,7 +357,7 @@ async def test_arun_subagent_streaming_emits_error_event_on_exception(monkeypatc
     """End-to-end: when the subagent.astream raises, the per-task SSE stream
     sees an `error` event carrying the exception message + type before the
     subagent_stream_end sentinel, and the original exception propagates out
-    of _arun_subagent_streaming so the registry's outer wrapper can record it
+    of arun_subagent_streaming so the registry's outer wrapper can record it
     on task.error.
     """
     from harness.agent.middleware.background_subagent import subagent as sa
@@ -392,7 +392,7 @@ async def test_arun_subagent_streaming_emits_error_event_on_exception(monkeypatc
     runtime.state = {"messages": []}
     runtime.tool_call_id = "tc-err"
 
-    # The Task tool's "init" path awaits _arun_subagent_streaming directly
+    # The Task tool's "init" path awaits arun_subagent_streaming directly
     # rather than scheduling it as a background asyncio task, so the
     # RuntimeError propagates out of the coroutine. The contract under test
     # is that forward_error was called BEFORE the re-raise: the captured

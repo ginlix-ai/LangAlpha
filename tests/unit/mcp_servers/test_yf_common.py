@@ -13,7 +13,6 @@ import pandas as pd
 from mcp_servers._yf_common import (
     boundary,
     clean_value,
-    format_datetime,
     minor_unit,
     serialize_records,
 )
@@ -44,15 +43,6 @@ class TestCleanValue:
         # Yahoo's market status carries one, which no JSON encoder takes.
         edt = datetime.timezone(datetime.timedelta(hours=-4), "EDT")
         assert clean_value({"tz": edt}) == {"tz": "EDT"}
-
-
-class TestFormatDatetime:
-    def test_date_only_and_with_time(self):
-        assert format_datetime(pd.Timestamp("2024-01-02")) == "2024-01-02"
-        assert (
-            format_datetime(datetime.datetime(2024, 1, 2, 9, 30, 15))
-            == "2024-01-02T09:30:15"
-        )
 
 
 class TestSerializeRecords:

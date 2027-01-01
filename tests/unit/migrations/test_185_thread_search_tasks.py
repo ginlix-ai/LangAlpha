@@ -3,38 +3,21 @@ build depend on. The rows are proven in ``tests/integration/test_search_db.py``.
 
 from __future__ import annotations
 
-import importlib.util
-import re
-from pathlib import Path
-from unittest.mock import MagicMock
-
 import pytest
 
-_VERSIONS = Path(__file__).resolve().parents[3] / "migrations" / "versions"
+from tests.unit.migrations.migration_module import recorded
 
 
 @pytest.fixture
 def migration(monkeypatch):
-    spec = importlib.util.spec_from_file_location(
-        "migration_185", _VERSIONS / "185_thread_search_tasks.py"
-    )
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    events: list[str] = []
-    op = MagicMock()
-    op.execute.side_effect = lambda sql: events.append(re.sub(r"\s+", " ", str(sql)).strip())
-    op.get_context().autocommit_block().__enter__.side_effect = lambda: events.append("AUTOCOMMIT")
-    monkeypatch.setattr(module, "op", op)
+    module, events = recorded(monkeypatch, "185_thread_search_tasks.py")
+    autocommit = module.op.get_context().autocommit_block()
+    autocommit.__enter__.side_effect = lambda: events.append("AUTOCOMMIT")
     return module, events
 
 
 def _first(events: list[str], start: str) -> int:
     return next(i for i, e in enumerate(events) if e.startswith(start))
-
-
-def test_it_follows_184(migration):
-    module, _events = migration
-    assert (module.revision, module.down_revision) == ("185", "184")
 
 
 def test_the_index_on_the_run_ledger_is_built_online_and_never_adopted(migration):

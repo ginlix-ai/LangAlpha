@@ -48,11 +48,6 @@ def _alter(events: list[str]) -> int:
     return next(i for i, e in enumerate(events) if "ADD CONSTRAINT" in e)
 
 
-def test_it_follows_135_in_a_linear_chain(migration):
-    module, _events = migration
-    assert (module.revision, module.down_revision) == ("136", "135")
-
-
 @pytest.mark.parametrize("step", ["upgrade", "downgrade"])
 def test_the_check_is_validated_outside_the_lock_that_adds_it(migration, step):
     module, events = migration

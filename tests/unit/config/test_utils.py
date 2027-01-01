@@ -78,15 +78,8 @@ _REQUIRED = {
 
 class TestCreateDaytonaConfig:
     def test_creates_config(self):
-        data = {
-            "base_url": "https://test.daytona.io/api",
-            "auto_stop_interval": 1800,
-            "auto_archive_interval": 43200,
-            "auto_delete_interval": 302400,
-            "python_version": "3.11",
-        }
         with patch.dict(os.environ, {"DAYTONA_API_KEY": "test-key"}):
-            cfg = DaytonaConfig.from_section(data)
+            cfg = DaytonaConfig.from_section(dict(_REQUIRED))
         assert cfg.base_url == "https://test.daytona.io/api"
         assert cfg.api_key == "test-key"
         assert cfg.python_version == "3.11"
@@ -95,11 +88,7 @@ class TestCreateDaytonaConfig:
     def test_forwards_tier_fields_when_present(self):
         """default_tier / resource_tiers from yaml reach the config object."""
         data = {
-            "base_url": "https://test.daytona.io/api",
-            "auto_stop_interval": 1800,
-            "auto_archive_interval": 43200,
-            "auto_delete_interval": 302400,
-            "python_version": "3.11",
+            **_REQUIRED,
             "default_tier": "performance",
             "resource_tiers": {
                 "standard": {"cpu": 1, "memory": 1, "disk": 3},
@@ -127,11 +116,7 @@ class TestCreateDaytonaConfig:
     def test_a_tier_above_the_ceiling_is_refused(self):
         """A size Daytona cannot build fails the load rather than shrinking."""
         data = {
-            "base_url": "https://test.daytona.io/api",
-            "auto_stop_interval": 1800,
-            "auto_archive_interval": 43200,
-            "auto_delete_interval": 302400,
-            "python_version": "3.11",
+            **_REQUIRED,
             "resource_tiers": {
                 "standard": {"cpu": 1, "memory": 1, "disk": 3},
                 "huge": {"cpu": 4, "memory": 8, "disk": 20},
@@ -143,52 +128,27 @@ class TestCreateDaytonaConfig:
 
     def test_tier_fields_default_when_absent(self):
         """No tier keys in yaml → the DaytonaConfig defaults apply untouched."""
-        data = {
-            "base_url": "https://test.daytona.io/api",
-            "auto_stop_interval": 1800,
-            "auto_archive_interval": 43200,
-            "auto_delete_interval": 302400,
-            "python_version": "3.11",
-        }
         with patch.dict(os.environ, {"DAYTONA_API_KEY": "test-key"}):
-            cfg = DaytonaConfig.from_section(data)
+            cfg = DaytonaConfig.from_section(dict(_REQUIRED))
         assert cfg.default_tier == "standard"
         assert set(cfg.resource_tiers) == {"standard", "performance", "max"}
 
     def test_missing_env_key_defaults_empty(self):
         """If DAYTONA_API_KEY is not set, api_key defaults to empty string."""
-        data = {
-            "base_url": "https://test.io/api",
-            "auto_stop_interval": 3600,
-            "auto_archive_interval": 86400,
-            "auto_delete_interval": 604800,
-            "python_version": "3.12",
-        }
         with patch.dict(os.environ, {}, clear=True):
             os.environ.pop("DAYTONA_API_KEY", None)
-            cfg = DaytonaConfig.from_section(data)
+            cfg = DaytonaConfig.from_section(dict(_REQUIRED))
         assert cfg.api_key == ""
 
     def test_snapshot_defaults(self):
-        data = {
-            "base_url": "https://test.io/api",
-            "auto_stop_interval": 3600,
-            "auto_archive_interval": 86400,
-            "auto_delete_interval": 604800,
-            "python_version": "3.12",
-        }
-        cfg = DaytonaConfig.from_section(data)
+        cfg = DaytonaConfig.from_section(dict(_REQUIRED))
         assert cfg.snapshot_enabled is True
         assert cfg.snapshot_name is None
         assert cfg.snapshot_auto_create is True
 
     def test_snapshot_custom(self):
         data = {
-            "base_url": "https://test.io/api",
-            "auto_stop_interval": 3600,
-            "auto_archive_interval": 86400,
-            "auto_delete_interval": 604800,
-            "python_version": "3.12",
+            **_REQUIRED,
             "snapshot_enabled": False,
             "snapshot_name": "my-snapshot",
             "snapshot_auto_create": False,
@@ -268,8 +228,8 @@ class TestCreateFilesystemConfig:
         assert cfg.enable_path_validation is False
 
     def test_defaults(self):
-        data = {}  # everything derived from working_directory default
-        cfg = create_filesystem_config(data)
+        cfg = create_filesystem_config({})  # everything derived from working_directory
+        assert cfg.working_directory == "/home/workspace"
         assert cfg.allowed_directories == ["/home/workspace", "/tmp"]
         assert cfg.denied_directories == ["/home/workspace/_internal"]
         assert cfg.enable_path_validation is True
@@ -282,9 +242,3 @@ class TestCreateFilesystemConfig:
         }
         cfg = create_filesystem_config(data)
         assert cfg.working_directory == "/custom/workdir"
-
-    def test_empty_data_uses_defaults(self):
-        """Empty data should derive all values from working_directory default."""
-        cfg = create_filesystem_config({})
-        assert cfg.working_directory == "/home/workspace"
-        assert "/home/workspace" in cfg.allowed_directories

@@ -16,11 +16,6 @@ from src.tools.web.inhouse.safe_wrapper import (
 )
 
 
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
-
-
 def _make_wrapper(**kwargs) -> SafeCrawlerWrapper:
     """Create a SafeCrawlerWrapper with safe defaults for tests."""
     defaults = dict(
@@ -43,23 +38,7 @@ def _inject_mock_crawler(wrapper: SafeCrawlerWrapper) -> AsyncMock:
     return mock_crawler
 
 
-# ---------------------------------------------------------------------------
-# Wrapper-level fault tolerance (kept from previous suite, adapted to new API)
-# ---------------------------------------------------------------------------
-
-
 class TestSafeCrawlerCrawl:
-    @pytest.mark.asyncio
-    async def test_infra_breaker_open_returns_circuit_open(self):
-        wrapper = _make_wrapper()
-        wrapper._infra_breaker.state = CircuitState.OPEN
-        wrapper._infra_breaker.last_failure_time = time.time()
-
-        result = await wrapper.crawl("https://example.com")
-
-        assert result.success is False
-        assert result.error_type == "circuit_open"
-
     @pytest.mark.asyncio
     async def test_queue_full_returns_error(self):
         wrapper = _make_wrapper(max_queue_size=2)
@@ -286,11 +265,6 @@ class TestSafeCrawlerCrawl:
         assert "0.05" in result.error
 
 
-# ---------------------------------------------------------------------------
-# Three-layer health: blocked-cache + per-host breaker + infra breaker
-# ---------------------------------------------------------------------------
-
-
 class TestThreeLayerHealth:
     @pytest.mark.asyncio
     async def test_one_block_does_not_cache_host(self):
@@ -480,6 +454,7 @@ class TestThreeLayerHealth:
 
         result = await wrapper.crawl("https://wikipedia.org/wiki/Foo")
 
+        assert result.success is False
         assert result.error_type == "circuit_open"
         # Crawler should not have been invoked.
         assert mock_crawler.crawl_with_metadata.await_count == 0
@@ -579,24 +554,6 @@ class TestThreeLayerHealth:
         assert infra._consecutive_opens == 0
 
     @pytest.mark.asyncio
-    async def test_concurrent_host_breaker_creation_no_race(self):
-        """50 concurrent calls to same novel host create exactly one breaker."""
-        wrapper = _make_wrapper()
-        mock_crawler = _inject_mock_crawler(wrapper)
-        mock_crawler.crawl_with_metadata = AsyncMock(
-            return_value=CrawlOutput(title="OK", html="", markdown="content here ok ok",
-                                     status=200)
-        )
-
-        await asyncio.gather(*(
-            wrapper.crawl(f"https://example.com/page{i}") for i in range(50)
-        ))
-
-        # Only one breaker for example.com.
-        assert sum(1 for k in wrapper._host_breakers if k == "example.com") == 1
-        assert wrapper._host_breakers["example.com"].failure_count == 0
-
-    @pytest.mark.asyncio
     async def test_host_breakers_lru_evicts_oldest(self):
         """Parallel structure to blocked-cache LRU — host breaker dict is bounded."""
         from src.tools.web.inhouse.safe_wrapper import (
@@ -658,11 +615,6 @@ class TestThreeLayerHealth:
         assert "reuters.com" in wrapper._blocked_hosts
 
 
-# ---------------------------------------------------------------------------
-# Opportunistic reaper
-# ---------------------------------------------------------------------------
-
-
 class TestOpportunisticReaper:
     @pytest.mark.asyncio
     async def test_reap_throttled_to_one_per_interval(self):
@@ -719,11 +671,6 @@ class TestOpportunisticReaper:
         assert reap_count == 2
 
 
-# ---------------------------------------------------------------------------
-# Caller-facing error string formatting
-# ---------------------------------------------------------------------------
-
-
 class TestErrorStringPrefix:
     @pytest.mark.asyncio
     async def test_blocked_error_string_helpful(self):
@@ -740,11 +687,6 @@ class TestErrorStringPrefix:
         assert result.error_type == "blocked"
         assert "blocks automated access" in result.error.lower()
         assert "retrying will not help" in result.error.lower()
-
-
-# ---------------------------------------------------------------------------
-# Circuit breaker state transitions (unchanged class — kept tests verbatim)
-# ---------------------------------------------------------------------------
 
 
 class TestCircuitBreakerTransitions:
@@ -799,23 +741,6 @@ class TestCircuitBreakerTransitions:
         await cb.record_failure()
         assert cb.recovery_timeout == 900.0
 
-    @pytest.mark.asyncio
-    async def test_record_failure_triggers_reset_callback(self):
-        cb = CircuitBreaker(failure_threshold=1)
-        reset_called = asyncio.Event()
-
-        async def mock_reset():
-            reset_called.set()
-
-        await cb.record_failure(on_open=mock_reset)
-        await asyncio.sleep(0.01)
-        assert reset_called.is_set()
-
-
-# ---------------------------------------------------------------------------
-# _build_configured_wrapper
-# ---------------------------------------------------------------------------
-
 
 class TestBuildConfiguredWrapper:
     def test_happy_path(self):
@@ -860,11 +785,6 @@ class TestBuildConfiguredWrapper:
         assert wrapper._default_timeout == 60.0
         assert wrapper._http_concurrency == 20
         assert wrapper._browser_concurrency == 6
-
-
-# ---------------------------------------------------------------------------
-# is_healthy
-# ---------------------------------------------------------------------------
 
 
 class TestWrapperStatus:

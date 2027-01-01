@@ -56,7 +56,8 @@ from src.server.models.chart_layer import (
     point_text,
     layer_number as _num,
 )
-from src.tools.chart_annotation.stream import emit, get_writer
+from src.tools.chart_annotation.stream import emit
+from src.utils.stream_writer import current_stream_writer
 
 logger = logging.getLogger(__name__)
 
@@ -142,7 +143,7 @@ class Staged:
 
     def emit(self) -> None:
         """Stream the stored layers; only ever after their write commits."""
-        writer = get_writer()
+        writer = current_stream_writer()
         for (ref, body), whole in zip(self.bodies, self.streamed, strict=True):
             emit(
                 writer,

@@ -152,19 +152,6 @@ def test_every_workspace_carries_the_id_the_model_acts_on():
     assert "- Macro (last active 2026-10-05, workspace_id `ws-macro`)" in lines
 
 
-def test_a_workspace_on_another_computer_names_its_folder():
-    """Its folder sits at that computer's root, which the agent reaches by
-    naming the computer."""
-    text = _render(
-        workspaces=[{**WORKSPACES[0], "computer_id": "computer-other"}],
-        workspace_total=1,
-    )
-    assert text.splitlines()[1] == (
-        "- Semis: Chip makers (last active 2026-10-05, folder `semis`, "
-        "workspace_id `ws-semis`)"
-    )
-
-
 def test_with_two_computers_every_workspace_names_its_computer():
     """A user with one computer reads no computer at all (the tests above);
     with two, each line says which, beside its folder there."""

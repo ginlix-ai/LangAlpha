@@ -12,71 +12,55 @@ from __future__ import annotations
 from src.llms.llm import LLM
 
 
-def _build_codex_llm(default_headers: dict | None = None) -> LLM:
+def _build_llm(
+    sdk: str,
+    model: str,
+    default_headers: dict | None,
+    parameters: dict | None = None,
+    *,
+    access_type: str = "platform",
+    use_response_api: bool = False,
+) -> LLM:
     llm = LLM.__new__(LLM)
-    llm.sdk = "codex"
-    llm.provider = "test-codex"
-    llm.provider_info = {"access_type": "oauth"}
+    llm.sdk = sdk
+    llm.provider = f"test-{sdk}"
+    llm.provider_info = {"access_type": access_type}
     llm.env_key = None
     llm.base_url = None
     llm.default_headers = default_headers
-    llm.use_response_api = True
+    llm.use_response_api = use_response_api
     llm.use_previous_response_id = False
-    llm.parameters = {}
+    llm.parameters = dict(parameters or {})
     llm.extra_body = {}
     llm.profile_overrides = {}
-    llm.model = "gpt-5.6-luna"
+    llm.model = model
     llm.custom_model_name = llm.model
     llm.resolved_reasoning_effort = None
     llm.api_key_override = "dummy-token"
     llm.prompt_cache_key_enabled = False
     return llm
+
+
+def _build_codex_llm(default_headers: dict | None = None) -> LLM:
+    return _build_llm(
+        "codex",
+        "gpt-5.6-luna",
+        default_headers,
+        access_type="oauth",
+        use_response_api=True,
+    )
 
 
 def _build_openai_llm(
     default_headers: dict | None = None, parameters: dict | None = None
 ) -> LLM:
-    llm = LLM.__new__(LLM)
-    llm.sdk = "openai"
-    llm.provider = "test-openai"
-    llm.provider_info = {"access_type": "platform"}
-    llm.env_key = None
-    llm.base_url = None
-    llm.default_headers = default_headers
-    llm.use_response_api = False
-    llm.use_previous_response_id = False
-    llm.parameters = dict(parameters or {})
-    llm.extra_body = {}
-    llm.profile_overrides = {}
-    llm.model = "gpt-4o-mini"
-    llm.custom_model_name = llm.model
-    llm.resolved_reasoning_effort = None
-    llm.api_key_override = "dummy-token"
-    llm.prompt_cache_key_enabled = False
-    return llm
+    return _build_llm("openai", "gpt-4o-mini", default_headers, parameters)
 
 
 def _build_anthropic_llm(
     default_headers: dict | None = None, parameters: dict | None = None
 ) -> LLM:
-    llm = LLM.__new__(LLM)
-    llm.sdk = "anthropic"
-    llm.provider = "test-anthropic"
-    llm.provider_info = {"access_type": "platform"}
-    llm.env_key = None
-    llm.base_url = None
-    llm.default_headers = default_headers
-    llm.use_response_api = False
-    llm.use_previous_response_id = False
-    llm.parameters = dict(parameters or {})
-    llm.extra_body = {}
-    llm.profile_overrides = {}
-    llm.model = "claude-test-model"
-    llm.custom_model_name = llm.model
-    llm.resolved_reasoning_effort = None
-    llm.api_key_override = "dummy-token"
-    llm.prompt_cache_key_enabled = False
-    return llm
+    return _build_llm("anthropic", "claude-test-model", default_headers, parameters)
 
 
 def test_first_party_headers_always_present():
@@ -208,11 +192,6 @@ class TestParametersDefaultHeadersMerge:
         client = llm.get_llm()
         assert client.default_headers["X-Provider"] == "p"
         assert client.default_headers["X-Param"] == "q"
-
-    def test_openai_provider_headers_land_on_client(self):
-        llm = _build_openai_llm(default_headers={"X-Provider": "p"})
-        client = llm.get_llm()
-        assert client.default_headers["X-Provider"] == "p"
 
     def test_openai_no_headers_leaves_default_headers_unset(self):
         client = _build_openai_llm().get_llm()

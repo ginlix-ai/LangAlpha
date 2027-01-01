@@ -15,7 +15,8 @@ from src.packs.finance.database.chart_annotation import clear_chart, list_layers
 from src.server.models.chart_layer import ChartRef
 from src.tools.chart_annotation.layers import layer_counts
 from src.tools.chart_annotation.schemas import ChartLayerAction, ManageChartLayersArgs, Timeframe
-from src.tools.chart_annotation.stream import emit, get_writer
+from src.tools.chart_annotation.stream import emit
+from src.utils.stream_writer import current_stream_writer
 
 logger = logging.getLogger(__name__)
 
@@ -95,7 +96,7 @@ async def manage_chart_layers(
                 logger.exception("[chart_layers] remove failed")
                 return _persistence_error("remove layers")
             emit(
-                get_writer(),
+                current_stream_writer(),
                 artifact_type="chart_layer",
                 artifact_id=f"remove:{chart.chart_id}:{','.join(ids)}",
                 payload=chart.event("remove", ids=ids),
@@ -113,7 +114,7 @@ async def manage_chart_layers(
                 logger.exception("[chart_layers] clear failed")
                 return _persistence_error("clear the chart")
             emit(
-                get_writer(),
+                current_stream_writer(),
                 artifact_type="chart_layer",
                 artifact_id=f"clear:{chart.chart_id}",
                 payload=chart.event("clear"),

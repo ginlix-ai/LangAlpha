@@ -43,11 +43,6 @@ def migration(monkeypatch):
     return module, events
 
 
-def test_it_follows_178(migration):
-    module, _events = migration
-    assert (module.revision, module.down_revision) == ("179", "178")
-
-
 def test_a_group_chat_is_shared_with_its_workspace_and_no_bots(migration):
     module, events = migration
     module.upgrade()

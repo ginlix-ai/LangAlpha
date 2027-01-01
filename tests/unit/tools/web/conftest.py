@@ -9,10 +9,21 @@ import pytest
 
 from src.tools.web.manifest import get_web_provider_spec
 from src.tools.web.providers import _shared
+from src.utils.tracking.tool_usage import ToolUsageTracker, set_tool_tracker
 
 #: The fixed "now" of the ``frozen_now`` fixture: 2026-12-16 in UTC but
 #: already 2026-12-17 in Beijing, so a date computed in the wrong zone shows.
 FROZEN_NOW = datetime(2026, 12, 16, 20, 0, tzinfo=timezone.utc)
+
+
+class NullClient:
+    """A LangSmith client that sends nothing, for a ``RunTree`` a test reads."""
+
+    def create_run(self, **kwargs):
+        return None
+
+    def update_run(self, **kwargs):
+        return None
 
 
 class FakeVendor:
@@ -79,14 +90,22 @@ def http(monkeypatch):
 
 
 @pytest.fixture
-def real_engines(monkeypatch):
+def usage_tracker():
+    """The tracker installed for the test, as a turn installs its own."""
+    tracker = ToolUsageTracker()
+    set_tool_tracker(tracker)
+    yield tracker
+    set_tool_tracker(None)
+
+
+@pytest.fixture
+def real_engines(monkeypatch, usage_tracker):
     """``real_engines(*keyed, default=...)`` runs the search service over the real
     adapters: only ``keyed`` engines have a key, ``default`` is the
     deployment's engine, breakers start fresh and usage is tracked. Returns
     the usage tracker."""
     from src.tools.web import search
     from src.tools.web.manifest import CAPABILITY_SEARCH, providers_with_capability
-    from src.utils.tracking.tool_usage import start_tool_tracking, stop_tool_tracking
 
     def install(*keyed, default):
         monkeypatch.setattr(search, "get_search_api", lambda: default)
@@ -96,7 +115,6 @@ def real_engines(monkeypatch):
                 monkeypatch.delenv(spec.env_key, raising=False)
         for name in keyed:
             monkeypatch.setenv(get_web_provider_spec(name).env_key, "test-key")
-        return start_tool_tracking()
+        return usage_tracker
 
-    yield install
-    stop_tool_tracking()
+    return install

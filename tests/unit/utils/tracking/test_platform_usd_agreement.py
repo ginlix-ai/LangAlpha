@@ -92,15 +92,6 @@ def test_the_running_total_matches_the_billed_pass(records):
     )
 
 
-def test_reset_clears_the_running_total_and_its_cursor():
-    tracker = PerCallTokenTracker()
-    tracker.per_call_records.append(_record(0, "claude-opus-5-6"))
-    assert tracker.platform_usd_total() > 0
-
-    tracker.reset()
-    assert tracker.platform_usd_total() == 0.0
-
-
 def test_a_record_that_cannot_be_priced_is_skipped_rather_than_freezing_the_meter():
     """Mid-run, inability to price must not stop the metering.
 

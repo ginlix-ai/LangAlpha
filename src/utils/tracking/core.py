@@ -22,11 +22,6 @@ KEY_SHAPE_VENDOR = "vendor"
 KEY_SHAPE_MIXED = "mixed"
 
 
-# ============================================================================
-# Cost and Token Utilities
-# ============================================================================
-
-
 def _stamp_applied_rates(
     entry: Dict[str, Any],
     pricing: Optional[Dict[str, Any]],

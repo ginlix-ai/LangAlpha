@@ -24,56 +24,22 @@ from src.server.contracts import handoff_keys as keys
 from src.tools.secretary.chief_of_staff import delegate_to_analyst
 from tests.unit.server.handlers.chat.redis_fakes import FakeCache as _FakeCache
 
+from .conftest import (
+    FakeResp as _FakeResp,
+    FakeSession as _FakeSession,
+    hand_off_call as _tool_call,
+    hand_off_payload as _payload,
+)
+
 USER_ID = "user-1"
 ANALYST_THREAD_ID = "11111111-1111-1111-1111-111111111111"
 WORKSPACE_ID = "22222222-2222-2222-2222-222222222222"
-
-
-def _tool_call(args: dict, call_id: str = "call_test") -> dict:
-    """Build a ToolCall-shaped dict so ``ainvoke`` injects ``tool_call_id``."""
-    # ``state`` is what the graph injects; nothing here was approved in advance.
-    return {"name": "delegate_to_analyst", "args": {**args, "state": {}}, "id": call_id, "type": "tool_call"}
 
 
 def _config(user_id: str | None = USER_ID) -> dict:
     # Deliberately omit ``thread_id`` so the report_back Redis branch is a
     # no-op (the dispatching thread id is None) and we don't have to mock the cache.
     return {"configurable": {"user_id": user_id}}
-
-
-def _payload(result) -> dict:
-    """Decode the JSON body of the ToolMessage carried by the Command."""
-    message = result.update["messages"][0]
-    return json.loads(message.content)
-
-
-class _FakeResp:
-    def __init__(self, status: int = 200, body: dict | None = None) -> None:
-        self.status = status
-        self._body = body if body is not None else {"status": "dispatched"}
-
-    async def __aenter__(self) -> "_FakeResp":
-        return self
-
-    async def __aexit__(self, *_exc) -> bool:
-        return False
-
-    async def json(self) -> dict:
-        return self._body
-
-
-class _FakeSession:
-    def __init__(self, resp: _FakeResp) -> None:
-        self._resp = resp
-
-    async def __aenter__(self) -> "_FakeSession":
-        return self
-
-    async def __aexit__(self, *_exc) -> bool:
-        return False
-
-    def post(self, *_args, **_kwargs) -> _FakeResp:
-        return self._resp
 
 
 @pytest.mark.asyncio

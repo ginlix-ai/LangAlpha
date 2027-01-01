@@ -340,14 +340,8 @@ class TestFreshnessSplitsTheStamp:
             )
         assert stamp.startswith("[Live: 600519.SH ")
         assert "delayed" not in stamp.lower()
-
-    def test_live_quote_carries_its_print_time_not_the_retrieval_clock(self):
         # as_of is 10 seconds before the retrieval moment: the stamp clock is
         # the print, so it reads 10:29:50 rather than 10:30:00.
-        with patch(f"{_MOD}.get_market_session", return_value=("CLOSED", _FIXED_ET)):
-            stamp = build_live_stamp(
-                [self._cn_realtime(self._CN_1030)], at=self._CN_1030
-            )
         assert "2026-09-09 10:29:50 UTC+8" in stamp
 
     def test_mixed_batch_splits_into_two_groups(self):

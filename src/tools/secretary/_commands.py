@@ -14,15 +14,9 @@ from langgraph.types import Command, interrupt
 
 from harness.agent.wire import USER_REPLIED, read_decision
 
-try:
-    from langchain.tools import InjectedToolCallId
-except ImportError:
-    from langchain_core.tools import InjectedToolCallId
-
 __all__ = [
     "HANDOFF_INTERRUPT_TYPE",
     "HANDOFF_TOOL_NAME",
-    "InjectedToolCallId",
     "decline_handoff_command",
     "error_command",
     "hitl_confirm",

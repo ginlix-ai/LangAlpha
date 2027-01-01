@@ -2,19 +2,8 @@
 
 from .base import ContentExtractor, ExtractorError, get_extractor_registry, register_extractor
 
-# Each import triggers @register_extractor — wrapped for resilience
-try:
-    from . import pdf  # noqa: F401
-except ImportError:
-    pass
-try:
-    from . import youtube  # noqa: F401
-except ImportError:
-    pass
-try:
-    from . import twitter  # noqa: F401
-except ImportError:
-    pass
+# Importing a module runs its @register_extractor.
+from . import pdf, youtube, twitter  # noqa: F401
 
 __all__ = [
     "ContentExtractor",

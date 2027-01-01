@@ -3,32 +3,22 @@ its downgrade leaves the rows as they are, which the previous build reads."""
 
 from __future__ import annotations
 
-import importlib.util
-from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
 
-_PATH = (
-    Path(__file__).resolve().parents[3]
-    / "migrations"
-    / "versions"
-    / "109_us_class_share_spelling.py"
-)
+from tests.unit.migrations.migration_module import load, one_line
 
 
 @pytest.fixture
 def migration(monkeypatch):
     op = MagicMock()
     monkeypatch.setattr("alembic.op", op)
-    spec = importlib.util.spec_from_file_location("migration_109", _PATH)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module, op
+    return load("109_us_class_share_spelling.py"), op
 
 
 def _statements(op) -> list[str]:
-    return [" ".join(str(c.args[0]).split()) for c in op.execute.call_args_list]
+    return [one_line(c.args[0]) for c in op.execute.call_args_list]
 
 
 def test_upgrade_dashes_a_dotted_class_share_and_merges_its_collisions(migration):

@@ -50,8 +50,6 @@ async def test_set_without_ttl_gets_safety_ttl(cache):
 @pytest.mark.parametrize("bad_ttl", [0, -5])
 async def test_non_positive_ttl_clamps_to_safety_ttl(cache, bad_ttl):
     # PERSIST (-1) is the one deliberate exception; other junk clamps.
-    if bad_ttl == PERSIST:
-        pytest.skip("PERSIST covered separately")
     await cache.set("k", "v", ttl=bad_ttl)
     (_, ttl, _), = cache.client.setex_calls
     assert ttl == SAFETY_TTL

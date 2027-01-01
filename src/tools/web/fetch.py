@@ -22,7 +22,6 @@ from langchain_core.tools import StructuredTool
 from src.llms import LLM, format_llm_content, make_api_call, maybe_disable_streaming
 from src.llms.api_call import ask_at_its_speed
 from src.tools.web.inhouse.sitemap import get_sitemap_summary
-from src.utils.tracking.tool_usage import log_io
 from src.tools.web.router import FetchRouter
 from src.observability import stamp_run, stamp_tool_provider
 from src.tools.web.providers._shared import empty_content_error, mark_web_outcome
@@ -186,12 +185,6 @@ def get_fetch_service() -> FetchService:
     return _fetch_service
 
 
-def reset_fetch_service() -> None:
-    """Drop the singleton (tests / config reload)."""
-    global _fetch_service
-    _fetch_service = None
-
-
 def _get_extraction_model() -> str:
     """Get the configured extraction model.
     Priority: context override (user pref) > agent_config.yaml llm.fetch > llm.background > llm.name.
@@ -248,23 +241,17 @@ async def _extract_with_llm(
         Extracted content based on the prompt
     """
     # Build user prompt with optional sitemap context
-    if sitemap_summary:
-        user_prompt = f"""Extract information from this webpage based on the following prompt.
+    site_structure = (
+        "**Site Structure:** (other pages available on this domain)\n"
+        f"{sitemap_summary}\n\n"
+        if sitemap_summary
+        else ""
+    )
+    user_prompt = f"""Extract information from this webpage based on the following prompt.
 
 **Prompt:** {prompt}
 
-**Site Structure:** (other pages available on this domain)
-{sitemap_summary}
-
-**Webpage Content:**
-{markdown}
-"""
-    else:
-        user_prompt = f"""Extract information from this webpage based on the following prompt.
-
-**Prompt:** {prompt}
-
-**Webpage Content:**
+{site_structure}**Webpage Content:**
 {markdown}
 """
 
@@ -321,7 +308,7 @@ async def web_fetch(
     url: str,
     prompt: str,
     model: Optional[str] = None,
-    use_cache: bool = True,
+    *,
     include_sitemap: bool = True,
 ) -> tuple[str, dict]:
     """
@@ -334,7 +321,6 @@ async def web_fetch(
         url: The URL to fetch content from
         prompt: The prompt to run on the fetched content
         model: LLM model to use for extraction (default: from agent_config.yaml llm.fetch, else llm.background)
-        use_cache: Whether to use Redis cache (default: True)
         include_sitemap: Include site structure for URL suggestions (default: True)
 
     Returns:
@@ -350,7 +336,7 @@ async def web_fetch(
     try:
         async with asyncio.timeout(WEB_FETCH_DEADLINE):
             return await _fetch_and_extract(
-                url, prompt, model, use_cache, include_sitemap, artifact
+                url, prompt, model, include_sitemap, artifact
             )
     except TimeoutError:
         return _timeout_result(artifact, f"No answer within {WEB_FETCH_DEADLINE:.0f}s")
@@ -360,7 +346,6 @@ async def _fetch_and_extract(
     url: str,
     prompt: str,
     model: str,
-    use_cache: bool,
     include_sitemap: bool,
     artifact: dict,
 ) -> tuple[str, dict]:
@@ -375,7 +360,6 @@ async def _fetch_and_extract(
             # their server-side objective return targeted excerpts/summary,
             # which skips the extraction LLM call below.
             mode="excerpts",
-            max_age_seconds=0 if not use_cache else None,
         )
         logger.debug(
             f"Fetching {url} via chain {service.provider_names} (model: {model})"
@@ -491,11 +475,8 @@ async def _web_fetch_tool_impl(
     return content, artifact
 
 
-# Apply decorator and create tool
-_decorated_impl = log_io(_web_fetch_tool_impl)
-
 web_fetch_tool = StructuredTool.from_function(
-    coroutine=_decorated_impl,
+    coroutine=_web_fetch_tool_impl,
     name="WebFetch",
     response_format="content_and_artifact",
     description="""Fetches a URL and answers a question about its content using a small, fast model.

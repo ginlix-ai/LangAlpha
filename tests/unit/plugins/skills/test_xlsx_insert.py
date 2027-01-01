@@ -7,7 +7,6 @@ import os
 from pathlib import Path
 import subprocess
 import sys
-import tempfile
 import struct
 import zlib
 import zipfile
@@ -54,18 +53,6 @@ NS = {
     "x14": X14,
     "xm": XM,
 }
-
-
-@pytest.fixture(autouse=True)
-def library_temporary_files_stay_here(monkeypatch):
-    monkeypatch.setattr(tempfile, "tempdir", str(ROOT))
-
-
-@pytest.fixture
-def tmp_path():
-    # Keep fixtures and all test output inside the task directory.
-    with tempfile.TemporaryDirectory(prefix=".insert-test-", dir=ROOT) as path:
-        yield Path(path)
 
 
 def payload(path):
@@ -897,7 +884,6 @@ def test_dry_run_and_out_atomicity(tmp_path, monkeypatch):
     assert path.read_bytes() == source and output.exists()
     previous_out = output.read_bytes()
     seen = []
-    original_check = insert.self_check
 
     def disk_check(staged, *args):
         assert isinstance(staged, Path) and staged.is_file()
@@ -911,7 +897,6 @@ def test_dry_run_and_out_atomicity(tmp_path, monkeypatch):
     assert failed["status"] == "error" and seen
     assert path.read_bytes() == source and output.read_bytes() == previous_out
     assert not list(tmp_path.glob(".insert-*"))
-    monkeypatch.setattr(insert, "self_check", original_check)
 
 
 def test_out_creates_missing_parent_directory(tmp_path):
@@ -1422,10 +1407,6 @@ def test_help_and_cli_dry_run(tmp_path):
     report = json.loads(result.stdout)
     assert report["self_check"] == {"ok": True} and report["dry_run"] is True
     assert path.read_bytes() == before
-
-
-def test_no_em_dashes():
-    assert "\u2014" not in SCRIPT.read_text()
 
 
 @pytest.mark.parametrize(

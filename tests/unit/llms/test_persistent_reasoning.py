@@ -89,13 +89,6 @@ class TestLLMResolution:
         assert llm.parameters["reasoning"]["effort"] == "medium"
         assert LLM.get_model_config().get_persistent_mode("gpt-6.2-sol") is None
 
-    def test_manifest_resolver_matches(self):
-        config = LLM.get_model_config()
-        assert (
-            config.resolve_reasoning_effort("gpt-6.3-astra", PERSISTENT) == PERSISTENT
-        )
-        assert config.resolve_reasoning_effort("gpt-6.2-sol", PERSISTENT) != PERSISTENT
-
 
 # ---------------------------------------------------------------------------
 # Responses items

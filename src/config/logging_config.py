@@ -240,24 +240,3 @@ def configure_logging(force: bool = False) -> None:
         f"Logging configured: root_level={log_level}, "
         f"modules={list(module_log_levels.keys())}"
     )
-
-
-def reset_logging_config() -> None:
-    """
-    Reset the logging configuration flag.
-
-    This is primarily useful for testing, allowing configure_logging()
-    to be called multiple times.
-    """
-    global _logging_configured
-    _logging_configured = False
-
-
-def is_logging_configured() -> bool:
-    """
-    Check if logging has been configured.
-
-    Returns:
-        True if configure_logging() has been called, False otherwise
-    """
-    return _logging_configured

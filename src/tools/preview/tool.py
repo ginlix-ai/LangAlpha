@@ -11,6 +11,7 @@ from harness.agent.tools.turn_tool import turn_tool
 from harness.agent.tools.utils import mark_sandbox_raised
 from harness.core.sandbox.runtime import PreviewInfo
 from src.observability import TOOL_CHANNEL, TOOL_PROVIDER
+from src.utils.stream_writer import current_stream_writer
 
 logger = structlog.get_logger(__name__)
 
@@ -57,12 +58,7 @@ def create_preview_url_tool(
             path: Optional URL path suffix appended to the preview URL
                   (e.g. "/timeline.html" to open a specific file instead of the default index)
         """
-        try:
-            from langgraph.config import get_stream_writer
-
-            writer = get_stream_writer()
-        except Exception:
-            writer = None
+        writer = current_stream_writer()
 
         if not workspace_id:
             return "ERROR: No workspace ID available — cannot generate preview URL", {}

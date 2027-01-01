@@ -1260,7 +1260,7 @@ async def test_a_compactions_summary_request_is_metered_as_a_turns_requests_are(
     from langchain_core.callbacks import AsyncCallbackHandler
     from langchain_core.runnables.config import var_child_runnable_config
 
-    from src.utils.tracking import TokenTrackingManager
+    from src.utils.tracking.per_call_token_tracker import PerCallTokenTracker
 
     async def launched(*args, **kwargs):
         return Prepared("/c", "/w"), object(), None
@@ -1281,7 +1281,7 @@ async def test_a_compactions_summary_request_is_metered_as_a_turns_requests_are(
 
     monkeypatch.setattr(compaction_module, "launch", launched)
     monkeypatch.setattr(compaction_module, "received", received)
-    tracker = TokenTrackingManager.initialize_tracking(thread_id="t")
+    tracker = PerCallTokenTracker()
     ambient = var_child_runnable_config.set({"callbacks": [tracker, Tags()]})
     try:
         with pytest.raises(ClaudeTurnFailed):

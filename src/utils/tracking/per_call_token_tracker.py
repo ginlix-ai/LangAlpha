@@ -18,7 +18,6 @@ from uuid import UUID
 
 from langchain_core.callbacks.base import BaseCallbackHandler
 from langchain_core.messages import AIMessage
-from langchain_core.messages.ai import UsageMetadata, add_usage
 from langchain_core.outputs import ChatGeneration, LLMResult
 
 from src.llms.token_counter import extract_token_usage
@@ -233,10 +232,6 @@ class PerCallTokenTracker(BaseCallbackHandler):
     - 2D matrix pricing (rates vary by both input and output token counts)
     - Input-dependent output pricing (output rate based on input tier)
 
-    The tracker maintains both:
-    1. per_call_records: List of individual call records for accurate pricing
-    2. usage_metadata: Aggregated usage by model for backward compatibility
-
     Example:
         >>> tracker = PerCallTokenTracker()
         >>> # Use in LangGraph workflow
@@ -257,11 +252,10 @@ class PerCallTokenTracker(BaseCallbackHandler):
     run_inline = True
 
     def __init__(self) -> None:
-        """Initialize the tracker with empty per-call records and aggregated metadata."""
+        """Initialize the tracker with no records."""
         super().__init__()
         self._lock = threading.Lock()
         self.per_call_records: List[CallRecord] = []
-        self.usage_metadata: Dict[str, UsageMetadata] = {}
         # Running USD total of platform-billed calls. A reader prices only the
         # records appended since the last read, through the batch pass that
         # bills the turn, so the gate's arithmetic is the biller's arithmetic
@@ -340,9 +334,7 @@ class PerCallTokenTracker(BaseCallbackHandler):
         """
         Callback invoked after an LLM completes.
 
-        Captures token usage metadata from the response and stores both:
-        1. Per-call record with full metadata
-        2. Aggregated usage by model (for compatibility)
+        Stores the response's token usage as a per-call record.
 
         Args:
             response: The LLM response containing usage metadata
@@ -377,20 +369,8 @@ class PerCallTokenTracker(BaseCallbackHandler):
         )
         if record is None:
             return
-        model_name = record["model_name"]
-        usage_metadata = record["usage"]
-
         with self._lock:
-            # Store per-call record
             self.per_call_records.append(record)
-
-            # Also maintain aggregated usage for backward compatibility
-            if model_name not in self.usage_metadata:
-                self.usage_metadata[model_name] = usage_metadata
-            else:
-                self.usage_metadata[model_name] = add_usage(
-                    self.usage_metadata[model_name], usage_metadata
-                )
 
     def on_llm_error(
         self,
@@ -440,19 +420,6 @@ class PerCallTokenTracker(BaseCallbackHandler):
             self._platform_usd += priced
             return self._platform_usd
 
-    def get_aggregated_usage(self) -> Dict[str, UsageMetadata]:
-        """
-        Get aggregated token usage by model.
-
-        This method provides backward compatibility with code expecting
-        aggregated usage data.
-
-        Returns:
-            Dictionary mapping model names to aggregated UsageMetadata
-        """
-        with self._lock:
-            return self.usage_metadata.copy()
-
     def get_per_call_records(self) -> List[CallRecord]:
         """Snapshot of the per-call records, never the live buffer.
 
@@ -468,25 +435,8 @@ class PerCallTokenTracker(BaseCallbackHandler):
         with self._lock:
             return len(self.per_call_records)
 
-    def reset(self) -> None:
-        """
-        Reset all tracked data.
-
-        Clears both per-call records and aggregated usage metadata.
-        Useful for reusing the same tracker across multiple workflow runs.
-        """
-        with self._lock:
-            self.per_call_records.clear()
-            self.usage_metadata.clear()
-            self._run_attribution.clear()
-            self._platform_usd = 0.0
-            self._priced_upto = 0
-            self._pricing_error_logged = False
-            self._pricer = PricingResolver()
-
     def __repr__(self) -> str:
-        """String representation showing number of calls and models tracked."""
+        """String representation showing number of calls tracked."""
         with self._lock:
             num_calls = len(self.per_call_records)
-            num_models = len(self.usage_metadata)
-        return f"PerCallTokenTracker(calls={num_calls}, models={num_models})"
+        return f"PerCallTokenTracker(calls={num_calls})"

@@ -36,7 +36,6 @@ def otel_capture(monkeypatch):
       - ``spans`` — call to get currently-emitted span list (snapshot)
       - ``metrics`` — call to collect + return MetricsData
       - ``span_exporter`` — the InMemorySpanExporter
-      - ``metric_reader`` — the InMemoryMetricReader
 
     Restores prior global providers on teardown.
 
@@ -99,7 +98,6 @@ def otel_capture(monkeypatch):
     class _Capture:
         def __init__(self):
             self.span_exporter = span_exporter
-            self.metric_reader = reader
 
         def spans(self):
             return list(span_exporter.get_finished_spans())

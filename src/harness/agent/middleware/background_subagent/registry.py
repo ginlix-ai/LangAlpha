@@ -773,7 +773,7 @@ class BackgroundTaskRegistry:
     async def append_sentinel_to_stream(self, tool_call_id: str) -> None:
         """Write a stream-end sentinel to the per-task Redis Stream.
 
-        The forwarder calls this once when ``_arun_subagent_streaming`` exits
+        The forwarder calls this once when ``arun_subagent_streaming`` exits
         its astream loop — the canonical "no more events coming" moment. The
         per-task SSE consumer recognises the record and closes immediately,
         instead of polling ``task.asyncio_task.done()`` between BLOCK timeouts.

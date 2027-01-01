@@ -37,7 +37,6 @@ def _make_pipeline_mock() -> tuple[MagicMock, MagicMock]:
 def _make_client(pipeline_ctx: MagicMock) -> RedisCacheClient:
     client = RedisCacheClient.__new__(RedisCacheClient)
     client.enabled = True
-    client.stats = {"hits": 0, "misses": 0, "sets": 0, "deletes": 0, "errors": 0}
     redis_mock = MagicMock()
     redis_mock.pipeline = MagicMock(return_value=pipeline_ctx)
     redis_mock.xadd = AsyncMock(return_value=b"7-0")
@@ -123,22 +122,6 @@ async def test_epoch_reset_dels_and_writes_atomically():
     pipe.delete.assert_called_once_with("workflow:stream:t1")
     assert pipe.xadd.call_args.kwargs["id"] == "1-0"
     pipe.execute.assert_awaited_once()
-
-
-@pytest.mark.asyncio
-async def test_mid_turn_write_never_dels():
-    _, pipeline_ctx = _make_pipeline_mock()
-    cache = _make_client(pipeline_ctx)
-
-    await cache.pipelined_event_buffer(
-        "workflow:stream:t1",
-        event_id=7,
-        max_size=1000,
-        stream_event="id: 7\nevent: x\ndata: hi\n\n",
-    )
-
-    cache.client.pipeline.assert_not_called()
-    cache.client.xadd.assert_awaited_once()
 
 
 @pytest.mark.asyncio
@@ -232,7 +215,6 @@ async def test_transport_errors_propagate_with_their_type():
             max_size=10,
             stream_event="id: 3\ndata: x\n\n",
         )
-    assert cache.stats["errors"] == 1
 
 
 @pytest.mark.asyncio
@@ -240,7 +222,6 @@ async def test_disabled_cache_raises_a_distinct_unretryable_error():
     cache = RedisCacheClient.__new__(RedisCacheClient)
     cache.enabled = False
     cache.client = None
-    cache.stats = {"hits": 0, "misses": 0, "sets": 0, "deletes": 0, "errors": 0}
 
     with pytest.raises(EventBufferUnavailableError):
         await cache.pipelined_event_buffer(

@@ -18,12 +18,12 @@ from langchain.agents import create_agent
 from langchain.tools import InjectedState
 from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
 from langchain_core.messages import AIMessage, ToolMessage
-from langchain_core.tools import tool
+from langchain_core.tools import InjectedToolCallId, tool
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command
 
 from harness.agent.middleware.preapproval import preapproved
-from src.tools.secretary._commands import InjectedToolCallId, hitl_confirm
+from src.tools.secretary._commands import hitl_confirm
 from src.server.models.user import OtherPreference
 from src.tools.secretary.approvals import (
     AUTO_APPROVE_HANDOFFS,

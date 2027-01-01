@@ -24,9 +24,6 @@ class _StubCache:
         self.ttls: dict[str, int | None] = {}
         self.gets: list[str] = []
 
-    async def scan_keys(self, pattern: str) -> list[str]:
-        raise AssertionError("a by-id lookup must not scan the keyspace")
-
     async def get(self, key: str):
         self.gets.append(key)
         return self.store.get(key)

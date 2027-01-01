@@ -8,19 +8,8 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from src.tools.widgets.show_widget import (
-    _INLINE_DATA_CAP,
-    DataFilesRefused,
-    _resolve_data_files,
-)
-
-
-async def _outcome(backend, data_files) -> tuple[dict[str, str], list[str]]:
-    """What ``_resolve_data_files`` delivers, and what it refused instead."""
-    try:
-        return await _resolve_data_files(backend, data_files), []
-    except DataFilesRefused as refused:
-        return {}, refused.problems
+from src.tools.widgets.show_widget import _INLINE_DATA_CAP
+from tests.unit.tools.widgets.test_show_widget import _outcome
 
 
 @pytest.mark.parametrize("extension", ["json", "geojson", "topojson", "JSON"])

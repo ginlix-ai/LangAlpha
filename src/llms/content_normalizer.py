@@ -81,37 +81,6 @@ def normalize_text_content(content: Any) -> Tuple[Optional[str], Optional[str]]:
     return extract_content_with_type(content)
 
 
-def normalize_reasoning_content(reasoning_content: Any) -> Optional[str]:
-    """
-    Normalize reasoning/thinking content to plain text.
-
-    This specifically handles reasoning and thinking objects from different
-    LLM providers, extracting only the text content.
-
-    Args:
-        reasoning_content: Raw reasoning content from LLM
-
-    Returns:
-        Plain text string or None if empty
-
-    Examples:
-        >>> normalize_reasoning_content({"type": "reasoning", "summary": [{"text": "analysis"}]})
-        "analysis"
-
-        >>> normalize_reasoning_content({"summary": [{"type": "summary_text", "text": "analysis"}]})
-        "analysis"
-
-        >>> normalize_reasoning_content([{"type": "thinking", "thinking": "thought"}])
-        "thought"
-    """
-    if reasoning_content is None:
-        return None
-
-    # Use text normalization but only return text (ignore content_type)
-    text, _ = normalize_text_content(reasoning_content)
-    return text
-
-
 class ThoughtProgress(NamedTuple):
     """What a chunk says of a thought beside its text."""
 
@@ -223,46 +192,3 @@ def _check_single_status_signal(obj: Any) -> Optional[Dict]:
             }
 
     return None
-
-
-def extract_text_from_message_content(content: Any) -> str:
-    """
-    Helper function to extract plain text from message content.
-
-    Handles Union[str, List[ContentItem]] format from ChatMessage.content.
-    This is commonly used when extracting user input from request messages.
-
-    Args:
-        content: Message content (can be string or list of content items)
-
-    Returns:
-        Plain text extracted from content
-
-    Examples:
-        >>> extract_text_from_message_content("Hello world")
-        "Hello world"
-
-        >>> extract_text_from_message_content([{"type": "text", "text": "Hello"}, {"type": "text", "text": "world"}])
-        "Hello world"
-
-        >>> extract_text_from_message_content([])
-        ""
-    """
-    if not content:
-        return ""
-
-    if isinstance(content, str):
-        return content
-
-    if isinstance(content, list):
-        # Extract text from list of content items
-        text_parts = []
-        for item in content:
-            if isinstance(item, dict) and item.get("type") == "text":
-                text_parts.append(item.get("text", ""))
-            elif isinstance(item, str):
-                text_parts.append(item)
-        return " ".join(text_parts)
-
-    # Fallback: convert to string
-    return str(content)

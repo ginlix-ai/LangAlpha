@@ -7,12 +7,11 @@ Covers:
 
 from __future__ import annotations
 
+import sys
+
 import pytest
 
 pytest.importorskip("opentelemetry.sdk", reason="observability extra not installed")
-
-from unittest.mock import patch  # noqa: E402
-
 
 
 def test_init_otel_noop_when_env_unset(monkeypatch):
@@ -35,11 +34,18 @@ def test_init_otel_survives_broken_instrumentor(monkeypatch):
     def boom():
         raise RuntimeError("simulated broken instrumentor")
 
-    otel._classpatches_installed = False
-    with patch.object(otel, "_install_classpatches", side_effect=boom):
-        # Must not raise.
-        result = otel.init_otel()
-        assert result is True  # tried to enable, even though classpatches failed
+    installed = []
+    # None makes the import itself fail.
+    monkeypatch.setitem(sys.modules, "opentelemetry.instrumentation.fastapi", None)
+    monkeypatch.setattr(
+        otel,
+        "_instrumentor_installers",
+        lambda: {"broken": boom, "working": lambda: installed.append("working")},
+    )
+    monkeypatch.setattr(otel, "_classpatches_installed", False)
+
+    assert otel.init_otel() is True
+    assert installed == ["working"]
 
 
 @pytest.mark.asyncio

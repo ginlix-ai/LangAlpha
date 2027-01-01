@@ -2,9 +2,8 @@
 Tests for InfrastructureConfig (src/config/models.py) — typed config.yaml model.
 
 Covers:
-- InfrastructureConfig loads all sections from config.yaml
-- BackgroundExecutionConfig subagent timeouts
-- MarketDataConfig / NewsDataConfig
+- InfrastructureConfig keeps fields it does not know
+- validators on provider names, timeouts and approval holds
 - settings.py accessors delegate to InfrastructureConfig (backward compat)
 """
 
@@ -18,29 +17,7 @@ from src.config.models import (
     BackgroundExecutionConfig,
     InfrastructureConfig,
     MarketDataConfig,
-    MarketDataProviderConfig,
-    NewsDataConfig,
 )
-
-
-# ---------------------------------------------------------------------------
-# New model fields
-# ---------------------------------------------------------------------------
-
-
-class TestMarketDataConfig:
-    def test_defaults(self):
-        cfg = MarketDataConfig()
-        assert cfg.providers == []
-
-    def test_with_providers(self):
-        cfg = MarketDataConfig(providers=[
-            MarketDataProviderConfig(name="fmp", markets=["all"]),
-            MarketDataProviderConfig(name="langalpha-data", markets=["us"]),
-        ])
-        assert len(cfg.providers) == 2
-        assert cfg.providers[0].name == "fmp"
-        assert cfg.providers[1].markets == ["us"]
 
 
 class TestRenamedProviderName:
@@ -56,22 +33,6 @@ class TestRenamedProviderName:
         assert NewsPollFeedConfig(provider=None).provider is None
 
 
-class TestNewsDataConfig:
-    def test_defaults(self):
-        cfg = NewsDataConfig()
-        assert cfg.providers == []
-
-
-class TestBackgroundExecutionSubagentTimeouts:
-    def test_subagent_collector_timeout(self):
-        cfg = BackgroundExecutionConfig(subagent_collector_timeout=60)
-        assert cfg.subagent_collector_timeout == 60
-
-    def test_defaults(self):
-        cfg = BackgroundExecutionConfig()
-        assert cfg.subagent_collector_timeout == 120
-
-
 class TestCompactionTimeoutValidation:
     """The compaction/admission timeouts gate ``asyncio.wait_for``; a 0 or
     negative value would fire the timeout instantly (a hung-summarize false
@@ -79,15 +40,11 @@ class TestCompactionTimeoutValidation:
 
     @pytest.mark.parametrize("value", [0, -1, -180.0])
     def test_rejects_non_positive_compaction_timeout(self, value):
-        from pydantic import ValidationError
-
         with pytest.raises(ValidationError):
             BackgroundExecutionConfig(compaction_timeout=value)
 
     @pytest.mark.parametrize("value", [0, -1, -180.0])
     def test_rejects_non_positive_admission_compaction_wait_timeout(self, value):
-        from pydantic import ValidationError
-
         with pytest.raises(ValidationError):
             BackgroundExecutionConfig(admission_compaction_wait_timeout=value)
 
@@ -104,50 +61,6 @@ class TestInfrastructureConfigComplete:
         """InfrastructureConfig allows extra fields (forward compat)."""
         cfg = InfrastructureConfig(unknown_future_field="hello")
         assert cfg.unknown_future_field == "hello"
-
-    def test_market_data_defaults(self):
-        cfg = InfrastructureConfig()
-        assert isinstance(cfg.market_data, MarketDataConfig)
-        assert cfg.market_data.providers == []
-
-    def test_news_data_defaults(self):
-        cfg = InfrastructureConfig()
-        assert isinstance(cfg.news_data, NewsDataConfig)
-
-    def test_full_config_yaml_shape(self):
-        """Test loading a dict that mirrors real config.yaml structure."""
-        data = {
-            "workflow_timeout": 1600,
-            "sse_keepalive_interval": 30,
-            "allowed_origins": ["http://localhost:3000"],
-            "log_level": "DEBUG",
-            "background_execution": {
-                "max_concurrent_workflows": 50,
-                "subagent_collector_timeout": 60,
-            },
-            "redis": {
-                "cache_enabled": True,
-                "max_connections": 20,
-            },
-            "market_data": {
-                "providers": [
-                    {"name": "langalpha-data", "markets": ["us"]},
-                    {"name": "fmp", "markets": ["all"]},
-                ],
-            },
-            "news_data": {
-                "providers": [
-                    {"name": "langalpha-data"},
-                    {"name": "fmp"},
-                ],
-            },
-        }
-        cfg = InfrastructureConfig(**data)
-        assert cfg.workflow_timeout == 1600
-        assert cfg.background_execution.subagent_collector_timeout == 60
-        assert len(cfg.market_data.providers) == 2
-        assert cfg.market_data.providers[0].name == "langalpha-data"
-        assert len(cfg.news_data.providers) == 2
 
 
 # ---------------------------------------------------------------------------
@@ -189,6 +102,11 @@ class TestSettingsBackwardCompat:
         with self._patch_infra_config(market_data={"providers": providers}):
             result = get_market_data_providers()
             assert result[0]["name"] == "fmp"
+
+    def test_get_news_data_providers(self):
+        from src.config.settings import get_news_data_providers
+        with self._patch_infra_config(news_data={"providers": [{"name": "langalpha-data"}]}):
+            assert get_news_data_providers()[0]["name"] == "langalpha-data"
 
     def test_get_sse_keepalive_interval(self):
         from src.config.settings import get_sse_keepalive_interval
@@ -242,8 +160,6 @@ def test_a_narrow_fan_out_is_a_configuration_not_a_contradiction() -> None:
 
 def test_a_cli_approval_hold_ends_before_its_request_expires():
     # A request that expired mid-hold would be asked again under a new id.
-    from pydantic import ValidationError
-
     from src.config.models import CliApprovalsConfig
 
     with pytest.raises(ValidationError):

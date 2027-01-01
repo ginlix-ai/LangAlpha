@@ -212,11 +212,7 @@ background_execution:
   # Subagent collector timeout
   subagent_collector_timeout: 120        # Initial collector deadline in seconds (waits for subagents after main turn ends)
 
-  # Streaming & queue settings
-  subagent_task_max_wait: 30            # Max seconds to wait for subagent task to appear in registry
-
-  # Subagent captured-event memory bounds
-  in_memory_event_tail_max_events: 1000  # Per-subagent hot tail size (older events spill to Redis)
+  # Subagent event capture
   spill_subagent_events_to_redis: true   # Kill-switch for per-event Redis spill
 
   # Timeout settings

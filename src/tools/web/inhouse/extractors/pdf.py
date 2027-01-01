@@ -75,8 +75,6 @@ class PdfExtractor(ContentExtractor):
             raise ExtractorError(
                 f"Failed to download PDF: answered compressed ({e.encoding})"
             ) from e
-        except ExtractorError:
-            raise
         except Exception as e:
             raise ExtractorError(f"Failed to download PDF: {e}") from e
 

@@ -8,11 +8,11 @@ a graded ladder attached to a model that ignores it.
 
 import json
 from pathlib import Path
-from unittest.mock import patch
 
 import pytest
 
 from src.llms import LLM
+from src.llms.model_spec import clamp_reasoning_effort, default_reasoning_effort
 from src.llms.reasoning import REASONING_LEVELS, apply_reasoning_effort
 
 #: The clamp is implemented twice — here and as ``resolveEffort`` in
@@ -27,6 +27,15 @@ _CLAMP_CONTRACT = json.loads(
 @pytest.fixture(scope="module")
 def config():
     return LLM.get_model_config()
+
+
+def _clamp(config, model: str, requested: str) -> str | None:
+    """What ``model``'s own ladder makes of a request, as ``LLM`` resolves one."""
+    return clamp_reasoning_effort(
+        config.get_reasoning_efforts(model),
+        config.get_reasoning_effort_default(model),
+        requested,
+    )
 
 
 class TestDeclaredSetsAreWellFormed:
@@ -74,7 +83,7 @@ class TestUnhonoredLevelsDegrade:
     preferences outlive manifest edits, so an unhonored level is normal input."""
 
     def test_supported_level_is_untouched(self, config):
-        assert config.resolve_reasoning_effort("claude-opus-5-6", "xhigh") == "xhigh"
+        assert _clamp(config, "claude-opus-5-6", "xhigh") == "xhigh"
 
     def test_model_with_no_control_resolves_to_nothing(self, config, monkeypatch):
         """A chat model that declares no ladder, not a model of another kind.
@@ -82,7 +91,7 @@ class TestUnhonoredLevelsDegrade:
         monkeypatch.setitem(
             config.llm_config, "_no_ladder", {"model_id": "_no_ladder", "provider": "anthropic"}
         )
-        assert config.resolve_reasoning_effort("_no_ladder", "high") is None
+        assert _clamp(config, "_no_ladder", "high") is None
 
     def test_above_the_ceiling_steps_down_one(self, config):
         """max on a low/medium/high model runs high, not that model's middle."""
@@ -91,25 +100,21 @@ class TestUnhonoredLevelsDegrade:
             "medium",
             "high",
         ]
-        assert config.resolve_reasoning_effort("gemini-4-carbon", "max") == "high"
+        assert _clamp(config, "gemini-4-carbon", "max") == "high"
 
     def test_below_the_floor_takes_the_lowest(self, config):
         """Nothing at or under the request — the model's minimum is as close as it gets."""
-        assert config.resolve_reasoning_effort("claude-opus-5-6", "none") == "low"
+        assert _clamp(config, "claude-opus-5-6", "none") == "low"
 
     @pytest.mark.parametrize(
         "case", _CLAMP_CONTRACT["cases"], ids=lambda c: f"{c['requested']}->{c['expected']}"
     )
-    def test_clamps_into_the_ladder(self, config, case):
+    def test_clamps_into_the_ladder(self, case):
         """A binary model's only levels are off and on, so stepping down from a
         thinking level lands on off — the clamp never overshoots the request."""
-        with patch.object(
-            config, "get_reasoning_efforts", return_value=case["ladder"]
-        ):
-            assert (
-                config.resolve_reasoning_effort("any-model", case["requested"])
-                == case["expected"]
-            )
+        ladder = case["ladder"]
+        default = default_reasoning_effort(ladder, None)
+        assert clamp_reasoning_effort(ladder, default, case["requested"]) == case["expected"]
 
     def test_the_canonical_order_matches_the_shared_contract(self):
         """The TypeScript mirror derives its ladder order from this same list."""
@@ -122,7 +127,7 @@ class TestUnhonoredLevelsDegrade:
             efforts = config.get_reasoning_efforts(name)
             if not efforts:
                 continue
-            assert config.resolve_reasoning_effort(name, level) in efforts, name
+            assert _clamp(config, name, level) in efforts, name
 
     def test_never_overshoots_the_request(self, config):
         """The whole point of stepping down: no model may think harder than asked."""
@@ -131,7 +136,7 @@ class TestUnhonoredLevelsDegrade:
             if not efforts:
                 continue
             for level in REASONING_LEVELS:
-                got = config.resolve_reasoning_effort(name, level)
+                got = _clamp(config, name, level)
                 if REASONING_LEVELS.index(got) > REASONING_LEVELS.index(level):
                     # Only legal when the request sits under the model's floor.
                     assert got == efforts[0], f"{name}: {level} -> {got}"
@@ -142,12 +147,6 @@ class TestEveryEntryBuilds:
     it runs per request, so a typo in a rarely-picked model would otherwise
     first surface as a 500 for whoever picked it. Walking the whole catalog
     here is what makes the allowlist a load-time guarantee."""
-
-    def test_every_entry_builds_a_spec(self, config):
-        from src.llms.model_spec import ModelSpec
-
-        for name in config.llm_config:
-            ModelSpec.from_manifest(config, name)
 
     def test_every_declared_ladder_has_somewhere_to_write(self, config):
         """The failure the block exists to make loud, checked against the real
@@ -167,7 +166,6 @@ class TestManifestAgreesWithTheMapper:
         """Adjacent levels must not emit an identical payload — that is exactly
         the lie the enum replaces (a binary switch wearing four buttons)."""
         import copy
-        import json
 
         from src.llms.model_spec import ModelSpec
 

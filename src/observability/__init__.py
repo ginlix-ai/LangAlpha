@@ -48,7 +48,6 @@ from .tracing import (
     safe_add,
     safe_aspan,
     safe_record,
-    safe_span,
     traced_body,
     tracer,
 )
@@ -111,7 +110,6 @@ __all__ = [
     "safe_record",
     "safe_add",
     "attached",
-    "safe_span",
     "safe_aspan",
     "chat_turn_observed",
     "create_task_with_context",

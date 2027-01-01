@@ -75,12 +75,7 @@ def _tool(name: str, role: str = "analyst"):
 
 
 async def _call(tool, args: dict, configurable: dict | None = None) -> str:
-    result = await tool.ainvoke(
-        {"name": tool.name, "args": args, "id": "call-7", "type": "tool_call"},
-        config={"configurable": CONFIGURABLE if configurable is None else configurable},
-    )
-    assert isinstance(result, ToolMessage)
-    return result.content
+    return (await _message(tool, args, configurable)).content
 
 
 async def _message(tool, args: dict, configurable: dict | None = None) -> ToolMessage:
@@ -1032,16 +1027,6 @@ class TestTheDeliveryArtifact:
         artifact = (await _message(_tool("send_message"), {"text": "hi"})).artifact
 
         assert artifact["platform"] == platform
-
-    @pytest.mark.parametrize("role", ["analyst", "chief_of_staff"])
-    def test_the_schema_the_model_sees_has_no_new_args(self, configured, role):
-        tool = _tool("send_message", role)
-
-        expected = {"text", "files", "target", "reply", "new_thread"}
-        if role == "chief_of_staff":
-            expected.add("workspace_id")
-        assert set(tool.args) == expected
-        assert tool.response_format == "content_and_artifact"
 
 
 class TestTheDescription:

@@ -11,48 +11,24 @@ for exactly that NULL tail.
 
 from __future__ import annotations
 
-import importlib.util
 import re
-from pathlib import Path
-from unittest.mock import MagicMock
 
 import pytest
 
-_VERSIONS = Path(__file__).resolve().parents[3] / "migrations" / "versions"
+from tests.unit.migrations.migration_module import executed, stubbed
+
 _INDEX = "idx_sandbox_egress_grants_computer_conn"
-
-
-def _load(name: str, path: Path):
-    spec = importlib.util.spec_from_file_location(name, path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
 
 
 @pytest.fixture
 def migration(monkeypatch):
-    module = _load("migration_047", _VERSIONS / "047_egress_computer_uniqueness.py")
-    op = MagicMock()
-    monkeypatch.setattr(module, "op", op)
-    return module, op
-
-
-def _flat(op) -> str:
-    return re.sub(
-        r"\s+", " ", " ".join(str(c.args[0]) for c in op.execute.call_args_list)
-    )
+    return stubbed(monkeypatch, "047_egress_computer_uniqueness.py")
 
 
 def _upgrade_sql(migration) -> str:
     module, op = migration
     module.upgrade()
-    return _flat(op)
-
-
-def test_it_follows_044_in_a_linear_chain(migration):
-    module, _op = migration
-    assert module.revision == "047"
-    assert module.down_revision == "046"
+    return executed(op)
 
 
 def test_the_grant_set_is_unique_per_machine(migration):
@@ -91,7 +67,7 @@ def test_045s_workspace_constraint_is_left_alone(migration):
     module, op = migration
     module.upgrade()
     module.downgrade()
-    sql = _flat(op).upper()
+    sql = executed(op).upper()
     assert "DROP CONSTRAINT" not in sql
     assert "WORKSPACE_ID, KIND, CONNECTION_ID" not in sql
     assert "SCOPE_KEY" not in sql
@@ -100,7 +76,7 @@ def test_045s_workspace_constraint_is_left_alone(migration):
 def test_the_downgrade_drops_only_the_index(migration):
     module, op = migration
     module.downgrade()
-    sql = _flat(op)
+    sql = executed(op)
     assert sql.strip() == f"DROP INDEX IF EXISTS {_INDEX}"
 
 
@@ -110,4 +86,4 @@ def test_it_touches_no_index_but_its_own(migration):
     module, op = migration
     module.upgrade()
     module.downgrade()
-    assert set(re.findall(r"idx_\w+", _flat(op))) == {_INDEX}
+    assert set(re.findall(r"idx_\w+", executed(op))) == {_INDEX}

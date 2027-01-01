@@ -51,20 +51,9 @@ class TestGetEconomicIndicator:
         assert_ok_envelope(result, count=2, source="fmp")
         assert result["data_type"] == "economic_indicator"
         assert result["indicator"] == "GDP"
-        assert isinstance(result["count"], int)
         # macro tools without a symbol omit the symbol key entirely.
         assert "symbol" not in result
         client.get_economic_indicators.assert_awaited_once_with("GDP", limit=50)
-
-    @pytest.mark.asyncio
-    async def test_custom_limit(self):
-        from plugins.langalpha_market_data.macro_mcp_server import get_economic_indicator
-
-        client = _make_fmp_client()
-        with patch(f"{_MOD}.get_fmp_client", return_value=client):
-            await get_economic_indicator("CPI", limit=10)
-
-        client.get_economic_indicators.assert_awaited_once_with("CPI", limit=10)
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
@@ -255,6 +244,7 @@ class TestGetEconomicCalendar:
 
         assert_ok_envelope(result, count=1, source="fmp")
         assert result["data_type"] == "economic_calendar"
+        assert result["timezone"] == "UTC"
         assert result["data"][0]["event"] == "GDP"
         client.get_economic_calendar.assert_awaited_once_with(
             from_date="2025-01-01", to_date="2025-01-31",
@@ -300,16 +290,6 @@ class TestGetEconomicCalendar:
             from_date="2020-01-24", to_date="2020-01-31"
         )
         assert result["start_date"] == "2020-01-24"
-
-    @pytest.mark.asyncio
-    async def test_times_are_labeled_utc(self):
-        from plugins.langalpha_market_data.macro_mcp_server import get_economic_calendar
-
-        client = _make_fmp_client()
-        with patch(f"{_MOD}.get_fmp_client", return_value=client):
-            result = await get_economic_calendar(start_date="2025-01-01", end_date="2025-01-31")
-
-        assert result["timezone"] == "UTC"
 
     @pytest.mark.asyncio
     async def test_an_unreleased_event_has_no_change_percentage(self):
@@ -372,7 +352,6 @@ class TestGetTreasuryRates:
 
         assert_ok_envelope(result, count=1)
         assert result["data_type"] == "treasury_rates"
-        assert isinstance(result["count"], int)
 
     @pytest.mark.asyncio
     async def test_with_date_range(self):

@@ -71,8 +71,6 @@ class TestPerCallTokenTrackerBillingType:
         from src.utils.tracking.per_call_token_tracker import PerCallTokenTracker
         return PerCallTokenTracker()
 
-    # -- on_chat_model_start captures billing_type --
-
     def test_billing_type_captured_from_on_chat_model_start(self):
         tracker = self._make_tracker()
         run_id = uuid4()
@@ -91,8 +89,6 @@ class TestPerCallTokenTrackerBillingType:
         assert len(records) == 1
         assert records[0]["billing_type"] == "byok"
 
-    # -- on_llm_start captures billing_type --
-
     def test_billing_type_captured_from_on_llm_start(self):
         tracker = self._make_tracker()
         run_id = uuid4()
@@ -110,8 +106,6 @@ class TestPerCallTokenTrackerBillingType:
         records = tracker.get_per_call_records()
         assert len(records) == 1
         assert records[0]["billing_type"] == "oauth"
-
-    # -- default billing_type is 'platform' --
 
     def test_default_billing_type_is_platform_when_no_metadata(self):
         tracker = self._make_tracker()
@@ -143,8 +137,6 @@ class TestPerCallTokenTrackerBillingType:
         assert len(records) == 1
         assert records[0]["billing_type"] == "platform"
 
-    # -- on_llm_error cleans up the per-run attribution --
-
     def test_on_llm_error_cleans_up_run_attribution(self):
         tracker = self._make_tracker()
         run_id = uuid4()
@@ -164,29 +156,6 @@ class TestPerCallTokenTrackerBillingType:
         )
 
         assert run_id not in tracker._run_attribution
-
-    # -- reset() clears the per-run attribution --
-
-    def test_reset_clears_run_attribution(self):
-        tracker = self._make_tracker()
-        run_id = uuid4()
-
-        tracker.on_chat_model_start(
-            serialized={},
-            messages=[],
-            run_id=run_id,
-            metadata={"billing_type": "byok"},
-        )
-
-        assert len(tracker._run_attribution) == 1
-
-        tracker.reset()
-
-        assert len(tracker._run_attribution) == 0
-        assert len(tracker.per_call_records) == 0
-        assert len(tracker.usage_metadata) == 0
-
-    # -- concurrent calls with different billing_types --
 
     def test_multiple_concurrent_calls_tracked_independently(self):
         tracker = self._make_tracker()
@@ -310,16 +279,10 @@ class TestCalculateCostPlatformCost:
 
         result = self._calc([record])
 
-        # The code uses c.get("billing_type") == "platform"  -- missing key
-        # returns None, so it does NOT match "platform".
-        # But per_call_costs preserves record.get("billing_type", "platform").
-        # Let's verify the actual behavior.
         per_call = result["per_call_costs"]
         assert len(per_call) == 1
-        # The record-level billing_type gets "platform" default from
-        # per_call_costs append: record.get("billing_type", "platform")
         assert per_call[0]["billing_type"] == "platform"
-        # And platform_cost filters on per_call_costs, so it should match
+        # platform_cost sums per_call_costs, where the default is already filled in.
         assert result["platform_cost"] == pytest.approx(result["total_cost"])
 
 

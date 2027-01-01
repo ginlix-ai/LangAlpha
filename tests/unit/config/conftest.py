@@ -10,6 +10,8 @@ The packs' own bundle folders are left out too, whatever roots the session
 searches.
 """
 
+import json
+
 import pytest
 
 from harness.config import plugins
@@ -19,3 +21,40 @@ from harness.config import plugins
 def _no_bundled_plugins(monkeypatch, tmp_path):
     monkeypatch.setattr(plugins, "BUNDLES_DIR", tmp_path / "no-bundles")
     monkeypatch.setattr(plugins, "bundle_folders", lambda: [plugins.BUNDLES_DIR])
+
+
+@pytest.fixture
+def bundled(monkeypatch, tmp_path):
+    """Ships one http server in a bundle of its own, with ``meta`` beside it. It
+    carries a credential of the deployment's unless ``headers`` says otherwise."""
+    root = tmp_path / "bundles"
+    monkeypatch.setattr(plugins, "BUNDLES_DIR", root)
+    monkeypatch.setattr(plugins, "bundle_folders", lambda: [root])
+
+    def ship(server: str, meta: dict, headers: dict | None = None) -> None:
+        if headers is None:
+            headers = {"Authorization": f"Bearer ${{{server.upper()}_KEY}}"}
+        (root / "data").mkdir(parents=True)
+        (root / "data" / "plugin.json").write_text(
+            json.dumps(
+                {
+                    "name": "data",
+                    "extensions": {"ai.langalpha": {"servers": {server: meta}}},
+                }
+            )
+        )
+        (root / "data" / "mcp.json").write_text(
+            json.dumps(
+                {
+                    "mcpServers": {
+                        server: {
+                            "type": "streamable-http",
+                            "url": f"https://{server}.example.com/mcp",
+                            "headers": headers,
+                        }
+                    }
+                }
+            )
+        )
+
+    return ship

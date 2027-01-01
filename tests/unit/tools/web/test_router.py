@@ -8,7 +8,6 @@ from langsmith.run_helpers import tracing_context
 from langsmith.run_trees import RunTree
 
 import src.tools.web.router as router_module
-from src.utils.tracking.tool_usage import start_tool_tracking, stop_tool_tracking
 from src.tools.web.manifest import CapabilitySpec, LevelSpec, WebProviderSpec
 from src.tools.web.providers._shared import http_status_error
 from src.tools.web.router import FetchRouter
@@ -131,7 +130,7 @@ class TestChainSemantics:
 
         assert resp.results[0].ok
         assert resp.provider == "first"
-        assert resp.providers_tried == ["first"]
+        assert [a.provider for a in resp.attempts] == ["first"]
         assert not second.calls
 
     async def test_retryable_error_falls_through_to_inhouse(self, make_router):
@@ -143,7 +142,7 @@ class TestChainSemantics:
 
         assert resp.results[0].ok
         assert resp.provider == "inhouse"
-        assert resp.providers_tried == ["first", "inhouse"]
+        assert [a.provider for a in resp.attempts] == ["first", "inhouse"]
 
     async def test_only_degrades_to_inhouse_not_a_second_provider(self, make_router):
         """A primary failure skips other third parties and drops to in-house."""
@@ -157,7 +156,7 @@ class TestChainSemantics:
         assert resp.results[0].ok
         assert resp.provider == "inhouse"
         assert not other.calls
-        assert resp.providers_tried == ["first", "inhouse"]
+        assert [a.provider for a in resp.attempts] == ["first", "inhouse"]
 
     async def test_terminal_error_fails_fast(self, make_router):
         first = FakeAdapter("first", {URL_A: WebErrorType.NOT_FOUND})
@@ -267,7 +266,7 @@ class TestChainSemantics:
         assert resp.results[0].ok
         assert resp.provider == "inhouse"
 
-    async def test_anti_bot_escalates_on_the_same_provider(self, make_router):
+    async def test_anti_bot_escalates_on_the_same_provider(self, make_router, usage_tracker):
         """A provider that reports anti_bot at its default level gets a second
         attempt at its own stealth level before the chain moves on."""
 
@@ -307,14 +306,12 @@ class TestChainSemantics:
         }
         router = make_router([guard], specs)
 
-        start_tool_tracking()
         resp = await router.fetch(FetchRequest(urls=[URL_A]))
-        usage = stop_tool_tracking()
 
         assert resp.results[0].ok
         assert guard.native_params_seen == [{"proxy": "auto"}, {"proxy": "stealth"}]
         # Only the successful escalated attempt bills, at the stealth rate.
-        assert usage == {"GuardFetchTool:stealth": 1}
+        assert usage_tracker.get_summary() == {"GuardFetchTool:stealth": 1}
 
     async def test_stealth_failure_falls_to_inhouse(self, make_router):
         """anti_bot at the stealth level itself doesn't loop — the URL falls
@@ -345,7 +342,7 @@ class TestChainSemantics:
         assert resp.provider == "inhouse"
         assert len(hard.calls) == 2  # default attempt + one stealth attempt
 
-    async def test_usage_recorded_with_level_qualified_names(self, make_router):
+    async def test_usage_recorded_with_level_qualified_names(self, make_router, usage_tracker):
         """Standard and stealth attempts on the one paid provider bill under
         distinct level-qualified keys."""
 
@@ -385,14 +382,12 @@ class TestChainSemantics:
         }
         router = make_router([plain], specs)
 
-        start_tool_tracking()
         await router.fetch(FetchRequest(urls=[URL_A, URL_B]))
-        usage = stop_tool_tracking()
 
         # URL_B succeeded at the standard level, URL_A escalated to stealth.
-        assert usage == {"PlainFetchTool:standard": 1, "PlainFetchTool:stealth": 1}
+        assert usage_tracker.get_summary() == {"PlainFetchTool:standard": 1, "PlainFetchTool:stealth": 1}
 
-    async def test_free_fetches_record_no_usage(self, make_router):
+    async def test_free_fetches_record_no_usage(self, make_router, usage_tracker):
         free_spec = _spec(
             "free",
             levels=[
@@ -405,11 +400,9 @@ class TestChainSemantics:
         free = FakeAdapter("free", {})
         router = make_router([free], {"free": free_spec})
 
-        start_tool_tracking()
         await router.fetch(FetchRequest(urls=[URL_A]))
-        usage = stop_tool_tracking()
 
-        assert usage == {}
+        assert usage_tracker.get_summary() == {}
 
     async def test_adapter_exception_is_contained(self, make_router):
         class ExplodingAdapter(FakeAdapter):
@@ -462,10 +455,10 @@ class TestChainSemantics:
         second = await router.fetch(FetchRequest(urls=[URL_A]))
         assert not flaky.calls  # breaker open → provider never called
         assert second.provider == "inhouse"
-        assert "flaky" not in second.providers_tried
+        assert "flaky" not in [a.provider for a in second.attempts]
 
     async def test_attempts_record_why_the_chain_fell_through(self, make_router):
-        """providers_tried says a provider was tried; attempts says what it did.
+        """Attempts say what each provider did, not only that it was tried.
         Without the outcome a silent fallback is unattributable after the fact."""
         primary = FakeAdapter("primary", {URL_A: WebErrorType.TIMEOUT})
         router = make_router([primary, FakeAdapter("inhouse", {})])
@@ -473,7 +466,6 @@ class TestChainSemantics:
         resp = await router.fetch(FetchRequest(urls=[URL_A]))
 
         assert [str(a) for a in resp.attempts] == ["primary:timeout", "inhouse:ok"]
-        assert resp.providers_tried == ["primary", "inhouse"]
         assert resp.provider == "inhouse"
 
     async def test_attempt_outcome_marks_partial_batches(self, make_router):
@@ -776,7 +768,7 @@ async def test_a_provider_listed_twice_is_called_once(make_router):
 
 
 @pytest.mark.asyncio
-async def test_a_page_is_charged_what_its_provider_reported(make_router):
+async def test_a_page_is_charged_what_its_provider_reported(make_router, usage_tracker):
     """Every page was charged one unit, so a 15-page PDF Firecrawl billed
     15 credits was charged as a single page."""
 
@@ -790,8 +782,6 @@ async def test_a_page_is_charged_what_its_provider_reported(make_router):
 
     router = make_router([ReportingAdapter("reporting", {})])
 
-    start_tool_tracking()
     await router.fetch(FetchRequest(urls=[URL_A, URL_B]))
-    usage = stop_tool_tracking()
 
-    assert usage == {"ReportingFetchTool": 16}
+    assert usage_tracker.get_summary() == {"ReportingFetchTool": 16}

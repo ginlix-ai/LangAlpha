@@ -116,15 +116,6 @@ class TestGetIncomeStatement:
         assert "revenue" in result["data"][-1]
 
     @patch("plugins.yfinance.yf_fundamentals_mcp_server.yf.Ticker")
-    def test_empty_is_not_found(self, mock_ticker_cls):
-        mock_stock = Mock()
-        mock_stock.quarterly_income_stmt = pd.DataFrame()
-        mock_ticker_cls.return_value = mock_stock
-
-        result = get_income_statement("AAPL")
-        assert_error(result, "not_found", symbol="AAPL")
-
-    @patch("plugins.yfinance.yf_fundamentals_mcp_server.yf.Ticker")
     def test_exception_is_sanitized(self, mock_ticker_cls):
         mock_ticker_cls.side_effect = Exception("API error")
         result = get_income_statement("AAPL")
@@ -148,15 +139,6 @@ class TestGetBalanceSheet:
         assert "revenue" in result["data"][-1]
 
     @patch("plugins.yfinance.yf_fundamentals_mcp_server.yf.Ticker")
-    def test_empty(self, mock_ticker_cls):
-        mock_stock = Mock()
-        mock_stock.quarterly_balance_sheet = pd.DataFrame()
-        mock_ticker_cls.return_value = mock_stock
-
-        result = get_balance_sheet("AAPL")
-        assert_error(result, "not_found")
-
-    @patch("plugins.yfinance.yf_fundamentals_mcp_server.yf.Ticker")
     def test_exception(self, mock_ticker_cls):
         mock_ticker_cls.side_effect = Exception("Network error")
         result = get_balance_sheet("AAPL")
@@ -178,14 +160,19 @@ class TestGetCashFlow:
         result = get_cash_flow("MSFT")
         assert_ok_envelope(result, symbol="MSFT")
 
-    @patch("plugins.yfinance.yf_fundamentals_mcp_server.yf.Ticker")
-    def test_empty(self, mock_ticker_cls):
-        mock_stock = Mock()
-        mock_stock.quarterly_cashflow = pd.DataFrame()
-        mock_ticker_cls.return_value = mock_stock
 
-        result = get_cash_flow("MSFT")
-        assert_error(result, "not_found")
+@pytest.mark.parametrize(
+    ("tool", "frame"),
+    [
+        (get_income_statement, "quarterly_income_stmt"),
+        (get_balance_sheet, "quarterly_balance_sheet"),
+        (get_cash_flow, "quarterly_cashflow"),
+    ],
+)
+@patch("plugins.yfinance.yf_fundamentals_mcp_server.yf.Ticker")
+def test_an_empty_statement_is_not_found(mock_ticker_cls, tool, frame):
+    mock_ticker_cls.return_value = Mock(**{frame: pd.DataFrame()})
+    assert_error(tool("AAPL"), "not_found", symbol="AAPL")
 
 
 # ============================================================================

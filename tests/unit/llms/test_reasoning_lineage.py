@@ -225,9 +225,6 @@ class TestModelIdFallback:
 class TestToolTurnsNeedReasoning:
     """Which routes get an empty thinking block on every tool-calling turn."""
 
-    def test_deepseek_declares_it(self):
-        assert tool_turns_need_reasoning("deepseek")
-
     def test_only_deepseek_declares_it(self):
         flagged = [k for k in _providers() if tool_turns_need_reasoning(k)]
         assert flagged == ["deepseek"]

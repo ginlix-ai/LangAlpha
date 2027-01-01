@@ -10,7 +10,6 @@ fire.
 
 from __future__ import annotations
 
-import json
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -18,6 +17,13 @@ import pytest
 from src.server.contracts import handoff_keys as keys
 from src.server.services.report_back.handoff import executor as rb_executor
 from src.tools.secretary.chief_of_staff import delegate_to_analyst
+
+from .conftest import (
+    FakeResp,
+    FakeSession,
+    hand_off_call as _tool_call,
+    hand_off_payload as _payload,
+)
 
 USER_ID = "user-1"
 DISPATCHER_THREAD_ID = "cos-thread-1"
@@ -41,17 +47,8 @@ def _owed() -> rb_executor.OwedAnalystReport:
     )
 
 
-def _tool_call(args: dict, call_id: str = "call_test") -> dict:
-    # ``state`` is what the graph injects; nothing here was approved in advance.
-    return {"name": "delegate_to_analyst", "args": {**args, "state": {}}, "id": call_id, "type": "tool_call"}
-
-
 def _config() -> dict:
     return {"configurable": {"user_id": USER_ID, "thread_id": DISPATCHER_THREAD_ID}}
-
-
-def _payload(result) -> dict:
-    return json.loads(result.update["messages"][0].content)
 
 
 def _unset_token(monkeypatch):
@@ -59,37 +56,6 @@ def _unset_token(monkeypatch):
     # which repopulates a deleted var from .env but never overrides an
     # existing one. Empty and unset are equivalent to the guard.
     monkeypatch.setenv("INTERNAL_SERVICE_TOKEN", "")
-
-
-class _FakeResp:
-    def __init__(self, status, json_data):
-        self.status = status
-        self._json_data = json_data
-
-    async def __aenter__(self):
-        return self
-
-    async def __aexit__(self, *exc):
-        return False
-
-    async def json(self):
-        return self._json_data
-
-
-class _FakeSession:
-    def __init__(self, resp):
-        self._resp = resp
-        self.post_calls = 0
-
-    async def __aenter__(self):
-        return self
-
-    async def __aexit__(self, *exc):
-        return False
-
-    def post(self, *args, **kwargs):
-        self.post_calls += 1
-        return self._resp
 
 
 # ---------------------------------------------------------------------------
@@ -193,9 +159,11 @@ async def test_report_back_oss_mode_posts_without_token(monkeypatch):
     monkeypatch.setattr("src.config.settings.HOST_MODE", "oss")
     _unset_token(monkeypatch)
 
-    session = _FakeSession(_FakeResp(200, {"run_id": "rid-1"}))
-    with patch("aiohttp.ClientSession", MagicMock(return_value=session)):
+    session = FakeSession(FakeResp(200, {"run_id": "rid-1"}))
+    with patch.object(session, "post", wraps=session.post) as post, patch(
+        "aiohttp.ClientSession", MagicMock(return_value=session)
+    ):
         outcome = await rb_executor._post_report_back(None, _owed())
 
     assert outcome == ("dispatched", "rid-1")
-    assert session.post_calls == 1
+    post.assert_called_once()

@@ -5,7 +5,7 @@ Covers:
 - SecurityConfig default values vs DEFAULT_ALLOWED_IMPORTS/DEFAULT_BLOCKED_PATTERNS
 - create_default_security_config() consistency
 - CoreConfig construction and validate_api_keys()
-- DaytonaConfig, MCPConfig, MCPServerConfig, FilesystemConfig, LoggingConfig defaults
+- MCPServerConfig data_token auth, FilesystemConfig defaults
 """
 
 import pytest
@@ -76,45 +76,11 @@ class TestCreateDefaultSecurityConfig:
 
 
 # ---------------------------------------------------------------------------
-# DaytonaConfig
-# ---------------------------------------------------------------------------
-
-
-class TestDaytonaConfig:
-    def test_defaults(self):
-        cfg = DaytonaConfig()
-        assert cfg.api_key == ""
-        assert cfg.base_url == "https://app.daytona.io/api"
-        assert cfg.secret_namespace == ""
-        assert cfg.python_version == "3.12"
-        assert cfg.auto_stop_interval == 4200
-        assert cfg.snapshot_enabled is True
-
-
-# ---------------------------------------------------------------------------
-# MCPServerConfig / MCPConfig
+# MCPServerConfig
 # ---------------------------------------------------------------------------
 
 
 class TestMCPServerConfig:
-    def test_minimal(self):
-        cfg = MCPServerConfig(name="test")
-        assert cfg.enabled is True
-        assert cfg.transport == "stdio"
-        assert cfg.args == []
-        assert cfg.env == {}
-
-    def test_full(self):
-        cfg = MCPServerConfig(
-            name="tavily",
-            description="Web search",
-            command="npx",
-            args=["-y", "tavily-mcp"],
-            env={"API_KEY": "xxx"},
-        )
-        assert cfg.command == "npx"
-        assert len(cfg.args) == 2
-
     def test_data_token_auth_on_a_builtin_http_server(self):
         cfg = MCPServerConfig(
             name="data", transport="http", url="https://d.example/mcp", auth="data_token"
@@ -139,12 +105,6 @@ class TestMCPServerConfig:
             MCPServerConfig(name="data", transport=transport, auth="data_token")
 
 
-class TestMCPConfig:
-    def test_defaults(self):
-        cfg = MCPConfig()
-        assert cfg.servers == []
-
-
 # ---------------------------------------------------------------------------
 # FilesystemConfig
 # ---------------------------------------------------------------------------
@@ -157,17 +117,6 @@ class TestFilesystemConfig:
         assert cfg.allowed_directories == ["/home/workspace", "/tmp"]
         assert cfg.denied_directories == ["/home/workspace/_internal"]
         assert cfg.enable_path_validation is True
-
-
-# ---------------------------------------------------------------------------
-# LoggingConfig
-# ---------------------------------------------------------------------------
-
-
-class TestLoggingConfig:
-    def test_defaults(self):
-        cfg = LoggingConfig()
-        assert cfg.level == "INFO"
 
 
 # ---------------------------------------------------------------------------

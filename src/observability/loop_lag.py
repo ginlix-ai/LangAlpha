@@ -39,7 +39,6 @@ class EventLoopLagMonitor:
         self._task: Optional[asyncio.Task] = None
         self._stopping = asyncio.Event()
         self._last_warn = 0.0
-        self.max_lag_ms = 0.0
 
     @classmethod
     def get_instance(cls) -> "EventLoopLagMonitor":
@@ -71,7 +70,6 @@ class EventLoopLagMonitor:
             lag_ms = (time.monotonic() - before - _INTERVAL_S) * 1000.0
             if lag_ms < 0:
                 lag_ms = 0.0
-            self.max_lag_ms = max(self.max_lag_ms, lag_ms)
             try:
                 event_loop_lag_ms.record(lag_ms)
             except Exception:

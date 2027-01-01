@@ -88,6 +88,7 @@ from src.llms.reasoning_payload import (
     strip_reasoning_references,
 )
 from src.observability.langsmith_run import stamp_run
+from src.utils.stream_writer import current_stream_writer
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
@@ -403,16 +404,13 @@ class ModelResilienceMiddleware(AgentMiddleware):
 
     @staticmethod
     def _emit(payload: dict[str, Any]) -> None:
+        writer = current_stream_writer()
+        if writer is None:
+            return
         try:
-            from langgraph.config import get_stream_writer
-
-            writer = get_stream_writer()
-            if writer is not None:
-                writer(payload)
-        except Exception:
-            # Stream writer is unavailable outside a streaming graph run
-            # (tests, sync invocations); resilience must not depend on it.
-            logger.debug("[ModelResilience] stream_writer unavailable, skipping event")
+            writer(payload)
+        except Exception:  # noqa: BLE001 - resilience must not depend on the stream
+            logger.debug("[ModelResilience] could not emit the event", exc_info=True)
 
     def _emit_retry(
         self,

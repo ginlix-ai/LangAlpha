@@ -269,10 +269,6 @@ def test_layers_are_numbered_past_the_ids_the_chart_has(m):
 # -- The conversion, on a stand-in connection -----------------------------------
 
 
-class _Row(SimpleNamespace):
-    pass
-
-
 class _Bind:
     """Answers the conversion's statements: the legacy rows, the layer ids
     the charts have, and an insert that lands unless its id is in ``refuse``."""
@@ -302,9 +298,9 @@ WS = "00000000-0000-4000-8000-000000000001"
 T0 = datetime(2026, 1, 5, tzinfo=timezone.utc)
 
 
-def _row(n: int, chart_id: str, payload, *, symbol=None) -> _Row:
+def _row(n: int, chart_id: str, payload, *, symbol=None) -> SimpleNamespace:
     symbol = symbol or chart_id.split(":")[0]
-    return _Row(
+    return SimpleNamespace(
         workspace_id=WS, chart_id=chart_id, symbol=symbol, timeframe=chart_id.split(":")[1],
         annotation_id=f"ann_{n:032x}", payload=payload, created_at=T0 + timedelta(minutes=n),
     )
@@ -356,7 +352,7 @@ def test_a_run_again_numbers_past_the_charts_layer_and_deletes_only_what_it_wrot
     annotation rows."""
     bind = _Bind(
         [_row(1, "NVDA:1day", PRICE_LINE), _row(2, "AAPL:1day", PRICE_LINE)],
-        taken=[_Row(workspace_id=WS, chart_id="NVDA:1day", annotation_id="earlier-annotations")],
+        taken=[SimpleNamespace(workspace_id=WS, chart_id="NVDA:1day", annotation_id="earlier-annotations")],
         refuse={"earlier-annotations"},
     )
     m.convert_legacy(bind)

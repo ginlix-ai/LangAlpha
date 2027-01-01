@@ -18,6 +18,8 @@ from src.tools.web.types import (
     WebErrorType,
 )
 
+from .conftest import NullClient
+
 
 class TestWebError:
     def test_retryable_defaults_from_type(self):
@@ -93,8 +95,6 @@ class TestFetchService:
             provider_names = ["fake"]
 
             async def fetch(self, req):
-                from src.tools.web.types import FetchAttempt, FetchResponse
-
                 return FetchResponse(
                     results=[FetchResult(url=u, markdown=f"got {u}") for u in req.urls],
                     provider="fake",
@@ -115,7 +115,6 @@ class TestFetchService:
         assert resp.provider == "fake"
         # The service must forward routing telemetry, not just the winner.
         assert [str(a) for a in resp.attempts] == ["fake:ok"]
-        assert resp.providers_tried == ["fake"]
 
     async def test_cache_only_miss_is_empty_error(self, monkeypatch):
         import src.tools.web.fetch as fetch_module
@@ -139,7 +138,8 @@ class TestFetchService:
 
         class FakeCache:
             def __init__(self):
-                self.store = {"https://a.example/x": "cached markdown"}
+                # Keyed the same way the service does, so the hit lands.
+                self.store = {fetch_module._cache_key("https://a.example/x"): "cached markdown"}
                 self.writes: list = []
 
             async def get(self, key):
@@ -153,8 +153,6 @@ class TestFetchService:
         async def get_cache():
             return fake
 
-        # Key the cache the same way the service does, so the hit lands.
-        fake.store = {fetch_module._cache_key("https://a.example/x"): "cached markdown"}
         monkeypatch.setattr(fetch_module, "_get_cache_client", get_cache)
 
         class BoomRouter:
@@ -171,14 +169,6 @@ class TestFetchService:
         assert resp.results[0].source == "cache"
         assert resp.results[0].markdown == "cached markdown"
         assert fake.writes == []  # cache-sourced result not re-written
-
-
-class _NullClient:
-    def create_run(self, **kwargs):
-        return None
-
-    def update_run(self, **kwargs):
-        return None
 
 
 def _fell_through(etype):
@@ -235,7 +225,7 @@ class TestWebFetchOutcome:
         monkeypatch.setattr(fetch_module, "get_fetch_service", lambda: FakeService())
         monkeypatch.setattr(fetch_module, "get_sitemap_summary", no_sitemap)
         monkeypatch.setattr(fetch_module, "_get_extraction_model", lambda: "unused")
-        run = RunTree(name="WebFetch", run_type="tool", client=_NullClient())
+        run = RunTree(name="WebFetch", run_type="tool", client=NullClient())
 
         with tracing_context(parent=run):
             await fetch_module._web_fetch_tool_impl("https://a.example/x", "summarize")

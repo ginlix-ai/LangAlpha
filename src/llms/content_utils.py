@@ -8,7 +8,7 @@ from various LLM message formats. These utilities are provider-agnostic and hand
 - Text extraction from nested structures
 - Metadata object filtering
 - Message content extraction from LangChain messages
-- JSON extraction and repair
+- JSON extraction
 
 This module is designed to be used by:
 - LLM API call utilities (src/llms/api_call.py)
@@ -17,8 +17,6 @@ This module is designed to be used by:
 
 from typing import Any, Optional, Tuple, Union, List, Dict
 import logging
-import json
-import json_repair
 
 logger = logging.getLogger(__name__)
 
@@ -222,13 +220,8 @@ def _extract_text_from_summary(summary: Any) -> Optional[str]:
 
     text_parts = []
     for item in summary:
-        if isinstance(item, dict):
-            # Check for summary_text type
-            if item.get("type") == "summary_text" and "text" in item:
-                text_parts.append(item["text"])
-            # Fallback to any text field
-            elif "text" in item:
-                text_parts.append(item["text"])
+        if isinstance(item, dict) and "text" in item:
+            text_parts.append(item["text"])
 
     combined_text = "\n\n".join(text_parts) if text_parts else ""
 
@@ -504,13 +497,7 @@ def extract_json_from_content(content: Union[str, List, None]) -> str:
 
     # Single dict item
     if isinstance(content, dict):
-        # Extract text field if present
-        if "text" in content:
-            return content["text"]
-        # Skip reasoning/thinking-only dicts (all formats)
-        if content.get("type") in ("reasoning", "thinking"):
-            return ""
-        return ""
+        return content.get("text", "")
 
     # List of content items (Response API or content_blocks format)
     if isinstance(content, list):
@@ -523,45 +510,7 @@ def extract_json_from_content(content: Union[str, List, None]) -> str:
                 # Only extract type="text" items, skip type="reasoning" and type="thinking"
                 if item.get("type") == "text":
                     text_parts.append(item.get("text", ""))
-                # Skip reasoning/thinking blocks entirely (all formats)
-                elif item.get("type") in ("reasoning", "thinking"):
-                    continue
         return "".join(text_parts)
 
     # Fallback for unexpected types
     return str(content)
-
-
-def repair_json_output(content: str) -> str:
-    """
-    Repair and normalize JSON output from LLM responses.
-
-    Args:
-        content (str): String content that may contain JSON
-
-    Returns:
-        str: Repaired JSON string, or original content if not JSON
-    """
-    # Handle non-string inputs first
-    if not isinstance(content, str):
-        content_dict = format_llm_content(content)
-        # Combine for backward compatibility in this function
-        content = content_dict["text"]
-        if content_dict["reasoning"]:
-            content = f"Reasoning: {content_dict['reasoning']}\n\n{content}"
-
-    content = content.strip()
-
-    try:
-        # Try to repair and parse JSON
-        repaired_content = json_repair.loads(content)
-        if not isinstance(repaired_content, dict) and not isinstance(
-            repaired_content, list
-        ):
-            logger.warning("Repaired content is not a valid JSON object or array.")
-            return content
-        content = json.dumps(repaired_content, ensure_ascii=False)
-    except Exception as e:
-        logger.warning(f"JSON repair failed: {e}")
-
-    return content

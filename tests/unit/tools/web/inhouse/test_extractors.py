@@ -21,11 +21,6 @@ from src.tools.web.inhouse.extractors.twitter import TwitterExtractor, _parse_tw
 from src.tools.web.inhouse.extractors.youtube import YouTubeExtractor, _parse_video_id
 
 
-# ---------------------------------------------------------------------------
-# PDF extractor — URL pattern matching
-# ---------------------------------------------------------------------------
-
-
 class TestPdfExtractorPatterns:
     """Verify PdfExtractor.matches() against various URL shapes."""
 
@@ -49,11 +44,6 @@ class TestPdfExtractorPatterns:
 
     def test_case_insensitive(self):
         assert self.extractor.matches("https://example.com/report.PDF")
-
-
-# ---------------------------------------------------------------------------
-# YouTube extractor — URL pattern matching
-# ---------------------------------------------------------------------------
 
 
 class TestYouTubeExtractorPatterns:
@@ -81,11 +71,6 @@ class TestYouTubeExtractorPatterns:
         assert not self.extractor.matches("https://vimeo.com/12345")
 
 
-# ---------------------------------------------------------------------------
-# YouTube — video ID parsing
-# ---------------------------------------------------------------------------
-
-
 class TestYouTubeVideoIdParsing:
     """Verify _parse_video_id extracts the correct ID from various URL formats."""
 
@@ -109,11 +94,6 @@ class TestYouTubeVideoIdParsing:
         assert _parse_video_id("https://vimeo.com/12345") is None
 
 
-# ---------------------------------------------------------------------------
-# Twitter extractor — URL pattern matching
-# ---------------------------------------------------------------------------
-
-
 class TestTwitterExtractorPatterns:
     """Verify TwitterExtractor.matches() against various URL shapes."""
 
@@ -133,11 +113,6 @@ class TestTwitterExtractorPatterns:
         assert not self.extractor.matches("https://mastodon.social/status/123")
 
 
-# ---------------------------------------------------------------------------
-# Twitter — URL parsing
-# ---------------------------------------------------------------------------
-
-
 class TestTwitterUrlParsing:
     """Verify _parse_tweet_url extracts (username, tweet_id)."""
 
@@ -154,11 +129,6 @@ class TestTwitterUrlParsing:
         assert _parse_tweet_url("https://mastodon.social/@user/123") is None
 
 
-# ---------------------------------------------------------------------------
-# Extractor registry
-# ---------------------------------------------------------------------------
-
-
 class TestExtractorRegistry:
     """Verify that all built-in extractors are registered on import."""
 
@@ -168,22 +138,12 @@ class TestExtractorRegistry:
         assert "youtube" in registry
         assert "twitter" in registry
 
-    def test_get_extractor_registry(self):
-        registry = get_extractor_registry()
-        assert isinstance(registry, dict)
-        assert len(registry) >= 3
-
     def test_registry_instances(self):
         registry = get_extractor_registry()
         for name, extractor in registry.items():
             assert isinstance(extractor, ContentExtractor), (
                 f"Expected ContentExtractor instance for '{name}', got {type(extractor)}"
             )
-
-
-# ---------------------------------------------------------------------------
-# SSRF validation (_validate_url)
-# ---------------------------------------------------------------------------
 
 
 class TestSSRFValidation:
@@ -234,11 +194,6 @@ class TestSSRFValidation:
     def test_ftp_scheme(self):
         with pytest.raises(ExtractorError, match="Unsupported URL scheme"):
             _validate_url("ftp://example.com/file")
-
-
-# ---------------------------------------------------------------------------
-# PDF extract — mock-based
-# ---------------------------------------------------------------------------
 
 
 class TestPdfExtract:
@@ -452,11 +407,6 @@ class TestPdfExtract:
             await self.extractor.extract("https://example.com/report.pdf")
 
 
-# ---------------------------------------------------------------------------
-# YouTube extract — mock-based
-# ---------------------------------------------------------------------------
-
-
 class TestYouTubeExtract:
     """Test YouTubeExtractor.extract() with mocked HTTP + transcript API."""
 
@@ -560,11 +510,6 @@ class TestYouTubeExtract:
         result = await self.extractor.extract("https://youtube.com/channel/UCxxxx")
 
         assert result is None
-
-
-# ---------------------------------------------------------------------------
-# Twitter extract — mock-based
-# ---------------------------------------------------------------------------
 
 
 class TestTwitterExtract:

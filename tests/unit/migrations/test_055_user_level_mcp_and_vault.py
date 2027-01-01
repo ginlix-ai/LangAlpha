@@ -9,29 +9,20 @@ values collapsed into one, or a reference rewritten into a longer name.
 
 from __future__ import annotations
 
-import importlib.util
 import re
 from dataclasses import replace
-from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
 
-_PATH = (
-    Path(__file__).resolve().parents[3]
-    / "migrations"
-    / "versions"
-    / "055_user_level_mcp_and_vault.py"
-)
+from tests.unit.migrations.migration_module import stubbed
+
 _NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
 
 
 @pytest.fixture
 def m(monkeypatch, tmp_path):
-    spec = importlib.util.spec_from_file_location("migration_055", _PATH)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    monkeypatch.setattr(module, "op", MagicMock())
+    module, _op = stubbed(monkeypatch, "055_user_level_mcp_and_vault.py")
     # An empty operator config unless a test writes one, never whichever
     # agent_config.yaml the run starts beside.
     (tmp_path / "agent_config.yaml").write_text("")
@@ -74,11 +65,6 @@ def _plan(
 
 def _names(plan):
     return {p.source_name + "@" + str(p.workspace_id): p.name for p in plan.promotions}
-
-
-def test_it_follows_054_in_a_linear_chain(m):
-    assert m.revision == "055"
-    assert m.down_revision == "054"
 
 
 # --- forks ------------------------------------------------------------------

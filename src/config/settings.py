@@ -488,15 +488,6 @@ def get_event_storage_backend() -> str:
     return get_infrastructure_config().background_execution.event_storage_backend
 
 
-def get_subagent_task_max_wait() -> int:
-    return get_infrastructure_config().background_execution.subagent_task_max_wait
-
-
-def get_in_memory_event_tail_max_events() -> int:
-    """Max captured-event records held in the per-subagent in-memory hot tail."""
-    return get_infrastructure_config().background_execution.in_memory_event_tail_max_events
-
-
 def is_subagent_event_redis_spill_enabled() -> bool:
     """Kill-switch for the per-event Redis spill of subagent captured events."""
     return get_infrastructure_config().background_execution.spill_subagent_events_to_redis
@@ -539,14 +530,12 @@ def get_redis_ttl_workflow_events() -> int:
 
 
 # =============================================================================
-# Nested config accessor — kept for remaining callers
+# Nested config accessor
 # =============================================================================
 
 
-def get_nested_config(
-    key_path: str, default: Any = None, config_path: Optional[Any] = None
-) -> Any:
-    """Dot-notation config lookup; kept for backward-compat callers."""
+def get_nested_config(key_path: str, default: Any = None) -> Any:
+    """Dot-notation config lookup."""
     cfg = get_infrastructure_config()
     # Walk the pydantic model using getattr for typed access
     keys = key_path.split(".")
@@ -562,13 +551,6 @@ def get_nested_config(
         else:
             return default
     return value
-
-
-def get_config(
-    key: str, default: Any = None, config_path: Optional[Any] = None
-) -> Any:
-    """Top-level config lookup; kept for backward compatibility."""
-    return get_nested_config(key, default)
 
 
 # =============================================================================

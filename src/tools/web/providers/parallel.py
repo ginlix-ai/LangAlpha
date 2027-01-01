@@ -1,5 +1,5 @@
-"""Parallel provider: objective-guided web search (/v1/search), batch
-extract (/v1/extract), and deep research via the Task API (/v1/tasks/runs).
+"""Parallel provider: objective-guided web search (/v1/search) and
+batch extract (/v1/extract).
 
 API docs: https://docs.parallel.ai — auth via ``x-api-key`` (PARALLEL_API_KEY).
 Search/extract return relevance-ranked markdown excerpts per URL. Search bills
@@ -9,22 +9,18 @@ included); excerpt length does not change the price.
 
 import os
 import re
-import time
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional
 
 import httpx
 
 from src.tools.web.providers._shared import (
     assemble_results,
-    clip_error,
     empty_content_error,
     error_from_httpx,
     error_response,
     iso_date,
     missing_key_error,
-    poll_until_terminal,
     provider_key,
-    report_or_empty,
     request_json,
     result_list,
     search_json,
@@ -35,15 +31,11 @@ from src.tools.web.types import (
     FetchRequest,
     FetchResponse,
     FetchResult,
-    ResearchCitation,
-    ResearchRequest,
-    ResearchResult,
     SearchRequest,
     SearchResponse,
     SearchResult,
     WebError,
     WebErrorType,
-    WebToolError,
 )
 
 _BASE_URL = "https://api.parallel.ai"
@@ -105,138 +97,6 @@ class ParallelAPI:
         if advanced:
             payload["advanced_settings"] = advanced
         return await self._post("/v1/extract", payload)
-
-    async def _get(self, path: str) -> Dict[str, Any]:
-        return await request_json(
-            "GET", f"{_BASE_URL}{path}", provider="Parallel",
-            headers=self.headers, timeout=_TIMEOUT,
-        )
-
-    async def create_task_run(
-        self,
-        input_text: str,
-        processor: str,
-        output_schema: Optional[Dict[str, Any]] = None,
-    ) -> Dict[str, Any]:
-        """POST /v1/tasks/runs — start an async research run, returns run_id.
-
-        Without a caller schema the task_spec requests plain text so
-        ``output.content`` comes back as a markdown string, not an
-        auto-wrapped JSON object.
-        """
-        if output_schema:
-            spec: Dict[str, Any] = {"type": "json", "json_schema": output_schema}
-        else:
-            spec = {
-                "type": "text",
-                "description": "Comprehensive markdown report answering the "
-                "input, with specific figures, dates, and sources.",
-            }
-        payload: Dict[str, Any] = {
-            "input": input_text,
-            "processor": processor,
-            "task_spec": {"output_schema": spec},
-        }
-        return await self._post("/v1/tasks/runs", payload)
-
-    async def get_task_run(self, run_id: str) -> Dict[str, Any]:
-        """GET /v1/tasks/runs/{id} — run status."""
-        return await self._get(f"/v1/tasks/runs/{run_id}")
-
-    async def get_task_result(self, run_id: str) -> Dict[str, Any]:
-        """GET /v1/tasks/runs/{id}/result — output + basis for a completed run."""
-        return await self._get(f"/v1/tasks/runs/{run_id}/result")
-
-
-class ParallelResearchAdapter:
-    """ResearchAdapter over the Parallel Task API (async; processor from
-    native_params). Polls the run until terminal, then reads /result."""
-
-    name = "parallel"
-
-    async def research(
-        self, req: ResearchRequest, native_params: Dict[str, Any]
-    ) -> ResearchResult:
-        try:
-            api = ParallelAPI()
-        except ValueError as e:
-            raise WebToolError(missing_key_error(str(e)))
-
-        processor = native_params.get("processor", "base")
-        start_time = time.time()
-        try:
-            run = await api.create_task_run(
-                input_text=req.query,
-                processor=processor,
-                output_schema=req.output_schema,
-            )
-            run_id = run.get("run_id")
-            if not run_id:
-                raise WebToolError(
-                    WebError(
-                        type=WebErrorType.PROVIDER_ERROR,
-                        message=f"Parallel task run returned no run_id: {clip_error(str(run))}",
-                    )
-                )
-
-            async def refresh() -> Tuple[str, Dict[str, Any]]:
-                r = await api.get_task_run(run_id)
-                return r.get("status", ""), r
-
-            status, run = await poll_until_terminal(
-                refresh,
-                status=run.get("status", "queued"),
-                data=run,
-                max_wait_seconds=req.max_wait_seconds,
-                poll_interval=req.poll_interval,
-                provider=f"Parallel task run {run_id}",
-            )
-
-            if status != "completed":
-                raise WebToolError(
-                    WebError(
-                        type=WebErrorType.PROVIDER_ERROR,
-                        message=f"Parallel task run {run_id} ended '{status}': "
-                        f"{clip_error(str(run.get('error') or ''))}",
-                    )
-                )
-            data = await api.get_task_result(run_id)
-        except httpx.HTTPError as e:
-            raise WebToolError(error_from_httpx(e))
-        response_time = time.time() - start_time
-
-        output = data.get("output") or {}
-        content = output.get("content")
-        # Auto-generated task specs wrap text in {"output": "..."}; unwrap.
-        if isinstance(content, dict) and len(content) == 1 and isinstance(content.get("output"), str):
-            content = content["output"]
-        report = report_or_empty(content, "Parallel")
-
-        # basis[] carries per-field citations with excerpts and confidence.
-        citations = []
-        for basis_item in output.get("basis") or []:
-            confidence = basis_item.get("confidence")
-            for cite in basis_item.get("citations") or []:
-                if cite.get("url"):
-                    citations.append(
-                        ResearchCitation(
-                            url=cite["url"],
-                            title=cite.get("title"),
-                            excerpts=tuple(cite.get("excerpts") or []),
-                            confidence=confidence,
-                        )
-                    )
-
-        run_info = data.get("run") or run
-        return ResearchResult(
-            provider=self.name,
-            report=report,
-            citations=citations,
-            request_id=run_info.get("run_id"),
-            model=run_info.get("processor") or processor,
-            response_time=round(response_time, 2),
-            usage={"processor": run_info.get("processor") or processor},
-        )
 
 
 class ParallelFetchAdapter:

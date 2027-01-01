@@ -251,12 +251,8 @@ def _cost_fields(priced: PricedCall) -> dict[str, Any]:
         entry = breakdown.get(key)
         return float(entry.get("cost", 0.0)) if isinstance(entry, dict) else 0.0
 
-    input_cost = 0.0
-    for key in _INPUT_COST_KEYS:
-        if key in breakdown:
-            input_cost += cost(key)
     fields: dict[str, Any] = {
-        "input_cost": input_cost,
+        "input_cost": sum(cost(key) for key in _INPUT_COST_KEYS),
         "output_cost": cost("output"),
         "total_cost": priced.cost,
     }

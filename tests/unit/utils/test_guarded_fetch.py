@@ -234,11 +234,11 @@ class TestConnectionReuse:
         assert connections == ["opened", "opened"]
 
 
-class TestFetchCappedRedirects:
-    @staticmethod
-    def _serving(monkeypatch, respond):
-        monkeypatch.setattr(guarded_fetch, "GuardedAsyncTransport", lambda: httpx.MockTransport(respond))
+def _serving(monkeypatch, respond):
+    monkeypatch.setattr(guarded_fetch, "GuardedAsyncTransport", lambda: httpx.MockTransport(respond))
 
+
+class TestFetchCappedRedirects:
     @pytest.mark.asyncio
     async def test_a_redirect_body_is_never_read(self, monkeypatch):
         """httpx reads and decodes a followed redirect's whole body before the
@@ -255,29 +255,25 @@ class TestFetchCappedRedirects:
                 return httpx.Response(302, headers={"location": "/b", "content-encoding": "gzip"}, stream=Body())
             return httpx.Response(200, content=b"image")
 
-        self._serving(monkeypatch, respond)
+        _serving(monkeypatch, respond)
 
         assert await fetch_capped("https://example.com/a", lambda _body: 100) == b"image"
         assert read == []
 
     @pytest.mark.asyncio
     async def test_a_redirect_loop_ends_the_fetch(self, monkeypatch):
-        self._serving(monkeypatch, lambda request: httpx.Response(302, headers={"location": "/a"}))
+        _serving(monkeypatch, lambda request: httpx.Response(302, headers={"location": "/a"}))
 
         with pytest.raises(httpx.TooManyRedirects):
             await fetch_capped("https://example.com/a", lambda _body: 100)
 
 
 class TestFetchCappedAnswers:
-    @staticmethod
-    def _serving(monkeypatch, respond):
-        monkeypatch.setattr(guarded_fetch, "GuardedAsyncTransport", lambda: httpx.MockTransport(respond))
-
     @pytest.mark.asyncio
     @pytest.mark.parametrize("coding", ["gzip", "br", "zstd", "identity, deflate"])
     async def test_a_compressed_answer_is_refused(self, monkeypatch, caplog, coding):
         monkeypatch.setattr("src.utils.refusals._seen", {})
-        self._serving(monkeypatch, lambda request: httpx.Response(200, headers={"content-encoding": coding}, stream=httpx.ByteStream(b"x")))
+        _serving(monkeypatch, lambda request: httpx.Response(200, headers={"content-encoding": coding}, stream=httpx.ByteStream(b"x")))
 
         with pytest.raises(UnexpectedEncoding):
             await fetch_capped("https://example.com/a", lambda _body: 100)
@@ -286,7 +282,7 @@ class TestFetchCappedAnswers:
     @pytest.mark.asyncio
     async def test_an_answer_over_the_cap_is_refused_and_logged(self, monkeypatch, caplog):
         monkeypatch.setattr("src.utils.refusals._seen", {})
-        self._serving(monkeypatch, lambda request: httpx.Response(200, content=b"x" * 200))
+        _serving(monkeypatch, lambda request: httpx.Response(200, content=b"x" * 200))
 
         with pytest.raises(OverCap):
             await fetch_capped("https://example.com/a?sig=s3cret", lambda _body: 100)
@@ -297,7 +293,7 @@ class TestFetchCappedAnswers:
     async def test_a_coding_that_does_not_compress_is_read_as_sent(self, monkeypatch):
         """Some servers label a plain body with a coding no client decodes;
         httpx then hands the body over as sent, so nothing expands."""
-        self._serving(monkeypatch, lambda request: httpx.Response(200, headers={"content-encoding": "base64"}, content=b"<urlset/>"))
+        _serving(monkeypatch, lambda request: httpx.Response(200, headers={"content-encoding": "base64"}, content=b"<urlset/>"))
 
         assert await fetch_capped("https://example.com/a", lambda _body: 100) == b"<urlset/>"
 
@@ -311,7 +307,7 @@ class TestFetchCappedAnswers:
                 return httpx.Response(302, headers={"location": "/b"})
             return httpx.Response(200, content=b"ok")
 
-        self._serving(monkeypatch, respond)
+        _serving(monkeypatch, respond)
 
         assert await fetch_capped("https://example.com/a", lambda _body: 100, user_agent="Agent/1.0") == b"ok"
         assert seen == ["Agent/1.0", "Agent/1.0"]

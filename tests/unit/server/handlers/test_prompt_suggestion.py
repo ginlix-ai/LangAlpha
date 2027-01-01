@@ -276,11 +276,11 @@ async def test_the_whole_threads_call_is_charged_as_the_digests_is(monkeypatch, 
     from src.server.services import thread_agent
     from src.server.services.llm import thread_model
     from src.server.services.persistence import between_turns
-    from src.utils.tracking import TokenTrackingManager
+    from src.utils.tracking import per_call_token_tracker
 
     write = AsyncMock()
     monkeypatch.setattr(between_turns, "write_calls", write)
-    monkeypatch.setattr(TokenTrackingManager, "initialize_tracking", lambda **_: SimpleNamespace(get_per_call_records=lambda: [{}]))
+    monkeypatch.setattr(per_call_token_tracker, "PerCallTokenTracker", lambda: SimpleNamespace(get_per_call_records=lambda: [{}]))
     agent = SimpleNamespace(
         thread_id="t-1", workspace_id="w", recorded_as="u-1", reply=AsyncMock(return_value=Replied("Go on.", 10, 9)),
         messages=[_by("u-2", "Wei (4d)", "q"), _by("u-1", "Ana (1a)", "q2")],

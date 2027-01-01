@@ -27,12 +27,6 @@ def _sql(op) -> list[str]:
     return [re.sub(r"\s+", " ", str(c.args[0])).strip() for c in op.execute.call_args_list]
 
 
-def test_it_follows_165(migration):
-    module, _ = migration
-    assert module.revision == "166"
-    assert module.down_revision == "165"
-
-
 def test_only_revoked_rows_with_something_to_clear_are_touched(migration):
     """A live row keeps its bundle; a revoked one already empty is not
     rewritten."""

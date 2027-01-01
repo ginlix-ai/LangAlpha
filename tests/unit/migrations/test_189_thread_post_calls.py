@@ -10,39 +10,15 @@ against Postgres in ``tests/integration/test_bot_seats_posts_db.py``.
 
 from __future__ import annotations
 
-import importlib.util
-import re
-from pathlib import Path
-from unittest.mock import MagicMock
-
 import pytest
 
 from src.server.models.thread_post import CALLS_MAX
-
-_VERSIONS = Path(__file__).resolve().parents[3] / "migrations" / "versions"
-
-
-def _flat(sql) -> str:
-    return re.sub(r"\s+", " ", str(sql)).strip()
+from tests.unit.migrations.migration_module import recorded
 
 
 @pytest.fixture
 def migration(monkeypatch):
-    spec = importlib.util.spec_from_file_location(
-        "migration_189", _VERSIONS / "189_thread_post_calls.py"
-    )
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    events: list[str] = []
-    op = MagicMock()
-    op.execute.side_effect = lambda sql: events.append(_flat(sql))
-    monkeypatch.setattr(module, "op", op)
-    return module, events
-
-
-def test_it_follows_188(migration):
-    module, _events = migration
-    assert (module.revision, module.down_revision) == ("189", "188")
+    return recorded(monkeypatch, "189_thread_post_calls.py")
 
 
 def test_a_call_is_one_row_per_post_and_bot_capped_as_the_model_is(migration):

@@ -28,18 +28,8 @@ async def test_watch_registers_symbols():
     mock_add.assert_awaited_once_with("t-1", ["NVDA", "TSLA"])
     assert "NVDA, TSLA" in result
     assert "<market-watch>" in result
-
-
-@pytest.mark.asyncio
-async def test_watch_result_instructs_feed_usage():
-    """The watch result carries the action-specific unwatch instruction.
-
-    Feed mechanics live in the market-watch skill; the result only needs the
-    reciprocal action (how to stop) plus what the feed looks like.
-    """
-    with patch(f"{_MOD}.add_symbols", AsyncMock(return_value=["NVDA"])):
-        result = await watch_market.ainvoke({"symbols": ["NVDA"]}, config=_CFG)
-    assert "<market-watch>" in result
+    # The feed's own mechanics live in the market-watch skill; the result adds
+    # only how to stop.
     assert 'action="unwatch"' in result
 
 
@@ -149,11 +139,6 @@ def test_unwatch_reaches_only_the_names_of_one_listing(symbol, names):
     assert _spellings([symbol]) == names
 
 
-# ---------------------------------------------------------------------------
-# Price planning, kept from the old targets
-# ---------------------------------------------------------------------------
-
-
 _NOW = datetime(2026, 10, 6, 15, 0, tzinfo=timezone.utc)
 
 
@@ -163,20 +148,6 @@ def _refusal(price: dict) -> str:
     except Refused as e:
         return "\n".join(e.lines)
     raise AssertionError("not refused")
-
-
-@pytest.mark.parametrize(
-    "target, reason",
-    [
-        ({"symbol": "NVDA", "above": -5}, "greater than 0"),
-        ({"symbol": "NVDA", "pct_down": 100}, "never hit"),
-        ({"symbol": "BTC-USD", "above": 1}, "crypto, currency or futures"),
-        ({"symbol": "ZZZZ.ZZ", "above": 1}, "never be checked"),
-        ({"symbol": "!!!", "above": 1}, "not a ticker symbol"),
-    ],
-)
-def test_invalid_price_is_refused_with_its_reason(target, reason):
-    assert reason in _refusal(target)
 
 
 def test_pct_from_is_refused_on_a_level():

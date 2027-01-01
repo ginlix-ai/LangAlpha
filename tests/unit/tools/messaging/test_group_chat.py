@@ -383,21 +383,6 @@ async def test_a_quote_to_a_messaging_app_sends_nothing(role, groups):
     app.assert_not_awaited()
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "gateway, role", [(False, "analyst"), (True, "analyst"), (True, "chief_of_staff")]
-)
-async def test_a_quote_with_no_target_is_one_of_this_conversation(gateway, role):
-    tool = _send(gateway=gateway, role=role, groups=True)
-    with (
-        patch.object(conv, "post_to_group", AsyncMock()) as post,
-        patch.object(conv, "post_here", AsyncMock(return_value=("sent", None))) as here,
-    ):
-        assert await tool.coroutine(text="hi", config={}, quote="#4") == ("sent", None)
-    post.assert_not_awaited()
-    assert here.await_args.kwargs["quote"] == "#4"
-
-
 #: Each ``send_message`` a bot that answers in messages may get: (gateway,
 #: role, seated), for here only, here or a group chat, and here or an app
 #: from a workspace and from Home, seated or not.

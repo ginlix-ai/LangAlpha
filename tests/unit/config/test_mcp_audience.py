@@ -9,14 +9,13 @@ server needs a person, so a shared workspace's holder goes without it.
 
 from __future__ import annotations
 
-import json
 import logging
 
 import pytest
 from pydantic import ValidationError
 
 from harness.agent.host import Host
-from harness.config import ConfigRefused, plugins
+from harness.config import ConfigRefused
 from harness.config.core import MCPServerConfig
 from harness.config.utils import create_mcp_config
 from src.packs import Pack, PackError, ServerPart
@@ -177,7 +176,7 @@ def test_with_no_application_a_source_is_refused_at_load(hosting):
 
 def test_an_override_of_a_bundled_servers_audience_is_judged_merged(deploy, bundled):
     deploy("acme", on_disk=[_declaring()])
-    bundled({"relay": True, "audience": {"users": ["user-1"]}})
+    bundled("pictures", {"relay": True, "audience": {"users": ["user-1"]}})
 
     (server,) = create_mcp_config(
         _section({"name": "pictures", "audience": {"roles": ["reader"], "role_source": WORD}})
@@ -193,28 +192,9 @@ def test_an_override_of_a_bundled_servers_audience_is_judged_merged(deploy, bund
         create_mcp_config(_section({"name": "pictures", "audience": None}))
 
 
-def _bundle(root, meta: dict) -> None:
-    (root / "data").mkdir(parents=True)
-    (root / "data" / "plugin.json").write_text(json.dumps({
-        "name": "data", "extensions": {"ai.langalpha": {"servers": {"pictures": meta}}},
-    }))
-    (root / "data" / "mcp.json").write_text(json.dumps({"mcpServers": {"pictures": {
-        "type": "streamable-http", "url": URL,
-        "headers": {"Authorization": "Bearer ${PICTURES_KEY}"},
-    }}}))
-
-
-@pytest.fixture
-def bundled(monkeypatch, tmp_path):
-    root = tmp_path / "bundles"
-    monkeypatch.setattr(plugins, "BUNDLES_DIR", root)
-    monkeypatch.setattr(plugins, "bundle_folders", lambda: [root])
-    return lambda meta: _bundle(root, meta)
-
-
 def test_a_bundle_declares_one_in_its_meta(deploy, bundled):
     deploy("acme", on_disk=[_declaring()])
-    bundled({"relay": True, "audience": {"roles": ["reader"], "role_source": WORD}})
+    bundled("pictures", {"relay": True, "audience": {"roles": ["reader"], "role_source": WORD}})
 
     (server,) = create_mcp_config(_section()).servers
 
@@ -235,7 +215,7 @@ def test_a_bundled_server_whose_audience_cannot_hold_is_left_out(
     deploy, bundled, caplog, running, audience, level
 ):
     deploy(*(["acme"] if running else []), on_disk=[_declaring()])
-    bundled({"relay": True, "audience": audience})
+    bundled("pictures", {"relay": True, "audience": audience})
 
     with caplog.at_level(logging.INFO):
         assert create_mcp_config(_section()).servers == []
@@ -245,19 +225,10 @@ def test_a_bundled_server_whose_audience_cannot_hold_is_left_out(
 
 
 def test_a_bundled_server_needing_a_credential_for_its_audience_is_left_out_loudly(
-    deploy, bundled, caplog, tmp_path
+    deploy, bundled, caplog
 ):
     deploy("acme", on_disk=[_declaring()])
-    root = tmp_path / "bundles"
-    (root / "data").mkdir(parents=True)
-    (root / "data" / "plugin.json").write_text(json.dumps({
-        "name": "data", "extensions": {"ai.langalpha": {"servers": {"pictures": {
-            "relay": True, "audience": {"users": ["user-1"]},
-        }}}},
-    }))
-    (root / "data" / "mcp.json").write_text(json.dumps({"mcpServers": {"pictures": {
-        "type": "streamable-http", "url": URL,
-    }}}))
+    bundled("pictures", {"relay": True, "audience": {"users": ["user-1"]}}, headers={})
 
     with caplog.at_level(logging.INFO):
         assert create_mcp_config(_section()).servers == []
