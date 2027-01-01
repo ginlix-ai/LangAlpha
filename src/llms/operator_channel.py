@@ -125,8 +125,6 @@ OPERATOR_CHANNEL_KEY = "lc_operator_channel"
 #: something other than the envelope passes its own ``source``.
 RUNTIME_CONTEXT_SOURCE = "runtime_context"
 
-_OFFICIAL_OPENAI_HOST = "api.openai.com"
-
 #: The first generation of each Claude family, as ``(major, minor)``, that
 #: accepts ``role: "system"`` inside ``messages`` on the official host: Opus from
 #: 4.8, Sonnet and Haiku from 5.5 (Sonnet 5 refuses it), Fable and Mythos from
@@ -187,7 +185,7 @@ def resolve_operator_channel(model: Any) -> OperatorChannel | None:
         return None
 
     entry = _provider_entry(provider)
-    if entry is None or _repointed(model) or _off_declared_host(model, entry):
+    if entry is None or is_repointed(model) or _off_declared_host(model, entry):
         return None
 
     channel = entry.get("operator_channel")
@@ -254,16 +252,16 @@ def _provider_key(model: Any) -> str | None:
     return provider if isinstance(provider, str) and provider else None
 
 
-def _repointed(model: Any) -> bool:
+def is_repointed(model: Any) -> bool:
     """True when a ``base_url`` override moved the client off its manifest endpoint."""
-    route = getattr(model, "metadata", {}).get("provider_route")
+    route = (getattr(model, "metadata", None) or {}).get("provider_route")
     return isinstance(route, str) and ROUTE_ENDPOINT_SEP in route
 
 
 def _off_declared_host(model: Any, entry: dict[str, Any]) -> bool:
     """True when an OpenAI-shaped client resolved to a host its entry does not declare.
 
-    ``_repointed`` sees the ``base_url`` override the factory stamps into the
+    ``is_repointed`` sees the ``base_url`` override the factory stamps into the
     route, but a custom model's ``parameters.base_url`` is merged into the
     constructor after that stamp, and the SDK reads ``OPENAI_BASE_URL`` and
     ``OPENAI_API_BASE`` after the factory is done, so the client in hand can
@@ -298,10 +296,8 @@ def _carries_midturn_system(model: Any) -> bool:
 
 
 def _anthropic_midturn_system_ok(model: Any) -> bool:
-    try:
-        from langchain_anthropic import ChatAnthropic
-    except ImportError:  # pragma: no cover - langchain_anthropic is a hard dep
-        return False
+    from langchain_anthropic import ChatAnthropic
+
     if not isinstance(model, ChatAnthropic) or not _bridge_installed:
         # Without the bridge the stock hoist raises on a mid-conversation
         # system message, so the channel is off rather than fatal.
@@ -321,16 +317,9 @@ def anthropic_serves_midturn_system(base_url: str | None, model_id: Any) -> bool
 
 
 def _zai_midturn_system_ok(model: Any) -> bool:
-    """True for a ChatZai client on a model that reads the mid-list system role.
+    """True for a ChatZai client on a model that reads the mid-list system role."""
+    from src.llms.vendor.langchain_zai import ChatZai
 
-    The vendored client is imported lazily so this module stays importable
-    wherever it is not installed, which is the same reason the Anthropic and
-    Gemini checks import inside the function.
-    """
-    try:
-        from src.llms.vendor.langchain_zai import ChatZai
-    except ImportError:
-        return False
     if not isinstance(model, ChatZai):
         return False
     return _in_allowlist(
@@ -409,10 +398,8 @@ def carries_tool_changes(model: Any) -> bool:
     does not know a model on the day it launches, and a thread told no sends a
     reworded ``tools`` array, which costs it every earlier thinking block.
     """
-    try:
-        from langchain_anthropic import ChatAnthropic
-    except ImportError:  # pragma: no cover - langchain_anthropic is a hard dep
-        return False
+    from langchain_anthropic import ChatAnthropic
+
     return (
         isinstance(model, ChatAnthropic)
         and resolve_operator_channel(model) == "system"
