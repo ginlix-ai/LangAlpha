@@ -34,6 +34,8 @@ const errorBoxes = []
 const exits = []
 // Every `app.quit()` the shell asked for, since the last `loadShell`.
 const quits = []
+// The command line switches the shell set as it loaded, by name.
+const switches = new Set()
 // Whether `app.whenReady()` resolves. Off by default, so requiring main.js
 // registers its policy and stops there; a test of what only a ready app does
 // (the menu bar window, closing the last window, quitting) turns it on.
@@ -381,6 +383,7 @@ const electronStub = {
       appHandlers.get(event).push(handler)
     },
     requestSingleInstanceLock: () => true,
+    commandLine: { appendSwitch: (name) => { switches.add(name) } },
     getLoginItemSettings: () => ({ openAtLogin: loginItems.status === 'enabled', status: loginItems.status }),
     setLoginItemSettings: (settings) => {
       loginItems.calls.push(settings)
@@ -529,6 +532,7 @@ function loadShellAs({
   windows.length = 0
   focusOrder.length = 0
   quits.length = 0
+  switches.clear()
   trays.length = 0
   applicationMenu = null
   electronStub.session.defaultSession = new FakeSession('')
@@ -788,7 +792,7 @@ function cleanup() {
 module.exports = {
   loadShell, loadEntryWith, loadPreload, rendererBus, cleanup, opened, copied, electronStub, setOnline, setSaveDialog, tempDir, onPlatform,
   emitApp, windows, focusOrder, signedIn, openUrl, isAccount, navigateFrom, quietly,
-  loginItems, resetLoginItems, messageBoxes, setMessageBox, ipcHandlers, ipcListeners, quits, trays, display,
+  loginItems, resetLoginItems, messageBoxes, setMessageBox, ipcHandlers, ipcListeners, quits, switches, trays, display,
   logged, from, closeEvent, sweep, menubarWindow, readyShell, fakeTimers, appMenuItem, findMenuItem,
   notifications, FakeNotification, useNotifications, dropNotifications,
   setSystemLocale, home, baseWindows, sessions, FakeWebContentsView, FakeViewContents,
