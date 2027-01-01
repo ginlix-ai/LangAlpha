@@ -27,8 +27,8 @@ from src.server.database.drive.records import (
 from src.server.database.drive.texts import NO_BASE, Chain, Stored
 from src.server.services.drive import extract
 from src.server.services.drive.extract import Kind, TextKind, pending, shared, text_kind
-from src.server.services.drive.extract_child import EMPTY, OK
 from src.server.services.drive.linediff import counts, lines_of, packed, runs_of, step, unpacked
+from src.utils.document_text.child import EMPTY, OK
 
 __all__ = ["attribution", "fill_counts"]
 

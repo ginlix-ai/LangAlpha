@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import gzip
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
 import pytest
@@ -19,6 +19,14 @@ from src.tools.web.inhouse.extractors.base import (
 from src.tools.web.inhouse.extractors.pdf import PdfExtractor
 from src.tools.web.inhouse.extractors.twitter import TwitterExtractor, _parse_tweet_url
 from src.tools.web.inhouse.extractors.youtube import YouTubeExtractor, _parse_video_id
+from tests.unit.utils.pdf_files import text_pdf
+
+
+def _read_as(text: str):
+    return patch(
+        "src.tools.web.inhouse.extractors.pdf.read_document",
+        AsyncMock(return_value=("ok", text, False)),
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -268,7 +276,7 @@ class TestPdfExtract:
 
     @pytest.mark.asyncio
     async def test_happy_path(self):
-        """Successful download + pdfplumber parse -> CrawlOutput."""
+        """Successful download + parse -> CrawlOutput."""
         fake_pdf_bytes = b"%PDF-fake-content"
         seen: list[httpx.Request] = []
 
@@ -277,16 +285,14 @@ class TestPdfExtract:
             return self._pdf(fake_pdf_bytes)
 
         self._serving(respond)
-        with patch.object(
-            PdfExtractor, "_pdfplumber_extract", return_value="Page 1 text content"
-        ) as parse:
+        with _read_as("Page 1 text content") as parse:
             result = await self.extractor.extract("https://example.com/report.pdf")
 
         assert result is not None
         assert isinstance(result, CrawlOutput)
         assert result.markdown == "Page 1 text content"
         assert result.title == "report"
-        parse.assert_called_once_with(fake_pdf_bytes)
+        assert parse.await_args.args == ("pdf", fake_pdf_bytes)
         assert seen[0].headers["accept-encoding"] == "identity"
 
     @pytest.mark.asyncio
@@ -360,19 +366,11 @@ class TestPdfExtract:
                 stream=httpx.ByteStream(body),
             )
         )
-        with (
-            patch.object(
-                PdfExtractor, "_pdfplumber_extract", return_value="text"
-            ) as parse,
-            patch.object(
-                PdfExtractor, "_pypdf_extract", return_value="text"
-            ) as fallback,
-        ):
+        with _read_as("text") as parse:
             with pytest.raises(ExtractorError, match="answered compressed"):
                 await self.extractor.extract("https://example.com/report.pdf")
 
         parse.assert_not_called()
-        fallback.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_a_redirect_body_is_never_read(self):
@@ -394,9 +392,7 @@ class TestPdfExtract:
             return self._pdf(b"%PDF-moved")
 
         self._serving(respond)
-        with patch.object(
-            PdfExtractor, "_pdfplumber_extract", return_value="Moved text"
-        ):
+        with _read_as("Moved text"):
             result = await self.extractor.extract("https://example.com/old.pdf")
 
         assert result is not None
@@ -404,41 +400,18 @@ class TestPdfExtract:
         assert read == []
 
     @pytest.mark.asyncio
-    async def test_pdfplumber_fails_pypdf_fallback(self):
-        """pdfplumber raises -> pypdf fallback succeeds -> CrawlOutput."""
-        self._serving(lambda request: self._pdf(b"%PDF-fake"))
-        with (
-            patch.object(
-                PdfExtractor,
-                "_pdfplumber_extract",
-                side_effect=RuntimeError("corrupt PDF"),
-            ),
-            patch.object(PdfExtractor, "_pypdf_extract", return_value="Fallback text"),
-        ):
-            result = await self.extractor.extract("https://example.com/report.pdf")
+    async def test_a_pdf_is_read_in_a_child(self):
+        """The real reader over a real file, out of this process."""
+        self._serving(lambda request: self._pdf(text_pdf("Net income 23.3 8.2%")))
+        result = await self.extractor.extract("https://example.com/report.pdf")
 
         assert result is not None
-        assert result.markdown == "Fallback text"
+        assert result.markdown == "--- Page 1 ---\n\nNet income 23.3 8.2%"
 
     @pytest.mark.asyncio
-    async def test_both_parsers_fail(self):
-        """Both pdfplumber and pypdf fail -> returns None."""
+    async def test_an_unreadable_pdf_is_none(self):
         self._serving(lambda request: self._pdf(b"%PDF-fake"))
-        with (
-            patch.object(
-                PdfExtractor,
-                "_pdfplumber_extract",
-                side_effect=RuntimeError("parse error"),
-            ),
-            patch.object(
-                PdfExtractor,
-                "_pypdf_extract",
-                side_effect=RuntimeError("fallback error"),
-            ),
-        ):
-            result = await self.extractor.extract("https://example.com/report.pdf")
-
-        assert result is None
+        assert await self.extractor.extract("https://example.com/report.pdf") is None
 
     @pytest.mark.asyncio
     async def test_network_error(self):

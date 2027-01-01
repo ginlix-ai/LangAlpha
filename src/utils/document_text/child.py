@@ -1,6 +1,6 @@
 """Reads the text out of one Word or PDF file, in a process of its own.
 
-The server runs this file as a child (``extract._run_child``) so a hostile
+The server runs this file as a child (``read_document``) so a hostile
 file costs that child, never the worker: a PDF stream that inflates to
 blank space, or Word XML of millions of empty paragraphs, can take a
 gigabyte inside a parser no caller can bound. The child caps its own
@@ -8,7 +8,7 @@ address space (Linux; macOS does not enforce ``RLIMIT_AS``, so there only
 the parent's wall-clock kill bounds it), caps the text it returns, and
 the parent kills it at its deadline.
 
-Protocol: ``python -P extract_child.py <kind> <memory bytes> <text cap>``
+Protocol: ``python -P child.py <kind> <memory bytes> <text cap>``
 with the file's bytes on stdin. Stdout is one status line,
 ``<status> <truncated 0|1>``, then the text as UTF-8. Stdlib only at import,
 so the Word path loads nothing else and the server process never loads
@@ -17,7 +17,9 @@ the PDF libraries.
 
 from __future__ import annotations
 
+import ctypes
 import io
+import re
 import sys
 import zipfile
 from collections.abc import Iterable, Iterator
@@ -157,9 +159,9 @@ def docx_text(data: bytes, cap: int | None = None) -> tuple[str, bool]:
 #: missed the text layer, so the other reader is tried.
 MIN_CHARS = 50
 
-#: Past this many pages a PDF is not read: a long filing held as parsed
-#: pages crosses a gigabyte in pdfplumber.
-PDF_MAX_PAGES = 500
+#: Past this many pages a PDF is not read: about 10 s of reading.
+PDF_MAX_PAGES = 2000
+
 
 def _paged(count: int, texts: Iterable[str], cap: int) -> str:
     """A PDF's text from each page's own, under ``--- Page n ---`` marks,
@@ -184,18 +186,137 @@ def _paged(count: int, texts: Iterable[str], cap: int) -> str:
     return "\n\n".join(pages)
 
 
-def _pdfplumber_extract(content: bytes, cap: int) -> str:
-    import pdfplumber
+#: The gap between two characters that reads as a space, in heights of the
+#: font. Filings set by common report software hold no space characters, and
+#: PDFium's own rule runs their words together. Kerning stays under 0.05.
+_SPACE_GAP = 0.1
+#: Letters set apart on purpose stay within this, and figures in columns are
+#: wider apart. Fewer gaps than ``_TRACKED_GAPS`` say nothing of it.
+_TRACKED_GAP = 0.3
+_TRACKED_GAPS = 4
+#: A line of figures alone: a table cell or row of them, not prose.
+_FIGURES = re.compile(r"(?=.*[\d–—-])[\s\d.,()%$€£¥+–—-]*")
+
+
+class _Line:
+    """One line of a page: where it starts and ends, and its characters."""
+
+    __slots__ = ("left", "right", "base", "height", "parts", "gaps", "text")
+
+    def __init__(self) -> None:
+        self.left = self.right = self.base = self.height = 0.0
+        self.parts: list[str] = []
+        #: Between two characters with no space in the file: the second's place
+        #: in ``parts``, how far apart they are in heights of the font, and
+        #: whether PDFium would put a space there.
+        self.gaps: list[tuple[int, float, bool]] = []
+        self.text = ""
+
+    def read(self) -> str:
+        """Its characters, with the spaces the page shows but does not hold. A
+        line whose letters are all set apart (a heading, justified Chinese) has
+        a space only where the gap is wider than its usual one."""
+        widths = sorted(
+            gap
+            for at, gap, _ in self.gaps
+            # Not the dots that lead to a page number, or a formula's signs.
+            if self.parts[at - 1].isalnum() and self.parts[at].isalnum()
+        )
+        usual = widths[len(widths) // 2] if len(widths) >= _TRACKED_GAPS else 0.0
+        # Figures with no word beside them may each be a cell of a table.
+        tracked = _SPACE_GAP < usual < _TRACKED_GAP and any(map(str.isalpha, self.parts))
+        space = _SPACE_GAP + (usual if tracked else 0.0)
+        for at, gap, added in reversed(self.gaps):
+            if gap > space or (added and not tracked):
+                self.parts.insert(at, " ")
+        return "".join(self.parts)
+
+
+def _pdfium_lines(textpage: Any, rotation: int) -> list[_Line]:
+    import pypdfium2.raw as pdfium
+
+    unicode_at, box_at = pdfium.FPDFText_GetUnicode, pdfium.FPDFText_GetLooseCharBox
+    is_added = pdfium.FPDFText_IsGenerated
+    box = pdfium.FS_RECTF()
+    box_ref = ctypes.byref(box)
+    lines = [_Line()]
+    right: float | None = None  # where the last character ended, None after a space
+    added = False
+    for i in range(pdfium.FPDFText_CountChars(textpage)):
+        code = unicode_at(textpage, i)
+        line = lines[-1]
+        if code in (0x0A, 0x02, 0xFFFE):
+            if code != 0x0A:
+                line.parts.append("-")  # PDFium's mark for a word broken over two lines
+            lines.append(_Line())
+            right, added = None, False
+            continue
+        if code < 0x20 and code != 0x09:
+            continue
+        if code in (0x20, 0x09, 0xA0):
+            if right is not None and is_added(textpage, i) == 1:
+                added = True  # PDFium's guess, which the gap settles
+                continue
+            line.parts.append(chr(code))
+            right = None
+            continue
+        box_at(textpage, i, box_ref)
+        # Boxes are in the page's own space; a turned page reads along the other axis.
+        if rotation == 90:
+            start, end, base, height = box.bottom, box.top, -box.right, box.right - box.left
+        elif rotation == 180:
+            start, end, base, height = -box.right, -box.left, -box.top, box.top - box.bottom
+        elif rotation == 270:
+            start, end, base, height = -box.top, -box.bottom, box.left, box.right - box.left
+        else:
+            start, end, base, height = box.left, box.right, box.bottom, box.top - box.bottom
+        if not line.height:
+            line.left, line.base, line.height = start, base, height
+        if right is not None and height > 0:
+            line.gaps.append((len(line.parts), (start - right) / height, added))
+        added = False
+        line.parts.append(chr(code))
+        line.right = right = end
+    return lines
+
+
+def _page_text(lines: list[_Line]) -> str:
+    """The lines in the order the page draws them, except that figures drawn
+    apart from their row go back to it: some tables are drawn a column at a
+    time, which would leave every number away from its label."""
+    out: list[_Line] = []
+    for line in lines:
+        line.text = line.read()
+        if line.height and _FIGURES.fullmatch(line.text):
+            reach = 0.25 * line.height
+            beside = (
+                o for o in out
+                if o.height and abs(o.base - line.base) <= reach and o.right <= line.left
+            )
+            row = max(beside, key=lambda o: o.right, default=None)
+            if row is not None:
+                row.text = f"{row.text.rstrip()} {line.text.strip()}"
+                row.right = line.right
+                continue
+        out.append(line)
+    joined = "\n".join(line.text for line in out)
+    # PDFium gives UTF-16 units: a pair is one character, a half is no character.
+    return joined.encode("utf-16-le", "surrogatepass").decode("utf-16-le", "replace")
+
+
+def _pdfium_extract(content: bytes, cap: int) -> str:
+    import pypdfium2
 
     def texts(pdf: Any) -> Iterator[str]:
-        for page in pdf.pages:
-            text = page.extract_text() or ""
-            # A parsed page is held until closed, and a long PDF has hundreds.
+        for page in pdf:
+            textpage = page.get_textpage()
+            text = _page_text(_pdfium_lines(textpage, page.get_rotation()))
+            textpage.close()
             page.close()
             yield text
 
-    with pdfplumber.open(io.BytesIO(content)) as pdf:
-        return _paged(len(pdf.pages), texts(pdf), cap)
+    with pypdfium2.PdfDocument(content) as pdf:
+        return _paged(len(pdf), texts(pdf), cap)
 
 
 def _pypdf_extract(content: bytes, cap: int) -> str:
@@ -206,11 +327,11 @@ def _pypdf_extract(content: bytes, cap: int) -> str:
 
 
 def pdf_text(data: bytes, cap: int) -> str:
-    """pdfplumber, then pypdf, each imported only when a PDF is read.
+    """PDFium, then pypdf, each imported only when a PDF is read.
     ``TooLarge`` past their page cap; an error only when both fail."""
     best = None
     errors: list[Exception] = []
-    for read in (_pdfplumber_extract, _pypdf_extract):
+    for read in (_pdfium_extract, _pypdf_extract):
         try:
             text = read(data, cap)
         except (MemoryError, TooLarge):
@@ -229,8 +350,8 @@ def pdf_text(data: bytes, cap: int) -> str:
 
 
 def _out_of_room(error: BaseException | None) -> bool:
-    """The readers wrap running out of memory: pdfminer in its own
-    exception over a ``MemoryError``, pypdf as its decompression limit."""
+    """The readers wrap running out of memory: pypdf as its
+    decompression limit, a library in its own error over a ``MemoryError``."""
     seen = 0
     while error is not None and seen < 10:
         if isinstance(error, MemoryError) or type(error).__name__ == "LimitReachedError":
