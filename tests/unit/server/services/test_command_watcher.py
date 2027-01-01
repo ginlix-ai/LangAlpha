@@ -700,8 +700,6 @@ async def test_a_settle_that_loses_its_finalize_stores_and_streams_nothing(write
 
 
 def test_a_settled_rows_published_layers_reach_its_command_report():
-    from datetime import datetime
-
     from src.server.services.commands.notice import command_report
 
     row = {
