@@ -56,6 +56,8 @@ from harness.agent.prompts import (
 from harness.agent.prompts.formatter import workspace_path_vars
 from harness.agent.subagents import SubagentCompiler, SubagentRegistry
 from harness.agent.subagents.builtins import builtin_subagents
+from harness.agent.subagents.merge import deployment_roster
+from harness.config.agent import SubagentsConfig
 from harness.core.paths import DEFAULT_SANDBOX_ROOT, WorkspaceLayout
 from src.server.database.workspace_names import HOME_FOLDER
 
@@ -79,7 +81,9 @@ def stub_subagents(role: str) -> list[dict]:
     """Every builtin subagent the role's build would compile, as the summary lists it."""
     return [
         {"name": defn.name, "description": defn.description, "tools": defn.tools}
-        for defn in SubagentRegistry().get_enabled(list(builtin_subagents()), role=role)
+        for defn in deployment_roster(
+            SubagentsConfig(enabled=list(builtin_subagents()))
+        ).for_role(role)
     ]
 
 STUB_USER_PROFILE = {
@@ -353,8 +357,6 @@ def render(args: argparse.Namespace) -> str:
         current_time=current_time,
         thread_id=args.thread_id,
         max_concurrent_task_units=args.max_concurrent_tasks,
-        include_examples=True,
-        include_anti_patterns=True,
         **layout_vars,
         **guidance_vars,
     )

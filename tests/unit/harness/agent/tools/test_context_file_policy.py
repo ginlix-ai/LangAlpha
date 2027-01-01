@@ -18,13 +18,11 @@ from unittest.mock import AsyncMock
 import pytest
 
 from harness.agent.tools.context_file_policy import (
-    AGENT_MD_BUDGET,
+    AGENT_MD,
     WORKSPACE_AGENT_MD,
     INDEX_LINE_LIMIT,
-    MAX_AGENT_MD_SIZE,
-    MAX_MEMORY_BLOCK_SIZE,
     FILL_WARN_RATIO,
-    MEMORY_INDEX_BUDGET,
+    MEMORY_INDEX,
     weighted_prefix,
     weighted_size,
 )
@@ -97,18 +95,18 @@ async def test_a_small_write_says_nothing_extra():
 @pytest.mark.asyncio
 async def test_a_write_near_the_budget_carries_a_note():
     write, _edit = _tools(_make_backend())
-    size = int(MEMORY_INDEX_BUDGET * FILL_WARN_RATIO) + 10
+    size = int(MEMORY_INDEX.budget * FILL_WARN_RATIO) + 10
 
     result = await write.ainvoke({"file_path": MEMORY, "content": _lines(size)})
 
-    assert f"\n\nNote: memory.md is at {size:,} of {MEMORY_INDEX_BUDGET:,} (85% full" in result
+    assert f"\n\nNote: memory.md is at {size:,} of {MEMORY_INDEX.budget:,} (85% full" in result
     assert "Shorten it before adding more" in result
 
 
 @pytest.mark.asyncio
 async def test_chinese_fills_the_budget_three_times_as_fast():
     write, _edit = _tools(_make_backend())
-    chars = int(MEMORY_INDEX_BUDGET * FILL_WARN_RATIO / 3) + 10
+    chars = int(MEMORY_INDEX.budget * FILL_WARN_RATIO / 3) + 10
     text = "\n".join("中" * 50 for _ in range(chars // 50 + 1))
 
     result = await write.ainvoke({"file_path": MEMORY, "content": text})
@@ -122,12 +120,12 @@ async def test_a_write_over_the_budget_names_the_limit():
     write, _edit = _tools(backend)
 
     result = await write.ainvoke(
-        {"file_path": MEMORY, "content": _lines(MEMORY_INDEX_BUDGET + 1)}
+        {"file_path": MEMORY, "content": _lines(MEMORY_INDEX.budget + 1)}
     )
 
     backend.awrite_text.assert_awaited_once()
     assert "over its budget" in result
-    assert f"past {MAX_MEMORY_BLOCK_SIZE:,} is refused" in result
+    assert f"past {MEMORY_INDEX.limit:,} is refused" in result
 
 
 @pytest.mark.asyncio
@@ -136,7 +134,7 @@ async def test_a_write_past_the_limit_is_refused_and_writes_nothing():
     write, _edit = _tools(backend)
 
     result = await write.ainvoke(
-        {"file_path": MEMORY, "content": _lines(MAX_MEMORY_BLOCK_SIZE + 1)}
+        {"file_path": MEMORY, "content": _lines(MEMORY_INDEX.limit + 1)}
     )
 
     backend.awrite_text.assert_not_awaited()
@@ -147,11 +145,11 @@ async def test_a_write_past_the_limit_is_refused_and_writes_nothing():
 @pytest.mark.asyncio
 async def test_a_write_that_shrinks_a_file_already_past_the_limit_goes_through():
     """A file written before the limit existed is consolidated in steps."""
-    backend = _make_backend(current=_lines(MAX_AGENT_MD_SIZE * 4))
+    backend = _make_backend(current=_lines(AGENT_MD.limit * 4))
     write, _edit = _tools(backend)
 
     result = await write.ainvoke(
-        {"file_path": "agent.md", "content": _lines(MAX_AGENT_MD_SIZE * 2)}
+        {"file_path": "agent.md", "content": _lines(AGENT_MD.limit * 2)}
     )
 
     backend.awrite_text.assert_awaited_once()
@@ -160,7 +158,7 @@ async def test_a_write_that_shrinks_a_file_already_past_the_limit_goes_through()
 
 @pytest.mark.asyncio
 async def test_an_edit_that_grows_a_file_past_the_limit_is_refused():
-    backend = _make_backend(current=_lines(MAX_AGENT_MD_SIZE - 10) + "END")
+    backend = _make_backend(current=_lines(AGENT_MD.limit - 10) + "END")
     _write, edit = _tools(backend)
 
     result = await edit.ainvoke(
@@ -175,7 +173,7 @@ async def test_an_edit_that_grows_a_file_past_the_limit_is_refused():
 async def test_a_folded_edit_past_the_limit_is_refused_too():
     # The file holds an en dash where old_string has a hyphen: the backend
     # would fold it, so admission measures the folded replacement.
-    backend = _make_backend(current=_lines(MAX_AGENT_MD_SIZE - 10) + "Q3–Q4")
+    backend = _make_backend(current=_lines(AGENT_MD.limit - 10) + "Q3–Q4")
     _write, edit = _tools(backend)
 
     result = await edit.ainvoke(
@@ -188,7 +186,7 @@ async def test_a_folded_edit_past_the_limit_is_refused_too():
 
 @pytest.mark.asyncio
 async def test_an_edit_measures_the_file_it_leaves():
-    current = _lines(int(AGENT_MD_BUDGET * FILL_WARN_RATIO)) + "END"
+    current = _lines(int(AGENT_MD.budget * FILL_WARN_RATIO)) + "END"
     backend = _make_backend(current=current, edit_result={"success": True, "message": "Edited agent.md"})
     _write, edit = _tools(backend)
 
@@ -255,7 +253,7 @@ async def test_an_uncapped_file_is_never_annotated():
     result = await write.ainvoke(
         {
             "file_path": f"{WORK_DIR}/report.md",
-            "content": "x" * (MAX_MEMORY_BLOCK_SIZE * 2),
+            "content": "x" * (MEMORY_INDEX.limit * 2),
         }
     )
 
@@ -267,7 +265,7 @@ async def test_an_uncapped_file_is_never_annotated():
 async def test_a_failed_write_carries_no_note():
     write, _edit = _tools(_make_backend(write_ok=False))
 
-    result = await write.ainvoke({"file_path": MEMORY, "content": _lines(MEMORY_INDEX_BUDGET)})
+    result = await write.ainvoke({"file_path": MEMORY, "content": _lines(MEMORY_INDEX.budget)})
 
     assert result == "ERROR: Write operation failed"
 
@@ -282,12 +280,12 @@ async def test_a_split_computer_still_caps_both_tiers():
     """
     write, _edit = _tools(_make_backend(dir_name="acme-a1b2"))
 
-    shared = await write.ainvoke({"file_path": MEMORY, "content": _lines(MEMORY_INDEX_BUDGET + 100)})
-    own = await write.ainvoke({"file_path": "agent.md", "content": _lines(AGENT_MD_BUDGET + 100)})
-    plain = await write.ainvoke({"file_path": "work/notes.md", "content": _lines(AGENT_MD_BUDGET + 100)})
+    shared = await write.ainvoke({"file_path": MEMORY, "content": _lines(MEMORY_INDEX.budget + 100)})
+    own = await write.ainvoke({"file_path": "agent.md", "content": _lines(AGENT_MD.budget + 100)})
+    plain = await write.ainvoke({"file_path": "work/notes.md", "content": _lines(AGENT_MD.budget + 100)})
 
-    assert f"Note: memory.md is at {MEMORY_INDEX_BUDGET + 100:,}" in shared
-    assert f"Note: agent.md is at {AGENT_MD_BUDGET + 100:,}" in own
+    assert f"Note: memory.md is at {MEMORY_INDEX.budget + 100:,}" in shared
+    assert f"Note: agent.md is at {AGENT_MD.budget + 100:,}" in own
     assert "Note:" not in plain
 
 
@@ -348,7 +346,7 @@ async def test_a_refused_agent_md_in_another_layout_is_told_both():
     write, _edit = _tools(backend, agent_md=WORKSPACE_AGENT_MD)
 
     result = await write.ainvoke(
-        {"file_path": "agent.md", "content": _LEGACY + _lines(MAX_AGENT_MD_SIZE)}
+        {"file_path": "agent.md", "content": _LEGACY + _lines(AGENT_MD.limit)}
     )
 
     backend.awrite_text.assert_not_awaited()
@@ -360,7 +358,7 @@ async def test_a_refused_agent_md_in_another_layout_is_told_both():
 async def test_an_edit_that_keeps_an_over_limit_file_the_same_size_goes_through():
     """Only growth is refused, as every message says: renaming a heading in a
     file still past the limit is how its rewrite starts."""
-    current = _lines(MAX_AGENT_MD_SIZE + 500) + "## Key Findings"
+    current = _lines(AGENT_MD.limit + 500) + "## Key Findings"
     backend = _make_backend(current=current, edit_result={"success": True, "message": "Edited agent.md"})
     _write, edit = _tools(backend)
 
@@ -391,7 +389,7 @@ async def test_a_failed_read_leaves_the_write_unmeasured():
     backend.aread_text = AsyncMock(side_effect=OSError("sandbox gone"))
     write, edit = _tools(backend)
 
-    wrote = await write.ainvoke({"file_path": "agent.md", "content": _lines(MAX_AGENT_MD_SIZE * 2)})
+    wrote = await write.ainvoke({"file_path": "agent.md", "content": _lines(AGENT_MD.limit * 2)})
     edited = await edit.ainvoke({"file_path": "agent.md", "old_string": "a", "new_string": "b"})
 
     backend.awrite_text.assert_awaited_once()

@@ -7,7 +7,7 @@ from dataclasses import replace
 
 import structlog
 
-from harness.agent.roles import ALL_ROLES, AgentRole
+from harness.agent.roles import ALL_ROLES
 from harness.agent.subagents.builtins import absent_subagents, builtin_subagents
 from harness.agent.subagents.definition import CODE_SECTIONS, SubagentDefinition
 from harness.config.agent import SubagentConfig
@@ -115,33 +115,6 @@ class SubagentRegistry:
     def get(self, name: str) -> SubagentDefinition | None:
         """Get a definition by name."""
         return self._definitions.get(name)
-
-    def get_enabled(
-        self, enabled_names: list[str], role: AgentRole | None = None
-    ) -> list[SubagentDefinition]:
-        """Return definitions for enabled subagents, in order.
-
-        With a ``role``, a subagent that role is not listed for is left out
-        rather than refused: ``enabled`` is one list for every role, and the
-        role decides which of it applies.
-
-        Raises:
-            ValueError: If an enabled name is not found in the registry.
-        """
-        result: list[SubagentDefinition] = []
-        for name in enabled_names:
-            defn = self._definitions.get(name)
-            if defn is None:
-                available = ", ".join(sorted(self._definitions))
-                msg = (
-                    f"Subagent '{name}' is in 'enabled' list but not defined. "
-                    f"Available: [{available}]"
-                )
-                raise ValueError(msg)
-            if role is not None and role not in defn.roles:
-                continue
-            result.append(defn)
-        return result
 
     def list_all(self) -> dict[str, SubagentDefinition]:
         """Return a copy of all registered definitions."""

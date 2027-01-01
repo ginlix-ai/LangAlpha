@@ -16,9 +16,6 @@ Usage:
     # Get the main system prompt (date auto-injected from session)
     prompt = loader.get_system_prompt()
 
-    # Get a sub-agent prompt
-    prompt = loader.get_subagent_prompt("researcher")
-
     # Format the MCP roster: the subagent compiler renders it inline, and the
     # main agents hand it to the runtime-context baseline to freeze.
     summary = format_tool_summary(tools_by_server, mode="summary", server_configs=configs)

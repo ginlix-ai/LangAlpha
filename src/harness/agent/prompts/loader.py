@@ -239,18 +239,6 @@ class PromptLoader:
         """
         return self.render("system.md.j2", **kwargs)
 
-    def get_subagent_prompt(self, subagent_type: str, **kwargs: Any) -> str:
-        """Get prompt for a sub-agent type.
-
-        Args:
-            subagent_type: Sub-agent type name (researcher, general)
-            **kwargs: Variables to pass to the template
-
-        Returns:
-            Rendered sub-agent prompt
-        """
-        return self.render(f"subagents/{subagent_type}.md.j2", **kwargs)
-
     def get_subagent_base_prompt(
         self,
         *,
@@ -293,18 +281,6 @@ class PromptLoader:
             **section_vars,
             **kwargs,
         )
-
-    def get_component(self, component_name: str, **kwargs: Any) -> str:
-        """Get a single component template.
-
-        Args:
-            component_name: Component name (search_first, visualizations, etc.)
-            **kwargs: Variables to pass to the template
-
-        Returns:
-            Rendered component string
-        """
-        return self.render(f"components/{component_name}.md.j2", **kwargs)
 
 
 # Singleton instance

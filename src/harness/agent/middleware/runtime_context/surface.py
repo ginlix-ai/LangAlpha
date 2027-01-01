@@ -107,12 +107,6 @@ def is_known_surface(name: str | None) -> bool:
     return isinstance(name, str) and name in KNOWN_SURFACES
 
 
-def split_surface(platform: str | None) -> tuple[str | None, str | None]:
-    """The older name for :func:`parse_surface`, kept for callers outside this package."""
-    name, symbol, _ = parse_surface(platform)
-    return name, symbol
-
-
 def is_chat_app(platform: str | None) -> bool:
     """Whether the turn came through a chat app's gateway rather than a
     surface langalpha draws (``web``, ``market_view:<SYMBOL>``). No surface (an

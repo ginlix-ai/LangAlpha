@@ -50,13 +50,6 @@ async def store_bodies(items: list[tuple]) -> None:
         )
 
 
-async def store_body(
-    sha256: str, body: str, byte_len: int, content_type: str
-) -> None:
-    """Write one body row to the content-addressed store (never raises)."""
-    await store_bodies([(sha256, body, byte_len, content_type)])
-
-
 def _consume(task: asyncio.Task[None]) -> None:
     """Retrieve a finished write's result so its exception is never orphaned."""
     try:
@@ -64,7 +57,7 @@ def _consume(task: asyncio.Task[None]) -> None:
     except asyncio.CancelledError:
         logger.debug("[PROVENANCE] background body write cancelled")
     except Exception:
-        # store_bodies/store_body already swallow; belt-and-suspenders so a
+        # store_bodies already swallows; belt-and-suspenders so a
         # background task can't surface as "exception never retrieved".
         logger.warning("[PROVENANCE] background body write failed", exc_info=True)
 

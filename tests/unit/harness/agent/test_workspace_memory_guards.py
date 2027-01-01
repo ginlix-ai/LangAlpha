@@ -21,7 +21,7 @@ from harness.agent.middleware.provenance.middleware import (
     _classify_file_source_type,
 )
 from harness.agent.tools.context_file_policy import (
-    MAX_MEMORY_BLOCK_SIZE,
+    MEMORY_INDEX,
     capped_file,
 )
 from harness.core.paths import MEMORY_INDEX_FILENAME, SandboxLayout, WorkspaceLayout
@@ -57,7 +57,7 @@ class TestTheWorkspaceTierIsGuarded:
             computer_root=ROOT,
         )
         assert capped is not None
-        assert capped.limit == MAX_MEMORY_BLOCK_SIZE
+        assert capped.limit == MEMORY_INDEX.limit
 
 
 def test_every_tree_the_mount_serves_is_refused_without_it():

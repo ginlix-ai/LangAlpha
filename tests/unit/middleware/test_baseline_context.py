@@ -33,7 +33,7 @@ from langchain.agents.middleware.types import ModelRequest, ModelResponse
 from langchain_anthropic.chat_models import ChatAnthropic
 from langchain_core.messages import HumanMessage, SystemMessage
 
-from harness.agent.tools.context_file_policy import MAX_AGENT_MD_SIZE
+from harness.agent.tools.context_file_policy import AGENT_MD
 from harness.agent.middleware.runtime_context import (
     HARNESS_BLOCKS,
     RUNTIME_UPDATE_KEY,
@@ -720,7 +720,7 @@ class TestCrossWriterChanges:
         from harness.agent.middleware.runtime_context.changes import SourceRead
         from harness.agent.tools.context_file_policy import AGENT_MD, visible
 
-        shown = "kept line\n" * (MAX_AGENT_MD_SIZE // 10)
+        shown = "kept line\n" * (AGENT_MD.limit // 10)
         before = shown + "hidden before\n" * 50
         after = shown + "hidden after\n" * 50
         epoch = BaselineEpoch.from_state(
@@ -1338,7 +1338,7 @@ class TestRendering:
 
     @pytest.mark.asyncio
     async def test_a_large_agent_md_is_truncated(self):
-        mw = _middleware(_session("x" * (MAX_AGENT_MD_SIZE + 1000)))
+        mw = _middleware(_session("x" * (AGENT_MD.limit + 1000)))
         state = await mw.abefore_agent({}, None)
         assert "[... truncated: agent.md is past its size limit" in _text(await _render(mw, state))
 

@@ -336,8 +336,6 @@ class AgentBuilder:
             ),
             max_concurrent_task_units=DEFAULT_MAX_CONCURRENT_TASK_UNITS,
             ask_user_enabled=ask_user_enabled,
-            include_examples=True,
-            include_anti_patterns=True,
             thread_id=thread_id or "",
             memory_enabled=memory_enabled,
             user_memory_enabled=user_memory_enabled,
