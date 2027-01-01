@@ -17,6 +17,7 @@ from src.server.services.brand_icons import MAX_SOURCE_CHARS, inline_icon
 from src.server.services.icon_urls import icon_url, source_icon_url
 from src.server.services.plugins.extension import NAMESPACE
 from src.server.services.plugins.paths import split_member
+from src.utils.hosts import host_of
 
 # A bare domain and nothing else. The resolver reads anything with a scheme as
 # a URL to fetch, so a scheme, a path, a port or an IP literal is refused here
@@ -41,15 +42,6 @@ def site(value: Any) -> str | None:
     return host if _SITE_RE.fullmatch(host) else None
 
 
-def _host(url: Any) -> str | None:
-    if not isinstance(url, str):
-        return None
-    try:
-        return urlsplit(url).hostname
-    except ValueError:
-        return None
-
-
 def icon_value(value: Any) -> str | None:
     """A declared ``icon``: a bare site, or the https address of the image.
 
@@ -63,7 +55,7 @@ def icon_value(value: Any) -> str | None:
         and len(value) <= _MAX_URL_CHARS
         and value.startswith("https://")
         and not any(c.isspace() for c in value)
-        and site(_host(value)) is not None
+        and site(host_of(value)) is not None
     ):
         return value
     return None
@@ -107,7 +99,7 @@ def github_avatar(url: Any) -> str | None:
     says nothing about whose work this is. The account's avatar is the mark
     its author chose, where a monogram tells rows apart only by first letter.
     """
-    if _host(url) not in _GITHUB_HOSTS:
+    if host_of(url) not in _GITHUB_HOSTS:
         return None
     segments = [s for s in urlsplit(url).path.split("/") if s]
     if segments[:1] in (["orgs"], ["users"]):
@@ -125,7 +117,7 @@ def github_avatar(url: Any) -> str | None:
 
 def _page_mark(url: Any) -> str | None:
     """The mark of the page ``url`` names: its account on GitHub, else its site."""
-    return github_avatar(url) or site(_host(url))
+    return github_avatar(url) or site(host_of(url))
 
 
 def plugin_icon_source(

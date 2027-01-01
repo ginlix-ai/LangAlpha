@@ -45,6 +45,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 from src.config.urls import CONTAINER_ALIASES, hostname_of, is_loopback_name, origin_of
 from src.server.utils.secret_redactor import redact_capability_paths
 from src.utils import refusals
+from src.utils.hosts import is_ip_address
 
 logger = logging.getLogger(__name__)
 
@@ -82,14 +83,6 @@ def _loggable(value: str) -> str:
     if len(value) <= _LOGGED_VALUE_CHARS:
         return repr(value)
     return f"{value[:_LOGGED_VALUE_CHARS]!r}...(truncated)"
-
-
-def _is_ip(hostname: str) -> bool:
-    try:
-        ipaddress.ip_address(hostname)
-    except ValueError:
-        return False
-    return True
 
 
 def _is_local_name(hostname: str) -> bool:
@@ -238,7 +231,7 @@ class LoopbackOriginGuard:
             return False
         return (
             is_loopback_name(hostname)
-            or _is_ip(hostname)
+            or is_ip_address(hostname)
             or hostname in self._app_hosts
             or (plain and _is_local_name(hostname))
         )
@@ -257,7 +250,7 @@ class LoopbackOriginGuard:
         if not page:
             return False
         if page == hostname:
-            return is_loopback_name(page) or _is_ip(page) or (plain and _is_local_name(page))
+            return is_loopback_name(page) or is_ip_address(page) or (plain and _is_local_name(page))
         proxied = plain and hostname in self._app_hosts and _is_local_name(hostname)
         return proxied and _is_local_host(page)
 

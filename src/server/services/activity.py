@@ -32,7 +32,6 @@ import re
 from contextvars import ContextVar
 from enum import StrEnum
 from typing import Any, Literal
-from urllib.parse import urlsplit
 
 from starlette.types import Scope
 
@@ -42,6 +41,7 @@ from src.server.services import membership
 from src.server.services.policy import Policy, PolicyDenied
 from src.server.utils.api import caller_of
 from src.server.utils.pg_sanitize import normalize_uuid
+from src.utils.hosts import host_of as host_of
 
 logger = logging.getLogger(__name__)
 
@@ -494,15 +494,6 @@ def record_withheld_call(
         once=(user_id, rule, server, tool),
         auth=AGENT,
     )
-
-
-def host_of(url: Any) -> str | None:
-    """The host a URL names, for ``detail``: never its userinfo, path or
-    query, and None for anything that does not parse. Never raises."""
-    try:
-        return urlsplit(str(url)).hostname if url else None
-    except Exception:
-        return None
 
 
 def _route() -> dict[str, Any]:

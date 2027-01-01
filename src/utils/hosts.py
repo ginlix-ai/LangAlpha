@@ -11,8 +11,19 @@ from __future__ import annotations
 
 import ipaddress
 import re
+from typing import Any
+from urllib.parse import urlsplit
 
-__all__ = ["canonical_host", "idna_editions_differ"]
+from tld import get_fld
+
+__all__ = [
+    "canonical_host",
+    "canonical_host_of",
+    "host_of",
+    "idna_editions_differ",
+    "is_ip_address",
+    "registrable_domain",
+]
 
 # The separators IDNA treats as a label dot (RFC 3490 §3.1).
 _DOTS = re.compile("[.\u3002\uff0e\uff61]")
@@ -68,3 +79,46 @@ def idna_editions_differ(host: str) -> bool:
     """Whether clients following IDNA 2003 and IDNA 2008 dial different hosts
     for ``host``, so no single form of it can be checked."""
     return any(c in _DEVIATIONS for c in host.lower())
+
+
+def host_of(url: Any) -> str | None:
+    """The host a URL names as written, for a log line or a record: never its
+    userinfo, path or query, and None for anything that does not parse. Never
+    raises."""
+    try:
+        return urlsplit(str(url)).hostname if url else None
+    except Exception:
+        return None
+
+
+def canonical_host_of(url: str | None) -> str | None:
+    """:func:`canonical_host` of the host ``url`` names, so every spelling of
+    a host is that host; None when it names none."""
+    if not url:
+        return None
+    try:
+        return canonical_host(urlsplit(url).hostname)
+    except ValueError:
+        return None
+
+
+def is_ip_address(host: str) -> bool:
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return True
+
+
+def registrable_domain(host: str) -> str:
+    """The site (eTLD+1) a browser scopes ``host``'s cookies to; an address is
+    its own.
+
+    A name under no listed suffix falls to the list's default rule, which
+    makes its last label the suffix, as browsers do.
+    """
+    if is_ip_address(host):
+        return host
+    return get_fld(host, fix_protocol=True, fail_silently=True) or ".".join(
+        host.split(".")[-2:]
+    )
