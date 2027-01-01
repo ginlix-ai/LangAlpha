@@ -40,17 +40,13 @@ def init_sentry() -> None:
     dsn = os.getenv("SENTRY_DSN", "").strip()
     if not dsn or _enabled:
         return
-    try:
-        import sentry_sdk
-        from sentry_sdk.integrations.fastapi import FastApiIntegration
-        from sentry_sdk.integrations.httpx import HttpxIntegration
-        from sentry_sdk.integrations.httpx2 import Httpx2Integration
-        from sentry_sdk.integrations.logging import LoggingIntegration
-        from sentry_sdk.integrations.redis import RedisIntegration
-        from sentry_sdk.integrations.starlette import StarletteIntegration
-    except ImportError:
-        logger.warning("SENTRY_DSN is set but sentry-sdk is not installed")
-        return
+    import sentry_sdk
+    from sentry_sdk.integrations.fastapi import FastApiIntegration
+    from sentry_sdk.integrations.httpx import HttpxIntegration
+    from sentry_sdk.integrations.httpx2 import Httpx2Integration
+    from sentry_sdk.integrations.logging import LoggingIntegration
+    from sentry_sdk.integrations.redis import RedisIntegration
+    from sentry_sdk.integrations.starlette import StarletteIntegration
 
     from src.observability.langsmith_run import build_sha
 
