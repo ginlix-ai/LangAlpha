@@ -12,18 +12,6 @@ from src.server.services.automations import lifecycle
 from src.tools.wakeups import schedule
 
 
-@pytest.fixture
-def made_up(deploy):
-    """Put the given packs on disk, the first ``running`` of them listed in
-    ``config.yaml`` in that order (all of them by default)."""
-
-    def _load(*made: Pack, running: int | None = None) -> None:
-        listed = made if running is None else made[:running]
-        deploy(*(p.name for p in listed), on_disk=made)
-
-    return _load
-
-
 def _pack(name: str, *, wakeups: tuple[str, ...] = (), triggers: tuple[str, ...] = ()) -> Pack:
     return Pack(name=name, server=ServerPart(wakeup_kinds=wakeups, automation_triggers=triggers))
 

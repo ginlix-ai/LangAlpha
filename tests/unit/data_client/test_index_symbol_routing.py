@@ -33,9 +33,3 @@ class TestIndexRegionRouting:
     def test_us_indices_stay_us(self):
         assert symbol_market("^GSPC") == "us"
         assert symbol_market("^VIX") == "us"
-
-    def test_plain_us_equity_unchanged(self):
-        assert symbol_market("AAPL") == "us"
-
-    def test_cn_suffix_unchanged(self):
-        assert symbol_market("000300.SS") == "cn"

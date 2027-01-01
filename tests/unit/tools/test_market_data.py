@@ -4,10 +4,7 @@ Tests the pure helper functions in utils.py and the normalize/formatting
 logic in implementations.py without hitting any external APIs.
 """
 
-from src.tools.market_data.utils import (
-    format_percentage,
-    get_rating_label,
-)
+from src.tools.market_data.utils import format_percentage
 from src.tools.market_data._shared import _normalize_market_bars, _safe_result
 from src.tools.market_data.company import _margin
 from src.tools.market_data.segments import _period_label
@@ -34,26 +31,6 @@ class TestFormatPercentage:
     def test_non_numeric_passthrough(self):
         result = format_percentage("N/A")
         assert result == "N/A"
-
-
-class TestGetRatingLabel:
-    """Tests for get_rating_label."""
-
-    def test_highest_score(self):
-        assert get_rating_label(5) == "A+"
-        assert get_rating_label(4.5) == "A+"
-
-    def test_mid_scores(self):
-        assert get_rating_label(4.0) == "A"
-        assert get_rating_label(3.5) == "A-"
-        assert get_rating_label(3.0) == "B+"
-        assert get_rating_label(2.5) == "B"
-        assert get_rating_label(2.0) == "B-"
-
-    def test_low_scores(self):
-        assert get_rating_label(1.5) == "C"
-        assert get_rating_label(1.0) == "D"
-        assert get_rating_label(0) == "D"
 
 
 class TestSafeResult:

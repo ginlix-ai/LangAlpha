@@ -166,15 +166,6 @@ def _earlier_revision(raw: Any) -> Optional[int]:
     return None
 
 
-async def read_lineage(cache, cache_key: str) -> Lineage:
-    """*cache_key*'s :class:`Lineage`; a cache that cannot answer reads as none."""
-    try:
-        lineage = await cache.mget(list(_lineage_keys(cache_key)))
-    except Exception:
-        return Lineage(0, None)
-    return _lineage(cache_key, *lineage)
-
-
 def _lineage_keys(cache_key: str) -> Tuple[str, str, str]:
     return generation_key(cache_key), sequence_key(cache_key), lineage_key(cache_key)
 

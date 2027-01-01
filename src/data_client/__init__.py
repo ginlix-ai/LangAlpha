@@ -17,7 +17,6 @@ from .base import (  # noqa: F401 — re-export
     MarketDataSource,
     MarketIntelSource,
     NewsDataSource,
-    PriceDataProvider,
 )
 from .financial_data_provider import FinancialDataProvider  # noqa: F401 — re-export
 from .market_data_provider import is_us_symbol  # noqa: F401 — re-export
@@ -28,5 +27,4 @@ from .registry import (  # noqa: F401 — re-export
     get_news_data_provider,
     get_news_source,
     get_ticker_news_source,
-    get_price_provider,
 )

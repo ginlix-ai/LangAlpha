@@ -66,7 +66,7 @@ from src.packs.finance.series_lineage import (
     decide,
     generation_key,
     lineage_key,
-    read_lineage,
+    read_series,
     write_series,
 )
 from tests.unit.server.services.test_series_cache_core import _DAYS, _FakeCache, _fetch
@@ -405,9 +405,8 @@ async def _run(svc, cache, monkeypatch, rng: random.Random, series, *, only_plai
 
     async def stale():
         # Decide on this read, let another write land, then write.
-        raw = cache.store.get(key)
+        raw, lineage = await read_series(cache, key)
         stored = _parse_envelope(raw)
-        lineage = await read_lineage(cache, key)
         fetched = universe.answer(None, None)
         bars, source, _ = fetched
         fill_basis = SeriesBasis.of(source, ref, fetched.lineage)

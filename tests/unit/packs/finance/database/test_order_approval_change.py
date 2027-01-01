@@ -18,6 +18,7 @@ from src.packs.finance.database import order_attempts as module
 from src.packs.finance.database.order_attempts import consume_attempt, refuse_unasked_attempts
 from src.server.services.brokerage_orders import Failure
 from src.server.services.trading_permission import TRADING_AGREEMENT_VERSION
+from tests.unit.packs.finance.database.ledger_conn import LedgerConn
 
 #: The order ledger and its approval switches are finance's.
 pytestmark = pytest.mark.pack("finance")
@@ -26,41 +27,18 @@ OUT = "22222222-2222-4222-8222-222222222222"
 ATTEMPT = "11111111-1111-4111-8111-111111111111"
 
 
-class _Conn:
-    """The caller's transaction: the helper writes on it and never opens one.
-
-    One attempt waiting and one out with the vendor come back from the
-    statement; only the first is refused.
-    """
-
-    def __init__(self) -> None:
-        self.statements: list[tuple[str, tuple]] = []
-
-    @property
-    def sql(self) -> str:
-        return self.statements[-1][0]
-
-    @property
-    def params(self) -> tuple:
-        return self.statements[-1][1]
-
-    @asynccontextmanager
-    async def cursor(self, **_kwargs):
-        yield self
-
-    async def execute(self, sql, params=None):
-        self.statements.append((" ".join(sql.split()), tuple(params or ())))
-
-    async def fetchall(self):
-        return [
-            {"attempt_id": ATTEMPT, "status": "refused"},
-            {"attempt_id": OUT, "status": "submitting"},
-        ]
+def _conn() -> LedgerConn:
+    """One attempt waiting and one out with the vendor come back from the
+    statement; only the first is refused."""
+    return LedgerConn(
+        {"attempt_id": ATTEMPT, "status": "refused"},
+        {"attempt_id": OUT, "status": "submitting"},
+    )
 
 
 @pytest.mark.asyncio
 async def test_only_unasked_attempts_no_frame_has_carried_are_refused():
-    conn = _Conn()
+    conn = _conn()
 
     refused = await refuse_unasked_attempts(
         "user-1", ["live", "staged"], server="moomoo", conn=conn
@@ -85,7 +63,7 @@ async def test_only_unasked_attempts_no_frame_has_carried_are_refused():
 
 @pytest.mark.asyncio
 async def test_without_a_server_every_connection_is_refused():
-    conn = _Conn()
+    conn = _conn()
 
     await refuse_unasked_attempts("user-1", ["live"], conn=conn)
 
@@ -98,7 +76,7 @@ LOCK = "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))"
 
 @pytest.mark.asyncio
 async def test_the_refusal_takes_the_approval_lock_before_it_reads():
-    conn = _Conn()
+    conn = _conn()
 
     await refuse_unasked_attempts("user-1", ["live"], conn=conn)
 

@@ -11,13 +11,14 @@ from __future__ import annotations
 import asyncio
 import uuid
 from contextlib import asynccontextmanager
-from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
 import pytest_asyncio
 from psycopg.rows import dict_row, tuple_row
+
+from tests.integration.market_target_rows import seed_target
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio(loop_scope="session")]
 
@@ -266,20 +267,9 @@ async def test_a_capped_wait_on_an_idle_thread_waits_for_its_next_turn(
 
 
 async def _hit(thread, db_conn) -> str:
-    from src.packs.finance.database.market_targets import (
-        arm_target,
-        fire_targets,
-        idempotency_key,
-    )
+    from src.packs.finance.database.market_targets import fire_targets, idempotency_key
 
-    now = datetime.now(timezone.utc)
-    target = await arm_target(
-        thread_id=thread.id, user_id=thread.user_id, symbol="AAA", market="stock",
-        kind="above", value=10.0, pct_from=None, armed_price=None,
-        expires_at=now + timedelta(hours=6), warn_at=now + timedelta(hours=5),
-        max_armed=10,
-    )
-    target_id = str(target["target_id"])
+    target_id = await seed_target(thread, "AAA")
     fired = await fire_targets([target_id], 11.0)
     assert [str(r["target_id"]) for r in fired] == [target_id]
     return await _id_of(db_conn, idempotency_key(target_id, "hit"))

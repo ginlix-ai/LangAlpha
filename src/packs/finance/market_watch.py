@@ -22,7 +22,6 @@ Every stamp is also attested in the turn's provenance stream (one
 ``market_data`` record per watched symbol).
 """
 
-import inspect
 import logging
 import time
 from datetime import datetime, timezone
@@ -343,9 +342,7 @@ class MarketWatchMiddleware(AgentMiddleware):
         """Fetch + format a quote block; None on failure/empty, '' when every row
         holds its last print overnight. Updates throttle state."""
         try:
-            provider = get_market_data_provider()
-            if inspect.isawaitable(provider):
-                provider = await provider
+            provider = await get_market_data_provider()
             snaps = await provider.get_snapshots(
                 symbols, asset_type="stocks", user_id=user_id
             )

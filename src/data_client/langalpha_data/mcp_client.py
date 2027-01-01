@@ -27,10 +27,6 @@ from .v2_routes import LangAlphaDataV2Routes, path_segment
 
 logger = logging.getLogger(__name__)
 
-# ---------------------------------------------------------------------------
-# Interval mapping (shared with MCP server for validation)
-# ---------------------------------------------------------------------------
-
 LANGALPHA_DATA_INTERVAL_MAP: dict[str, str] = {
     "1min": "1/minute",
     "5min": "5/minute",
@@ -44,10 +40,6 @@ LANGALPHA_DATA_INTERVAL_MAP: dict[str, str] = {
 }
 
 DAILY_INTERVALS: set[str] = {"daily", "1day"}
-
-# ---------------------------------------------------------------------------
-# Date/time utilities
-# ---------------------------------------------------------------------------
 
 
 def split_date_time(value: str | None) -> tuple[str | None, str | None]:
@@ -139,10 +131,6 @@ def filter_bars_by_time(
     return filtered
 
 
-# ---------------------------------------------------------------------------
-# Token file helpers
-# ---------------------------------------------------------------------------
-
 # Token file path. The host injects LANGALPHA_DATA_TOKEN_FILE with the exact path it
 # uploaded to (_token_file_path = <work_dir>/_internal/.mcp_tokens.json), so the
 # reader never has to guess. $HOME is NOT reliable here: Daytona sandboxes run as
@@ -181,10 +169,6 @@ def _token_stamp() -> tuple[int, int, int] | None:
         return None
     return (st.st_ino, st.st_mtime_ns, st.st_size)
 
-
-# ---------------------------------------------------------------------------
-# Client
-# ---------------------------------------------------------------------------
 
 _MAX_PAGES = 10  # Up to 500k bars (10 × 50k)
 
@@ -548,42 +532,28 @@ class LangAlphaDataMCPClient(LangAlphaDataV2Routes):
                 if "retry_after" in failure:
                     result["retry_after"] = max(result.get("retry_after", 0), failure["retry_after"])
 
-        if data_type in ("short_interest", "both"):
+        for section, path, day, action in (
+            ("short_interest", "short-interest", "settlement_date", "Short interest fetch"),
+            ("short_volume", "short-volume", "date", "Short volume fetch"),
+        ):
+            if data_type not in (section, "both"):
+                continue
             params: dict[str, Any] = {
                 "ticker": stock_ticker(symbol),
                 "limit": limit,
-                "sort": "settlement_date.desc",
+                "sort": f"{day}.desc",
             }
             if from_date:
-                params["settlement_date.gte"] = from_date
+                params[f"{day}.gte"] = from_date
             if to_date:
-                params["settlement_date.lte"] = to_date
+                params[f"{day}.lte"] = to_date
             try:
                 resp = await self.request(
-                    "GET", "/api/v1/data/stocks/short-interest", params=params,
+                    "GET", f"/api/v1/data/stocks/{path}", params=params,
                 )
                 resp.raise_for_status()
-                result["short_interest"] = resp.json().get("results", [])
+                result[section] = resp.json().get("results", [])
             except Exception as e:  # noqa: BLE001
-                failed("short_interest", "Short interest fetch", e)
-
-        if data_type in ("short_volume", "both"):
-            params = {
-                "ticker": stock_ticker(symbol),
-                "limit": limit,
-                "sort": "date.desc",
-            }
-            if from_date:
-                params["date.gte"] = from_date
-            if to_date:
-                params["date.lte"] = to_date
-            try:
-                resp = await self.request(
-                    "GET", "/api/v1/data/stocks/short-volume", params=params,
-                )
-                resp.raise_for_status()
-                result["short_volume"] = resp.json().get("results", [])
-            except Exception as e:  # noqa: BLE001
-                failed("short_volume", "Short volume fetch", e)
+                failed(section, action, e)
 
         return result

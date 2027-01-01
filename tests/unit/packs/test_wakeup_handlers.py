@@ -21,18 +21,6 @@ from tests.unit.server.services.wakeups.rows import base_row
 NOW = datetime(2026, 10, 21, 14, 0, tzinfo=timezone.utc)
 
 
-@pytest.fixture
-def made_up(deploy):
-    """Put the given packs on disk, the first ``running`` of them listed in
-    ``config.yaml`` in that order (all of them by default)."""
-
-    def _load(*made: Pack, running: int | None = None) -> None:
-        listed = made if running is None else made[:running]
-        deploy(*(p.name for p in listed), on_disk=made)
-
-    return _load
-
-
 async def _sweep_tide():
     return {"tides": 1}
 

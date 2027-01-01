@@ -82,32 +82,19 @@ class SnapshotSource(FakeSource):
 # ---------------------------------------------------------------------------
 
 class TestSymbolMarket:
-    def test_bare_symbol_is_us(self):
-        assert symbol_market("AAPL") == "us"
-
-    def test_us_suffix(self):
-        assert symbol_market("AAPL.US") == "us"
-
-    def test_hk_suffix(self):
-        assert symbol_market("0700.HK") == "hk"
-
-    def test_shanghai_suffix(self):
-        assert symbol_market("600519.SS") == "cn"
-
-    def test_shenzhen_suffix(self):
-        assert symbol_market("000001.SZ") == "cn"
-
-    def test_london_suffix(self):
-        assert symbol_market("SHEL.L") == "uk"
-
-    def test_tokyo_suffix(self):
-        assert symbol_market("7203.T") == "jp"
-
-    def test_unknown_suffix(self):
-        assert symbol_market("XYZ.ZZ") == "other"
-
-    def test_case_insensitive(self):
-        assert symbol_market("0700.hk") == "hk"
+    @pytest.mark.parametrize(("symbol", "market"), [
+        ("AAPL", "us"),
+        ("AAPL.US", "us"),
+        ("0700.HK", "hk"),
+        ("0700.hk", "hk"),
+        ("600519.SS", "cn"),
+        ("000001.SZ", "cn"),
+        ("SHEL.L", "uk"),
+        ("7203.T", "jp"),
+        ("XYZ.ZZ", "other"),
+    ])
+    def test_a_suffix_names_its_market(self, symbol, market):
+        assert symbol_market(symbol) == market
 
     def test_full_width_spelling_routes_like_to_canonical_reads_it(self):
         # A Chinese IME types full-width forms and the ideographic full stop.
@@ -125,7 +112,7 @@ class TestMarketDataProvider:
     async def test_single_provider_passthrough(self):
         src = FakeSource("primary")
         provider = MarketDataProvider([ProviderEntry("primary", src, {"all"})])
-        result = await provider.get_intraday(symbol="AAPL", interval="1min")
+        result, _, _ = await provider.get_intraday_with_source(symbol="AAPL", interval="1min")
         assert len(result) == 1
         assert src.calls == [("get_intraday", {"symbol": "AAPL", "interval": "1min", "from_date": None, "to_date": None, "is_index": False, "user_id": None})]
 
@@ -137,7 +124,7 @@ class TestMarketDataProvider:
             ProviderEntry("us-feed", primary, {"us"}),
             ProviderEntry("fmp", fallback, {"all"}),
         ])
-        result = await provider.get_intraday(symbol="AAPL", interval="1min")
+        result, _, _ = await provider.get_intraday_with_source(symbol="AAPL", interval="1min")
         assert len(result) == 1
         assert len(primary.calls) == 1
         assert len(fallback.calls) == 0
@@ -150,7 +137,7 @@ class TestMarketDataProvider:
             ProviderEntry("us-feed", primary, {"us"}),
             ProviderEntry("fmp", fallback, {"all"}),
         ])
-        result = await provider.get_intraday(symbol="AAPL", interval="1min")
+        result, _, _ = await provider.get_intraday_with_source(symbol="AAPL", interval="1min")
         assert len(result) == 1
         assert len(primary.calls) == 1
         assert len(fallback.calls) == 1
@@ -163,7 +150,7 @@ class TestMarketDataProvider:
             ProviderEntry("us-feed", us_only, {"us"}),
             ProviderEntry("fmp", global_src, {"all"}),
         ])
-        result = await provider.get_daily(symbol="0700.HK")
+        result, _, _ = await provider.get_daily_with_source(symbol="0700.HK")
         assert len(result) == 1
         assert len(us_only.calls) == 0  # skipped — no HK market coverage
         assert len(global_src.calls) == 1
@@ -203,7 +190,7 @@ class TestMarketDataProvider:
             ProviderEntry("b", src2, {"all"}),
         ])
         with pytest.raises(RuntimeError, match="a daily error"):
-            await provider.get_daily(symbol="AAPL")
+            await provider.get_daily_with_source(symbol="AAPL")
 
     @pytest.mark.asyncio
     async def test_no_providers_for_market_raises(self):
@@ -212,7 +199,7 @@ class TestMarketDataProvider:
             ProviderEntry("us-feed", us_only, {"us"}),
         ])
         with pytest.raises(RuntimeError, match="No data source configured"):
-            await provider.get_intraday(symbol="0700.HK", interval="1min")
+            await provider.get_intraday_with_source(symbol="0700.HK", interval="1min")
 
     @pytest.mark.asyncio
     async def test_close_closes_all_sources(self):
@@ -253,7 +240,7 @@ class TestMarketDataProvider:
     async def test_get_daily_passthrough(self):
         src = FakeSource("fmp")
         provider = MarketDataProvider([ProviderEntry("fmp", src, {"all"})])
-        result = await provider.get_daily(symbol="MSFT", from_date="2025-01-01", to_date="2025-06-01")
+        result, _, _ = await provider.get_daily_with_source(symbol="MSFT", from_date="2025-01-01", to_date="2025-06-01")
         assert len(result) == 1
         assert src.calls[0] == ("get_daily", {
             "symbol": "MSFT",
@@ -273,16 +260,16 @@ class TestMarketDataProvider:
             ProviderEntry("fmp", global_src, {"all"}),
         ])
 
-        await provider.get_intraday(symbol="0700.HK", interval="1min")
+        await provider.get_intraday_with_source(symbol="0700.HK", interval="1min")
         assert len(asia_src.calls) == 1
         assert len(global_src.calls) == 0
 
-        await provider.get_intraday(symbol="600519.SS", interval="1min")
+        await provider.get_intraday_with_source(symbol="600519.SS", interval="1min")
         assert len(asia_src.calls) == 2
         assert len(global_src.calls) == 0
 
         # US symbol should skip asia provider
-        await provider.get_intraday(symbol="AAPL", interval="1min")
+        await provider.get_intraday_with_source(symbol="AAPL", interval="1min")
         assert len(asia_src.calls) == 2  # unchanged
         assert len(global_src.calls) == 1
 
@@ -696,7 +683,7 @@ class TestFMPDataSourceIntervalGuard:
 
         provider = MarketDataProvider([ProviderEntry("only", IntervalAwareSource(), {"all"})])
         with pytest.raises(ValueError, match="1s not supported"):
-            await provider.get_intraday(symbol="AAPL", interval="1s")
+            await provider.get_intraday_with_source(symbol="AAPL", interval="1s")
 
 
 # ---------------------------------------------------------------------------
@@ -704,13 +691,6 @@ class TestFMPDataSourceIntervalGuard:
 # ---------------------------------------------------------------------------
 
 class TestConfigAccessor:
-    def test_default_providers_when_no_config(self):
-        """get_market_data_providers returns FMP-only when key is missing."""
-        from src.config.settings import get_nested_config
-        # The function uses get_nested_config with a default
-        result = get_nested_config("market_data.providers_nonexistent", [{"name": "fmp", "markets": ["all"]}])
-        assert result == [{"name": "fmp", "markets": ["all"]}]
-
     def test_actual_config_has_providers(self):
         """config.yaml should have market_data.providers configured."""
         from src.config.settings import get_market_data_providers
@@ -782,7 +762,7 @@ class TestCapabilityRouting:
             ProviderEntry("yfinance", yf, {"all"}),
         ])
         with pytest.raises(RuntimeError):
-            await provider.get_intraday("0700.HK", interval="1hour")
+            await provider.get_intraday_with_source("0700.HK", interval="1hour")
         assert len(yf.calls) == 1
 
     def test_source_names_deduplicated_in_order(self):

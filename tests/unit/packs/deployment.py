@@ -88,6 +88,18 @@ def deploy() -> Iterator[Callable[..., None]]:
 
 
 @pytest.fixture
+def made_up(deploy) -> Callable[..., None]:
+    """Put the given packs on disk, the first ``running`` of them listed in
+    ``config.yaml`` in that order (all of them by default)."""
+
+    def _load(*made: Pack, running: int | None = None) -> None:
+        listed = made if running is None else made[:running]
+        deploy(*(p.name for p in listed), on_disk=made)
+
+    return _load
+
+
+@pytest.fixture
 def without_finance(deploy) -> None:
     """No pack runs; finance is still on disk."""
     deploy()

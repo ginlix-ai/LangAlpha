@@ -228,22 +228,6 @@ class LangAlphaDataClient(LangAlphaDataV2Routes):
         resp.raise_for_status()
         return resp.json()
 
-    async def get_option_contract(
-        self,
-        options_ticker: str,
-        user_id: str | None = None,
-    ) -> dict[str, Any]:
-        """Fetch a single options contract by ticker.
-
-        ``GET /api/v1/data/options/contracts/{options_ticker}``
-        """
-        resp = await self.http.get(
-            f"/api/v1/data/options/contracts/{path_segment(options_ticker)}",
-            headers=self._user_headers(user_id),
-        )
-        resp.raise_for_status()
-        return resp.json()
-
     async def get_short_interest(
         self,
         symbol: str,

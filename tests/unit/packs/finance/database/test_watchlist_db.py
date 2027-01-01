@@ -8,7 +8,7 @@ and ownership/duplicate validation.
 import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
-from unittest.mock import AsyncMock, patch
+from unittest.mock import patch
 
 import pytest
 
@@ -16,34 +16,6 @@ import pytest
 # ---------------------------------------------------------------------------
 # Fixture: patch get_db_connection at the watchlist module's import location
 # ---------------------------------------------------------------------------
-
-@pytest.fixture
-def mock_cursor():
-    """AsyncMock cursor with execute/fetchone/fetchall."""
-    cursor = AsyncMock()
-    cursor.execute = AsyncMock()
-    cursor.fetchone = AsyncMock(return_value=None)
-    cursor.fetchall = AsyncMock(return_value=[])
-    cursor.rowcount = 0
-    return cursor
-
-
-@pytest.fixture
-def mock_connection(mock_cursor):
-    conn = AsyncMock()
-
-    @asynccontextmanager
-    async def _cursor_cm(**kwargs):
-        yield mock_cursor
-
-    conn.cursor = _cursor_cm
-    @asynccontextmanager
-    async def _transaction_cm():
-        yield
-
-    conn.transaction = _transaction_cm
-    return conn
-
 
 @pytest.fixture
 def wl_mock_db(mock_connection):
@@ -244,15 +216,14 @@ async def test_get_or_create_default_watchlist_creates(wl_mock_db, mock_cursor):
 
 @pytest.mark.asyncio
 async def test_create_watchlist_item(wl_mock_db, mock_cursor):
-    """create_watchlist_item inserts item after ownership + duplicate checks."""
+    """create_watchlist_item inserts the item after the ownership check."""
     from src.packs.finance.database.watchlist import create_watchlist_item
 
     item = _item_row(symbol="AAPL")
-    # fetchone calls: 1) verify watchlist exists, 2) check duplicate, 3) INSERT RETURNING
+    # fetchone calls: 1) verify watchlist exists, 2) INSERT RETURNING
     mock_cursor.fetchone.side_effect = [
-        {"watchlist_id": "wl-1"},  # watchlist exists
-        None,                      # no duplicate
-        item,                      # inserted row
+        {"has_item": False},  # watchlist exists, without it
+        item,                 # inserted row
     ]
 
     result = await create_watchlist_item(
@@ -263,8 +234,8 @@ async def test_create_watchlist_item(wl_mock_db, mock_cursor):
     )
 
     assert result["symbol"] == "AAPL"
-    # The profile lock, then the two checks and the INSERT
-    assert mock_cursor.execute.await_count == 4
+    # The profile lock, the watchlist check and the INSERT
+    assert mock_cursor.execute.await_count == 3
 
 
 @pytest.mark.asyncio
@@ -278,25 +249,6 @@ async def test_create_watchlist_item_watchlist_not_found(wl_mock_db, mock_cursor
         await create_watchlist_item(
             user_id="user-1",
             watchlist_id="nonexistent",
-            symbol="AAPL",
-            instrument_type="stock",
-        )
-
-
-@pytest.mark.asyncio
-async def test_create_watchlist_item_duplicate(wl_mock_db, mock_cursor):
-    """create_watchlist_item raises ValueError for duplicate symbol+type."""
-    from src.packs.finance.database.watchlist import create_watchlist_item
-
-    mock_cursor.fetchone.side_effect = [
-        {"watchlist_id": "wl-1"},           # watchlist exists
-        {"watchlist_item_id": "existing"},   # duplicate found
-    ]
-
-    with pytest.raises(ValueError, match="already exists"):
-        await create_watchlist_item(
-            user_id="user-1",
-            watchlist_id="wl-1",
             symbol="AAPL",
             instrument_type="stock",
         )
@@ -369,16 +321,13 @@ async def test_delete_watchlist_item_not_found(wl_mock_db, mock_cursor):
 
 
 @pytest.mark.asyncio
-async def test_create_watchlist_item_insert_race_is_a_duplicate(wl_mock_db, mock_cursor):
-    """The profile lock serializes a user's adds, so the unique index is the
-    backstop: a violation there must still read as "already exists", not a 500."""
-    from psycopg.errors import UniqueViolation
-
+async def test_create_watchlist_item_duplicate(wl_mock_db, mock_cursor):
+    """The insert skips a row that is already there and returns nothing, which
+    must read as "already exists", not a 500."""
     from src.packs.finance.database.watchlist import create_watchlist_item
 
-    mock_cursor.fetchone.side_effect = [{"watchlist_id": "wl-1"}, None]
-    # Profile lock, watchlist check, duplicate check, then the INSERT.
-    mock_cursor.execute.side_effect = [None, None, None, UniqueViolation()]
+    # Not there at the check, then added by another request before the INSERT.
+    mock_cursor.fetchone.side_effect = [{"has_item": False}, None]
 
     with pytest.raises(ValueError, match="already exists"):
         await create_watchlist_item(

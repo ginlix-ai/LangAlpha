@@ -34,9 +34,7 @@ def _rejected(requested: Optional[List[str]], watched: List[str]) -> List[str]:
     seen: set = set()
     out: List[str] = []
     for raw in requested or []:
-        if not isinstance(raw, (str, int)):
-            continue
-        sym = str(raw).strip().upper()[:20]
+        sym = raw.strip().upper()[:20]
         if sym and sym not in accepted and sym not in seen:
             seen.add(sym)
             out.append(sym)

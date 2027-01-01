@@ -27,7 +27,6 @@ logger = logging.getLogger(__name__)
 HOOK_TYPE = "market_target"
 
 Notice = Literal["hit", "expiring"]
-TargetKind = Literal["above", "below", "pct_up", "pct_down"]
 
 TARGET_COLUMNS = """
     target_id, conversation_thread_id, user_id, symbol, market, kind, value,
@@ -115,93 +114,8 @@ async def _enqueue_notice(cur, target: Dict[str, Any], notice: Notice) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Arming and reading (the agent's tool, the thread API)
+# Reading and cancelling (the thread API)
 # ---------------------------------------------------------------------------
-
-
-class _CapReached(Exception):
-    pass
-
-
-async def arm_target(**kwargs: Any) -> Optional[Dict[str, Any]]:
-    """Arm a target, replacing an armed one of the same kind on the listing,
-    the symbol in its market.
-
-    Returns the new row, or None when the thread already holds ``max_armed``
-    other armed targets. The replace and the cap check share a transaction
-    under a row lock on the thread, so two parallel tool calls in one turn
-    can neither both pass the cap nor both insert the same kind. A refusal
-    rolls the replace back with it: it must not cancel the target it meant
-    to replace.
-    """
-    try:
-        return await _arm(**kwargs)
-    except _CapReached:
-        return None
-
-
-async def _arm(
-    *,
-    thread_id: str,
-    user_id: str,
-    symbol: str,
-    market: str,
-    kind: TargetKind,
-    value: float,
-    pct_from: Optional[str],
-    armed_price: Optional[float],
-    expires_at: datetime,
-    warn_at: datetime,
-    max_armed: int,
-) -> Dict[str, Any]:
-    async with get_db_connection() as conn:
-        async with conn.transaction():
-            async with conn.cursor(row_factory=dict_row) as cur:
-                # NO KEY UPDATE still serializes two arms on one thread, but
-                # lets through the KEY SHARE that hook_outbox's foreign key
-                # takes on this row. fire_targets and claim_due_warnings hold
-                # a target row and then enqueue a notice, so under FOR UPDATE
-                # an arm waiting on that target row deadlocks with them.
-                await cur.execute(
-                    """
-                    SELECT 1 FROM conversation_threads
-                    WHERE conversation_thread_id = %s
-                    FOR NO KEY UPDATE
-                    """,
-                    (thread_id,),
-                )
-                await cur.execute(
-                    """
-                    UPDATE market_watch_targets
-                    SET status = 'cancelled', updated_at = NOW()
-                    WHERE conversation_thread_id = %s AND symbol = %s
-                      AND market = %s AND kind = %s AND status = 'armed'
-                    """,
-                    (thread_id, symbol, market, kind),
-                )
-                await cur.execute(
-                    """
-                    SELECT COUNT(*) AS n FROM market_watch_targets
-                    WHERE conversation_thread_id = %s AND status = 'armed'
-                      AND expires_at > NOW()
-                    """,
-                    (thread_id,),
-                )
-                if (await cur.fetchone())["n"] >= max_armed:
-                    raise _CapReached()
-                await cur.execute(
-                    f"""
-                    INSERT INTO market_watch_targets (
-                        conversation_thread_id, user_id, symbol, market, kind,
-                        value, pct_from, armed_price, expires_at, warn_at
-                    )
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-                    RETURNING {TARGET_COLUMNS}
-                    """,
-                    (thread_id, user_id, symbol, market, kind, value, pct_from,
-                     armed_price, expires_at, warn_at),
-                )
-                return _normalize(await cur.fetchone())
 
 
 async def get_target(target_id: str) -> Optional[Dict[str, Any]]:

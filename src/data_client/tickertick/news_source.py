@@ -10,9 +10,9 @@ from __future__ import annotations
 
 import logging
 import re
-from datetime import datetime, timezone
 from typing import Any
 
+from ..news_merge import instant
 from .client import TickerTickClient
 
 logger = logging.getLogger(__name__)
@@ -30,17 +30,6 @@ _TICKER_RE = re.compile(r"^[A-Za-z0-9.\-]{1,15}$")
 # window is resumed through the cursor.
 _WINDOW_PAGE_SIZE = 150
 _WINDOW_MAX_PAGES = 2
-
-
-def _parse_time(value: str | None) -> datetime | None:
-    """Parse an ISO-8601 instant or date (naive reads as UTC); None when unparseable."""
-    if not value:
-        return None
-    try:
-        parsed = datetime.fromisoformat(value)
-    except ValueError:
-        return None
-    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
 
 
 def _build_query(tickers: list[str] | None) -> str:
@@ -94,8 +83,8 @@ class TickerTickNewsSource:
         user_id: str | None = None,
     ) -> dict[str, Any]:
         query = _build_query(tickers)
-        after = _parse_time(published_after)
-        before = _parse_time(published_before)
+        after = instant(published_after)
+        before = instant(published_before)
         windowed = after is not None or before is not None
         page_size = _WINDOW_PAGE_SIZE if windowed else limit
         results: list[dict[str, Any]] = []
@@ -118,7 +107,7 @@ class TickerTickNewsSource:
                     article = _normalize_story(story)
                     last_id = article["id"]
                     if windowed:
-                        published = _parse_time(article["published_at"])
+                        published = instant(article["published_at"])
                         if published is None or (before and published > before):
                             continue
                         if after and published < after:

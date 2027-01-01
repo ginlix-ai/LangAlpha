@@ -346,8 +346,6 @@ async def test_the_source_answers_every_market_a_routing_cell_may_promote_it_to(
 async def test_a_cap_or_missing_sessions_reach_the_chain_as_short_of_the_window(cap, gaps):
     # The series cache refreshes such a series sooner, refills it whole and
     # never settles it complete, whichever of the two it is.
-    from src.data_client.market_data_provider import MarketDataProvider, ProviderEntry
-
     wire = bars_wire()
     wire["header"]["coverage"] = {
         **(wire["header"].get("coverage") or {}), "truncated": cap,

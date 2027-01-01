@@ -14,13 +14,15 @@ from __future__ import annotations
 import asyncio
 import uuid
 from contextlib import asynccontextmanager
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
 import pytest_asyncio
 from psycopg.rows import dict_row, tuple_row
+
+from tests.integration.market_target_rows import seed_target
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio(loop_scope="session")]
 
@@ -73,18 +75,6 @@ async def thread(seed_workspace, patched_get_db_connection, monkeypatch):
     return made
 
 
-async def _arm(thread, symbol: str, *, warn_in: timedelta, expires_in: timedelta) -> str:
-    from src.packs.finance.database.market_targets import arm_target
-
-    now = datetime.now(timezone.utc)
-    row = await arm_target(
-        thread_id=thread.id, user_id=thread.user_id, symbol=symbol, market="stock",
-        kind="above", value=10.0, pct_from=None, armed_price=None,
-        expires_at=now + expires_in, warn_at=now + warn_in, max_armed=10,
-    )
-    return str(row["target_id"])
-
-
 async def _job_id(db_conn, target_id: str, notice: str) -> str:
     from src.packs.finance.database.market_targets import idempotency_key
 
@@ -98,7 +88,7 @@ async def _job_id(db_conn, target_id: str, notice: str) -> str:
 async def _hit(thread, db_conn, symbol: str) -> SimpleNamespace:
     from src.packs.finance.database.market_targets import fire_targets
 
-    target = await _arm(
+    target = await seed_target(
         thread, symbol, warn_in=timedelta(hours=5), expires_in=timedelta(hours=6)
     )
     assert [str(r["target_id"]) for r in await fire_targets([target], 11.0)] == [target]
@@ -108,7 +98,7 @@ async def _hit(thread, db_conn, symbol: str) -> SimpleNamespace:
 async def _reminder(thread, db_conn, symbol: str) -> SimpleNamespace:
     from src.packs.finance.database.market_targets import claim_due_warnings
 
-    target = await _arm(
+    target = await seed_target(
         thread, symbol, warn_in=timedelta(minutes=-1), expires_in=timedelta(minutes=30)
     )
     assert target in {str(r["target_id"]) for r in await claim_due_warnings()}

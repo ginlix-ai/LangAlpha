@@ -84,16 +84,6 @@ def _family(
     return family
 
 
-@pytest.fixture
-def made_up(deploy):
-    """The given packs on disk, the first ``running`` of them listed."""
-
-    def _load(*made: Pack, running: int) -> None:
-        deploy(*(p.name for p in made[:running]), on_disk=made)
-
-    return _load
-
-
 def _pack(name: str, *families) -> Pack:
     return Pack(name=name, server=ServerPart(connector_families=lambda: families))
 

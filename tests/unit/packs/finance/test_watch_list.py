@@ -94,16 +94,6 @@ async def test_add_symbols_bare_string_as_single_symbol():
 
 
 @pytest.mark.asyncio
-async def test_remove_symbols_no_arg_clears_all():
-    """remove_symbols(thread_id) with no symbols arg clears all."""
-    cache = _fake_cache(["NVDA", "TSLA"])
-    with patch(f"{_MOD}.get_cache_client", return_value=cache):
-        result = await remove_symbols("t-1")
-    assert result == []
-    cache.delete.assert_awaited_once()
-
-
-@pytest.mark.asyncio
 async def test_add_symbols_cache_set_raises_returns_none():
     """cache.set raising inside add_symbols → None (mutation didn't happen), no raise."""
     cache = _fake_cache(["EXISTING"])

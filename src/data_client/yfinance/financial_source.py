@@ -14,6 +14,7 @@ from datetime import datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
+import pandas as pd
 import yfinance as yf
 from market_protocol import display_spelling, to_major_units
 from market_protocol.symbology import MINOR_UNIT_PLACES
@@ -35,13 +36,8 @@ def _clean_value(val: Any) -> Any:
     if val is None:
         return None
     # pandas NA/NaT
-    try:
-        import pandas as pd
-
-        if val is pd.NA or val is pd.NaT:
-            return None
-    except ImportError:
-        pass
+    if val is pd.NA or val is pd.NaT:
+        return None
     if isinstance(val, float) and val != val:  # NaN
         return None
     if hasattr(val, "isoformat"):
@@ -60,7 +56,6 @@ def _dataframe_to_records(df, limit: int | None = None) -> list[dict[str, Any]]:
     """
     if df is None or df.empty:
         return []
-    df = df.copy()
     records = []
     for col in df.columns:
         period: dict[str, Any] = {}
@@ -404,7 +399,6 @@ def _get_price_performance(symbol: str) -> list[dict[str, Any]]:
         return []
     if df is None or df.empty:
         return []
-    df = df.copy()
     close = df["Close"]
     latest = float(close.iloc[-1])
 
@@ -618,11 +612,7 @@ def _screen_query(
 
 def _screen_stocks_sync(**filters: Any) -> list[dict[str, Any]]:
     """Run yfinance screener with FMP-compatible filter kwargs, largest caps first."""
-    try:
-        from yfinance.screener.screener import screen as yf_screen
-    except ImportError:
-        logger.warning("yfinance screener module not available")
-        return []
+    from yfinance.screener.screener import screen as yf_screen
 
     if filters.get("isEtf") or filters.get("isFund"):
         raise ValueError("Yahoo's screen covers stocks only; a fund or ETF screen needs FMP")

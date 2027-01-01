@@ -28,7 +28,7 @@ from market_protocol import (
 )
 
 from ._shared import _get_user_id, _mark_failure, _mark_no_data, _normalize_market_bars
-from .prices import _calculate_price_statistics
+from .prices import _calculate_price_statistics, chart_bars
 
 logger = logging.getLogger(__name__)
 
@@ -377,18 +377,7 @@ async def _fetch_index_day_snapshot(
         if day_date and (snapshot_date is None or day_date > snapshot_date):
             snapshot_date = day_date
 
-        ohlcv = [
-            {
-                "date": b.get("date"),
-                "open": b.get("open"),
-                "high": b.get("high"),
-                "low": b.get("low"),
-                "close": b.get("close"),
-                "volume": b.get("volume"),
-            }
-            for b in reversed(bars)
-            if b.get("date")
-        ]
+        ohlcv = chart_bars(reversed(bars))
         stats = _calculate_price_statistics(bars)
         artifact_indices[symbol] = {
             "name": _get_index_name(symbol),

@@ -109,6 +109,14 @@ def _write_token(path, token: str, url_key: str = "langalpha_data_url") -> None:
     os.replace(staged, path)
 
 
+def _client(handler) -> LangAlphaDataMCPClient:
+    client = LangAlphaDataMCPClient()
+    client._http = httpx.AsyncClient(
+        base_url="http://langalpha-data.test", transport=httpx.MockTransport(handler)
+    )
+    return client
+
+
 class TestTokenFile:
     """The server writes every token; the client only reads, so a new one
     reaches it by the file changing."""
@@ -119,14 +127,6 @@ class TestTokenFile:
         monkeypatch.setattr(mcp_client, "TOKEN_FILE", path)
         return path
 
-    @staticmethod
-    def _client(handler) -> LangAlphaDataMCPClient:
-        client = LangAlphaDataMCPClient()
-        client._http = httpx.AsyncClient(
-            base_url="http://langalpha-data.test", transport=httpx.MockTransport(handler)
-        )
-        return client
-
     @pytest.mark.asyncio
     async def test_a_replaced_file_is_read_before_the_next_request(self, token_file):
         seen: list[str] = []
@@ -135,7 +135,7 @@ class TestTokenFile:
             seen.append(request.headers["Authorization"])
             return httpx.Response(200, json={})
 
-        client = self._client(handler)
+        client = _client(handler)
         try:
             _write_token(token_file, "one")
             await client.request("GET", "/api/v2/data/quotes")
@@ -170,7 +170,7 @@ class TestTokenFile:
             _write_token(token_file, "fresh")
             return httpx.Response(401, json={"detail": "expired"})
 
-        client = self._client(handler)
+        client = _client(handler)
         try:
             _write_token(token_file, "stale")
             resp = await client.request("GET", "/api/v2/data/quotes")
@@ -188,7 +188,7 @@ class TestTokenFile:
             seen.append(request.headers["Authorization"])
             return httpx.Response(401, json={"detail": "revoked"})
 
-        client = self._client(handler)
+        client = _client(handler)
         try:
             _write_token(token_file, "revoked")
             resp = await client.request("GET", "/api/v2/data/quotes")
@@ -331,14 +331,6 @@ class TestFetchStockDataWindow:
 
 class TestFetchStockDataPageCap:
     @staticmethod
-    def _client(answer):
-        client = LangAlphaDataMCPClient()
-        client._http = httpx.AsyncClient(
-            base_url="http://langalpha-data.test", transport=httpx.MockTransport(answer)
-        )
-        return client
-
-    @staticmethod
     def _bar(day: int) -> dict:
         from datetime import datetime
         from zoneinfo import ZoneInfo
@@ -358,7 +350,7 @@ class TestFetchStockDataPageCap:
                 200, json={"results": [self._bar(17 - len(asked))], "next_cursor": f"c{len(asked)}"}
             )
 
-        client = self._client(answer)
+        client = _client(answer)
         try:
             fetched = await client.fetch_stock_data("AAPL", "1day", "2026-10-01", "2026-10-16")
         finally:
@@ -370,7 +362,7 @@ class TestFetchStockDataPageCap:
 
     @pytest.mark.asyncio
     async def test_a_walk_that_reaches_its_last_page_is_whole(self):
-        client = self._client(lambda request: httpx.Response(200, json={"results": [self._bar(16)]}))
+        client = _client(lambda request: httpx.Response(200, json={"results": [self._bar(16)]}))
         try:
             fetched = await client.fetch_stock_data("AAPL", "1day", "2026-10-01", "2026-10-16")
         finally:

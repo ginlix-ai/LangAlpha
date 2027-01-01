@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -580,6 +582,48 @@ def test_a_server_class_with_no_switch_is_refused_at_install(installing):
         installing((part,))
 
 
+@contextmanager
+def _agent_build(**config: Any) -> Iterator[tuple[Any, GenericFakeChatModel, list[dict[str, Any]]]]:
+    """A builder over ``config``, the model it is given, and what each
+    ``create_agent`` call was handed, with no model or agent made."""
+    from harness.agent.agent import AgentBuilder
+    from harness.config.agent import AgentConfig, LLMConfig
+    from harness.config.core import (
+        DaytonaConfig,
+        FilesystemConfig,
+        LoggingConfig,
+        MCPConfig,
+        SandboxConfig,
+        SecurityConfig,
+    )
+
+    built = []
+
+    def capture(model, **kw):
+        built.append(kw)
+        return MagicMock()
+
+    client = GenericFakeChatModel(messages=iter([]))
+    agent_config = AgentConfig(
+        llm=LLMConfig(name="deepseek-flash"),
+        security=SecurityConfig(),
+        logging=LoggingConfig(),
+        sandbox=SandboxConfig(daytona=DaytonaConfig(api_key="lock")),
+        mcp=MCPConfig(),
+        filesystem=FilesystemConfig(),
+        **config,
+    )
+    with (
+        patch.object(AgentConfig, "get_llm_client", return_value=client),
+        patch(
+            "harness.agent.middleware.compaction.compact.create_llm",
+            return_value=GenericFakeChatModel(messages=iter([])),
+        ),
+        patch("harness.agent.agent.create_agent", side_effect=capture),
+    ):
+        yield AgentBuilder(agent_config), client, built
+
+
 def _build(
     *,
     role: str = "analyst",
@@ -598,25 +642,15 @@ def _build(
     whether someone sits in the thread."""
     from langchain_core.tools import tool
 
-    from harness.agent.agent import AgentBuilder
     from harness.agent.middleware.tool.asset_gate import AssetGateMiddleware
     from harness.agent.subagents.compiler import SubagentCompiler
-    from harness.config.agent import AgentConfig, LLMConfig
-    from harness.config.core import (
-        DaytonaConfig,
-        FilesystemConfig,
-        LoggingConfig,
-        MCPConfig,
-        SandboxConfig,
-        SecurityConfig,
-    )
 
     @tool
     def send_message(text: str) -> str:
         """Send."""
         return text
 
-    built, subagent_tools, exempt = [], {}, []
+    subagent_tools, exempt = {}, []
     resolve, free = (
         SubagentCompiler._resolve_tools,
         AssetGateMiddleware.free_of_computer,
@@ -632,38 +666,18 @@ def _build(
         exempt.extend(names)
         return free(self, names)
 
-    def capture(model, **kw):
-        built.append(kw)
-        return MagicMock()
-
-    client = GenericFakeChatModel(messages=iter([]))
-    agent_config = AgentConfig(
-        llm=LLMConfig(name="deepseek-flash"),
-        security=SecurityConfig(),
-        logging=LoggingConfig(),
-        sandbox=SandboxConfig(daytona=DaytonaConfig(api_key="lock")),
-        mcp=MCPConfig(),
-        filesystem=FilesystemConfig(),
-        **config,
-    )
-    sandbox = MagicMock()
     with (
-        patch.object(AgentConfig, "get_llm_client", return_value=client),
-        patch(
-            "harness.agent.middleware.compaction.compact.create_llm",
-            return_value=GenericFakeChatModel(messages=iter([])),
-        ),
-        patch("harness.agent.agent.create_agent", side_effect=capture),
+        _agent_build(**config) as (builder, client, built),
         patch(
             "src.tools.messaging.build_messaging_tools", return_value=[send_message]
         ),
         patch.object(SubagentCompiler, "_resolve_tools", resolving),
         patch.object(AssetGateMiddleware, "free_of_computer", freeing),
     ):
-        AgentBuilder(agent_config).build(
+        builder.build(
             llm=client,
             thread_id="parts-thread",
-            sandbox=sandbox,
+            sandbox=MagicMock(),
             mcp_registry=mcp_registry if mcp_registry is not None else MagicMock(),
             user_id="parts-user",
             tool_summary="",
@@ -1321,43 +1335,10 @@ def _direct_build(
 ) -> SimpleNamespace:
     """The main agent's middleware, and the skills its registry ends with,
     in a build that binds ``tools`` directly."""
-    from harness.agent.agent import AgentBuilder
     from harness.agent.middleware.skills.middleware import SkillsMiddleware
-    from harness.config.agent import AgentConfig, LLMConfig
-    from harness.config.core import (
-        DaytonaConfig,
-        FilesystemConfig,
-        LoggingConfig,
-        MCPConfig,
-        SandboxConfig,
-        SecurityConfig,
-    )
 
-    built = []
-
-    def capture(model, **kw):
-        built.append(kw)
-        return MagicMock()
-
-    client = GenericFakeChatModel(messages=iter([]))
-    config = AgentConfig(
-        llm=LLMConfig(name="deepseek-flash"),
-        security=SecurityConfig(),
-        logging=LoggingConfig(),
-        sandbox=SandboxConfig(daytona=DaytonaConfig(api_key="lock")),
-        mcp=MCPConfig(),
-        filesystem=FilesystemConfig(),
-        features=features,
-    )
-    with (
-        patch.object(AgentConfig, "get_llm_client", return_value=client),
-        patch(
-            "harness.agent.middleware.compaction.compact.create_llm",
-            return_value=GenericFakeChatModel(messages=iter([])),
-        ),
-        patch("harness.agent.agent.create_agent", side_effect=capture),
-    ):
-        AgentBuilder(config).build(
+    with _agent_build(features=features) as (builder, client, built):
+        builder.build(
             llm=client,
             thread_id="parts-thread",
             sandbox=MagicMock(),

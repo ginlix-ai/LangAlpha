@@ -9,7 +9,7 @@ than averaged across the two. A cost in pence is stored in pounds.
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from decimal import Decimal
-from unittest.mock import AsyncMock, patch
+from unittest.mock import patch
 
 import pytest
 
@@ -22,35 +22,14 @@ from src.packs.finance.database.portfolio import (
 )
 
 
-@pytest.fixture
-def mock_cursor():
-    cursor = AsyncMock()
-    cursor.execute = AsyncMock()
-    cursor.fetchone = AsyncMock(return_value=None)
-    return cursor
-
-
 @pytest.fixture(autouse=True)
-def portfolio_mock_db(mock_cursor):
-    conn = AsyncMock()
-
-    @asynccontextmanager
-    async def _cursor_cm(**kwargs):
-        yield mock_cursor
-
-    @asynccontextmanager
-    async def _transaction_cm():
-        yield
-
-    conn.cursor = _cursor_cm
-    conn.transaction = _transaction_cm
-
+def portfolio_mock_db(mock_connection):
     @asynccontextmanager
     async def _fake():
-        yield conn
+        yield mock_connection
 
     with patch("src.packs.finance.database.portfolio.get_db_connection", new=_fake):
-        yield conn
+        yield mock_connection
 
 
 def _row(symbol="600519.SH", currency="CNY", **overrides):
