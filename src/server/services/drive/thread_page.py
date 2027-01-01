@@ -171,7 +171,7 @@ async def _match_queries(turns: Mapping[str, list[Segment]], start: ThreadStart)
 
     found = await asyncio.gather(*map(get_queries_for_thread, turns))
     shown = {s.thread_id: range(s.first_turn, s.through_turn + 1) for s in start.ancestors}
-    for (source, theirs), (queries, _) in zip(turns.items(), found, strict=True):
+    for (source, theirs), queries in zip(turns.items(), found, strict=True):
         if (span := shown.get(source)) is not None:
             queries = [q for q in queries if q["turn_index"] in span]
         await _off_loop(match_queries, theirs, queries)

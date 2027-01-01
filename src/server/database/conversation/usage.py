@@ -57,7 +57,7 @@ async def create_usage_record(
     """
     refuse_holder(usage_data["user_id"], "usage record")
 
-    async def _create(cur):
+    async with pool.get_db_connection(conn) as conn, conn.cursor() as cur:
         await cur.execute(
             """
             INSERT INTO conversation_usages (
@@ -112,14 +112,6 @@ async def create_usage_record(
                 "created_at": usage_data["created_at"],
             },
         )
-
-    if conn:
-        async with conn.cursor() as cur:
-            await _create(cur)
-    else:
-        async with pool.get_db_connection() as conn:
-            async with conn.cursor() as cur:
-                await _create(cur)
 
     return True
 

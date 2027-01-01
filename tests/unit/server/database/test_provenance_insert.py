@@ -8,8 +8,7 @@ asserts:
   a single multi-row INSERT, guarded by a per-response advisory lock inside a
   transaction (savepoint) so a failed write can't poison the turn-persist commit,
 * every TEXT bind is NUL-stripped and JSONB ``args_fingerprint`` wraps in SafeJson,
-* ``sync_provenance_for_response`` is best-effort: it never raises and returns 0
-  when the underlying insert fails.
+* ``sync_provenance_for_response`` raises when the underlying insert fails.
 """
 
 from unittest.mock import AsyncMock, patch
@@ -224,9 +223,9 @@ class TestSyncProvenanceForResponse:
                    for s in _execute_sqls(mock_cursor))
 
     @pytest.mark.asyncio
-    async def test_swallows_insert_failure_returns_zero(self, mock_connection):
-        """A provenance failure must NOT raise — it runs inside the turn-persist
-        transaction, so propagating would roll back the real response + billing."""
+    async def test_an_insert_failure_reaches_the_caller(self, mock_connection):
+        """The callers hold a transaction, which a swallowed SQL error would
+        leave poisoned: its commit would silently roll everything back."""
         events = [
             {
                 "event": "provenance",
@@ -238,8 +237,8 @@ class TestSyncProvenanceForResponse:
         with patch(
             "src.server.database.provenance.insert_provenance_records",
             new=AsyncMock(side_effect=RuntimeError("boom")),
-        ):
-            n = await sync_provenance_for_response(
+        ), pytest.raises(RuntimeError, match="boom"):
+            await sync_provenance_for_response(
                 mock_connection,
                 conversation_response_id=RESPONSE_ID,
                 conversation_thread_id=THREAD_ID,
@@ -247,4 +246,3 @@ class TestSyncProvenanceForResponse:
                 provenance=events,
                 lanes=(MAIN_PROVENANCE_LANE,),
             )
-        assert n == 0  # swallowed, never re-raised

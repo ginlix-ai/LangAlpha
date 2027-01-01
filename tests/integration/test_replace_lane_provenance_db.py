@@ -83,7 +83,6 @@ async def test_a_lane_write_replaces_its_lane_only(response_row, db_conn):
             conversation_thread_id=(await _row(db_conn, response_row))["thread_id"],
             turn_index=0,
             provenance=[MAIN_PROVENANCE],
-            strict=True,
             lanes=(MAIN_PROVENANCE_LANE,),
         )
 

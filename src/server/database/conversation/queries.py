@@ -113,7 +113,6 @@ async def create_query(
     metadata: Optional[Dict[str, Any]] = None,
     created_at: Optional[datetime] = None,
     conn=None,
-    idempotent: bool = True,
 ) -> Dict[str, Any]:
     """
     Create a query entry.
@@ -128,7 +127,6 @@ async def create_query(
         metadata: Optional metadata
         created_at: Optional timestamp
         conn: Optional database connection to reuse
-        idempotent: If True, use ON CONFLICT DO UPDATE for safe retries
     """
     # The column checks only the shape of a type, so what this server writes
     # is held to what it can draw back.
@@ -153,8 +151,8 @@ async def create_query(
         created_at,
     )
 
-    async def _insert(cur) -> Dict[str, Any]:
-        if idempotent:
+    try:
+        async with pool.get_db_connection(conn) as conn, conn.cursor(row_factory=dict_row) as cur:
             # Idempotent: ON CONFLICT DO UPDATE for safe retries. The WHERE
             # clause gates the UPDATE on content equality so a legitimate
             # retry-of-same-content (HITL resume, network retry) succeeds
@@ -195,33 +193,10 @@ async def create_query(
                     turn_index=turn_index,
                     existing_content=(existing or {}).get("content"),
                 )
-        else:
-            # Non-idempotent: fail on conflict
-            await cur.execute(
-                """
-                INSERT INTO conversation_queries (
-                    conversation_query_id, conversation_thread_id, turn_index, content, type,
-                    feedback_action, metadata, created_at
-                )
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
-                RETURNING conversation_query_id, conversation_thread_id, turn_index, content, type,
-                          feedback_action, metadata, created_at
-            """,
-                params,
+            logger.debug(
+                f"[conversation_db] create_query query_id={conversation_query_id} thread_id={conversation_thread_id} turn_index={turn_index} type={query_type}"
             )
-            result = await cur.fetchone()
-        logger.debug(
-            f"[conversation_db] create_query query_id={conversation_query_id} thread_id={conversation_thread_id} turn_index={turn_index} type={query_type}"
-        )
-        return dict(result)
-
-    try:
-        if conn:
-            async with conn.cursor(row_factory=dict_row) as cur:
-                return await _insert(cur)
-        async with pool.get_db_connection() as new_conn:
-            async with new_conn.cursor(row_factory=dict_row) as cur:
-                return await _insert(cur)
+            return dict(result)
     except Exception as e:
         logger.error(f"Error creating query: {e}")
         raise
@@ -272,55 +247,23 @@ async def get_run_query_metadata(run_id: str, key: str) -> Tuple[bool, Any]:
     return (bool(row[0]), row[1]) if row else (False, None)
 
 
-async def get_queries_for_thread(
-    conversation_thread_id: str, limit: Optional[int] = None, offset: int = 0
-) -> Tuple[List[Dict[str, Any]], int]:
-    """Get queries for a thread."""
+async def get_queries_for_thread(conversation_thread_id: str) -> List[Dict[str, Any]]:
+    """A thread's queries, by turn."""
     try:
         async with pool.get_db_connection() as conn:
             async with conn.cursor(row_factory=dict_row) as cur:
-                # Get total count
                 await cur.execute(
                     """
-                    SELECT COUNT(*) as total
+                    SELECT
+                        conversation_query_id, conversation_thread_id, turn_index, content, type,
+                        feedback_action, metadata, created_at
                     FROM conversation_queries
                     WHERE conversation_thread_id = %s
+                    ORDER BY turn_index ASC
                 """,
                     (conversation_thread_id,),
                 )
-
-                total_result = await cur.fetchone()
-                total_count = total_result["total"]
-
-                # Get queries
-                if limit:
-                    await cur.execute(
-                        """
-                        SELECT
-                            conversation_query_id, conversation_thread_id, turn_index, content, type,
-                            feedback_action, metadata, created_at
-                        FROM conversation_queries
-                        WHERE conversation_thread_id = %s
-                        ORDER BY turn_index ASC
-                        LIMIT %s OFFSET %s
-                    """,
-                        (conversation_thread_id, limit, offset),
-                    )
-                else:
-                    await cur.execute(
-                        """
-                        SELECT
-                            conversation_query_id, conversation_thread_id, turn_index, content, type,
-                            feedback_action, metadata, created_at
-                        FROM conversation_queries
-                        WHERE conversation_thread_id = %s
-                        ORDER BY turn_index ASC
-                    """,
-                        (conversation_thread_id,),
-                    )
-
-                queries = await cur.fetchall()
-                return [dict(row) for row in queries], total_count
+                return [dict(row) for row in await cur.fetchall()]
 
     except Exception as e:
         logger.error(f"Error getting queries for thread: {e}")

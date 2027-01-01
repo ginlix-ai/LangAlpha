@@ -53,7 +53,7 @@ def _rowcounts(cursor, values):
 
 def _pool_of(connection):
     @asynccontextmanager
-    async def _fake():
+    async def _fake(_conn=None):
         yield connection
 
     return patch(POOL, new=_fake)

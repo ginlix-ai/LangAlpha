@@ -27,7 +27,6 @@ have.
 
 import logging
 import uuid
-from contextlib import asynccontextmanager
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
@@ -40,6 +39,7 @@ from src.server.database.home_workspace import STAND_IN_COMPUTER
 
 from harness.config.agent import RunModel
 from src.server.database import pool
+from src.server.database.conversation.errors import _unique_violation_constraint as _violated_constraint
 from harness.agent.wire import (
     REPORT_BACK_STATUSES,
     RESTART_STOP_ERROR_TYPE,
@@ -118,21 +118,6 @@ class _AlreadyTerminal(Exception):
     """Internal control flow: guarded UPDATE matched zero rows."""
 
 
-@asynccontextmanager
-async def _ledger_connection(conn=None):
-    """Yield the caller-pinned session as-is, or a pool connection."""
-    if conn is not None:
-        yield conn
-        return
-    async with pool.get_db_connection() as pool_conn:
-        yield pool_conn
-
-
-def _violated_constraint(exc: Exception) -> Optional[str]:
-    diag = getattr(exc, "diag", None)
-    return getattr(diag, "constraint_name", None) if diag else None
-
-
 async def start_task_run(
     *,
     task_run_id: str,
@@ -201,7 +186,7 @@ async def start_task_run(
     }
 
     try:
-        async with _ledger_connection(conn) as conn:
+        async with pool.get_db_connection(conn) as conn:
             async with conn.transaction():
                 from src.server.database.workspace import lock_run_workspace
 
@@ -522,7 +507,7 @@ async def finalize_task_run(
     if status not in TERMINAL_STATUSES:
         raise ValueError(f"finalize_task_run: {status!r} is not a terminal status")
 
-    async with _ledger_connection(conn) as conn:
+    async with pool.get_db_connection(conn) as conn:
         async with conn.transaction():
             async with conn.cursor(row_factory=dict_row) as cur:
                 await cur.execute(
@@ -761,7 +746,7 @@ async def find_run_by_launch_call(
         WHERE parent_run_id = %s AND launch_tool_call_id = %s
     """
     params = (parent_run_id, launch_tool_call_id)
-    async with _ledger_connection(conn) as conn:
+    async with pool.get_db_connection(conn) as conn:
         async with conn.cursor(row_factory=dict_row) as cur:
             await cur.execute(sql, params)
             row = await cur.fetchone()
@@ -1126,7 +1111,7 @@ async def find_open_run_from_turn(
     separately would race the truncation it performs in the same transaction.
     Returns the offending row so the refusal can name it.
     """
-    async with _ledger_connection(conn) as conn:
+    async with pool.get_db_connection(conn) as conn:
         async with conn.cursor(row_factory=dict_row) as cur:
             await cur.execute(
                 """
@@ -1151,7 +1136,7 @@ async def find_open_run_from_turn(
 async def count_open_runs_for_thread(thread_id: str, conn=None) -> int:
     """Every live run on the thread — the full-delete case, where the cascade
     reaches all of them regardless of which response dispatched them."""
-    async with _ledger_connection(conn) as conn:
+    async with pool.get_db_connection(conn) as conn:
         async with conn.cursor(row_factory=tuple_row) as cur:
             await cur.execute(
                 """

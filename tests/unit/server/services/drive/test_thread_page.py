@@ -98,7 +98,7 @@ def thread_reads(monkeypatch):
     monkeypatch.setattr(user, "get_user", AsyncMock(return_value={"name": "Alice Wu", "email": "a@x.io"}))
     monkeypatch.setattr(
         queries, "get_queries_for_thread",
-        AsyncMock(side_effect=lambda t: (reads.queries.get(t, []), 0)),
+        AsyncMock(side_effect=lambda t: reads.queries.get(t, [])),
     )
     monkeypatch.setattr(
         start.ThreadStart, "of",

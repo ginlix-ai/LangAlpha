@@ -25,7 +25,6 @@ async def upsert_feedback(
     issue_categories: list | None = None,
     comment: str | None = None,
     consent_human_review: bool = False,
-    conn=None,
     report_id_read: object = _ANY,
 ) -> dict:
     """Upsert a feedback rating for a conversation response.
@@ -39,8 +38,8 @@ async def upsert_feedback(
     """
     guarded = report_id_read is not _ANY
 
-    async def _execute(conn):
-        async with conn.cursor(row_factory=dict_row) as cur:
+    try:
+        async with pool.get_db_connection() as conn, conn.cursor(row_factory=dict_row) as cur:
             # Resolve response_id — the turn's latest settled attempt (what
             # the user actually saw); never an in_progress slot.
             await cur.execute(
@@ -134,13 +133,6 @@ async def upsert_feedback(
                 **result,
                 "turn_index": turn_index,
             }
-
-    try:
-        if conn:
-            return await _execute(conn)
-        else:
-            async with pool.get_db_connection() as conn_new:
-                return await _execute(conn_new)
     except Exception as e:
         logger.error(f"Error upserting feedback: {e}")
         raise
@@ -149,15 +141,13 @@ async def upsert_feedback(
 async def get_feedback_for_thread(
     conversation_thread_id: str,
     user_id: str,
-    conn=None,
 ) -> list:
     """Get all feedback for a thread by a specific user.
 
     JOINs to conversation_responses to derive turn_index.
     """
-
-    async def _execute(conn):
-        async with conn.cursor(row_factory=dict_row) as cur:
+    try:
+        async with pool.get_db_connection() as conn, conn.cursor(row_factory=dict_row) as cur:
             # Join through the settled attempt per turn so feedback left on a
             # superseded attempt doesn't resurface on the visible turn.
             await cur.execute(
@@ -172,59 +162,8 @@ async def get_feedback_for_thread(
                 (conversation_thread_id, user_id),
             )
             return await cur.fetchall()
-
-    try:
-        if conn:
-            return await _execute(conn)
-        else:
-            async with pool.get_db_connection() as conn_new:
-                return await _execute(conn_new)
     except Exception as e:
         logger.error(f"Error getting feedback for thread: {e}")
-        raise
-
-
-async def delete_feedback(
-    conversation_thread_id: str,
-    turn_index: int,
-    user_id: str,
-    conn=None,
-) -> bool:
-    """Delete feedback for a specific response by a specific user.
-
-    Resolves conversation_response_id from (thread_id, turn_index).
-    """
-
-    async def _execute(conn):
-        async with conn.cursor(row_factory=dict_row) as cur:
-            # Target only the turn's latest settled attempt — mirroring the
-            # upsert resolution, so delete undoes exactly what upsert wrote.
-            await cur.execute(
-                """
-                DELETE FROM conversation_feedback f
-                USING (
-                    SELECT conversation_response_id
-                    FROM conversation_responses
-                    WHERE conversation_thread_id = %s AND turn_index = %s
-                        AND status <> 'in_progress'
-                    ORDER BY attempt_no DESC
-                    LIMIT 1
-                ) r
-                WHERE f.conversation_response_id = r.conversation_response_id
-                    AND f.user_id = %s
-            """,
-                (conversation_thread_id, turn_index, user_id),
-            )
-            return cur.rowcount > 0
-
-    try:
-        if conn:
-            return await _execute(conn)
-        else:
-            async with pool.get_db_connection() as conn_new:
-                return await _execute(conn_new)
-    except Exception as e:
-        logger.error(f"Error deleting feedback: {e}")
         raise
 
 
