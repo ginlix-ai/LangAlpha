@@ -37,7 +37,6 @@ from src.server.services.trading_rule import (
     TradingRule,
     profile_keys,
     trading_rule,
-    with_trading_rule,
 )
 
 #: The trading rule the agent is told is finance's.
@@ -105,7 +104,7 @@ def _resolved(**plans) -> ResolvedMCP:
 
 
 def _profile(resolved) -> dict:
-    return with_trading_rule({"name": "Demo"}, trading_rule(resolved))
+    return {"name": "Demo", **profile_keys(trading_rule(resolved))}
 
 
 def _section(profile: dict) -> str:
@@ -441,7 +440,7 @@ async def test_a_raised_level_reaches_the_model_when_a_profile_read_did_not_answ
         rule = trading_rule(_resolved(moomoo=_plan("moomoo", level)))
         profile = None if unanswered == "profile" else {"name": "Demo"}
         return BaselineContextMiddleware(
-            user_profile=with_trading_rule(profile, rule),
+            user_profile={**(profile or {}), **profile_keys(rule)},
             user_data_counts=None if unanswered == "counts" else {"portfolio_count": 2},
             guidance="lean",
         )

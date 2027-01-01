@@ -470,12 +470,6 @@ _PATH_WORDS: dict[str, str] = {
 }
 
 
-def _disallowed(
-    vendor: str | None, tool: str, binding: str, relayable: bool = True
-) -> bool:
-    return binding not in allowed_bindings(vendor, tool, relayable=relayable)
-
-
 def _refusal(
     vendor: str | None, tool: str, binding: str, relayable: bool
 ) -> str | None:
@@ -589,5 +583,5 @@ def strip_disallowed_overrides(
     return {
         tool: binding
         for tool, binding in overrides.items()
-        if not _disallowed(vendor, tool, binding, relayable)
+        if binding in allowed_bindings(vendor, tool, relayable=relayable)
     }
