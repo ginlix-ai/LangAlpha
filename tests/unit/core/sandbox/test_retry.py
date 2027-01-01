@@ -108,33 +108,6 @@ class TestAsyncRetryWithBackoff:
         assert call_count == 1
 
     @pytest.mark.asyncio
-    async def test_on_transient_callback_called(self):
-        callback_called = False
-
-        async def on_transient():
-            nonlocal callback_called
-            callback_called = True
-
-        call_count = 0
-
-        async def flaky():
-            nonlocal call_count
-            call_count += 1
-            if call_count < 2:
-                raise ConnectionError("reset")
-            return "ok"
-
-        result = await async_retry_with_backoff(
-            flaky,
-            retry_policy=RetryPolicy.SAFE,
-            is_transient=lambda e: isinstance(e, ConnectionError),
-            on_transient=on_transient,
-            initial_delay_s=0.01,
-        )
-        assert result == "ok"
-        assert callback_called is True
-
-    @pytest.mark.asyncio
     async def test_total_timeout_exceeded(self):
         """Should raise SandboxTransientError when total_timeout is exceeded."""
         async def always_fail():

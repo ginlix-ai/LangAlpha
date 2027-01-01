@@ -66,12 +66,6 @@ def _user(name, **kw):
     return MCPServerConfig(name=name, source="user", **kw)
 
 
-def _connector(name, **kw):
-    """A Connectors-tier (``source='user'``) server — the only tier that can
-    carry an OAuth binding."""
-    return MCPServerConfig(name=name, source="user", **kw)
-
-
 def _make_sandbox(config):
     from harness.core.sandbox.sandbox import Sandbox
 
@@ -86,6 +80,15 @@ def _make_sandbox(config):
 # ---------------------------------------------------------------------------
 # Regression #1 — zero-user-server manifest inputs unchanged
 # ---------------------------------------------------------------------------
+
+
+_STDIO = {
+    "transport": "stdio",
+    "url": None,
+    "command": "npx",
+    "args": ["x"],
+    "env": {"TOK": "${vault:K}"},
+}
 
 
 class TestManifestRegression:
@@ -113,141 +116,50 @@ class TestManifestRegression:
         # Stable across calls (deterministic).
         assert h == sandbox._compute_user_mcp_config_hash()
 
-    def test_user_mcp_config_hash_changes_on_literal_value(self):
-        """Rotating a literal (non-vault) value under the same key MUST churn the
-        manifest — the regenerated client embeds that literal, so a stale value
-        would otherwise never re-upload. Stored values are vault-ref strings or
-        non-secret literals (e.g. ``MODE=prod`` -> ``staging``), never a resolved
-        secret, so hashing them leaks nothing (regression: literal edits were
-        silently ignored)."""
-        c1 = _make_config(
-            servers=[
-                _user(
-                    "notes",
-                    transport="http",
-                    url="https://example.test/mcp",
-                    headers={"X-Mode": "prod"},
-                )
-            ]
-        )
-        c2 = _make_config(
-            servers=[
-                _user(
-                    "notes",
-                    transport="http",
-                    url="https://example.test/mcp",
-                    headers={"X-Mode": "staging"},
-                )
-            ]
-        )
-        assert (
-            _make_sandbox(c1)._compute_user_mcp_config_hash()
-            != _make_sandbox(c2)._compute_user_mcp_config_hash()
-        )
+    @pytest.mark.parametrize(
+        ("before", "after"),
+        [
+            # A literal (``MODE=prod`` -> ``staging``) is embedded in the
+            # client. Stored values are vault refs or non-secret literals,
+            # never a resolved secret, so hashing them leaks nothing.
+            pytest.param(
+                {"headers": {"X-Mode": "prod"}},
+                {"headers": {"X-Mode": "staging"}},
+                id="literal value",
+            ),
+            # The same key now names another secret.
+            pytest.param(
+                {"headers": {"Authorization": "${vault:SECRET_A}"}},
+                {"headers": {"Authorization": "${vault:SECRET_B}"}},
+                id="vault ref",
+            ),
+            pytest.param(
+                {"url": "https://example.test/${vault:SECRET_A}"},
+                {"url": "https://example.test/${vault:SECRET_B}"},
+                id="vault ref in the url",
+            ),
+            pytest.param({}, {"headers": {"X-Api-Key": "${vault:K}"}}, id="header name"),
+            # The flag changes the client's vault gating. It is meaningful on a
+            # stdio server, an untrusted subprocess; on a remote one with a
+            # vault-ref header the effective value is always on
+            # (``test_remote_auth_header_forces_discovery_secrets_in_hash``).
+            pytest.param(
+                {**_STDIO, "discovery_uses_secrets": False},
+                {**_STDIO, "discovery_uses_secrets": True},
+                id="discovery_uses_secrets",
+            ),
+        ],
+    )
+    def test_user_mcp_config_hash_changes_with_what_the_client_embeds(self, before, after):
+        """An edit the hash misses is never uploaded again, and the computer
+        keeps running the old client."""
 
-    def test_user_mcp_config_hash_changes_on_vault_ref_retarget(self):
-        """Retargeting a vault ref under the SAME key (${vault:A} → ${vault:B})
-        changes which secret the regenerated client embeds, so the hash MUST
-        churn → re-upload (regression: stale secret ref otherwise)."""
-        c1 = _make_config(
-            servers=[
-                _user(
-                    "notes",
-                    transport="http",
-                    url="https://example.test/mcp",
-                    headers={"Authorization": "${vault:SECRET_A}"},
-                )
-            ]
-        )
-        c2 = _make_config(
-            servers=[
-                _user(
-                    "notes",
-                    transport="http",
-                    url="https://example.test/mcp",
-                    headers={"Authorization": "${vault:SECRET_B}"},
-                )
-            ]
-        )
-        assert (
-            _make_sandbox(c1)._compute_user_mcp_config_hash()
-            != _make_sandbox(c2)._compute_user_mcp_config_hash()
-        )
+        def config_hash(server):
+            remote = {"transport": "http", "url": "https://example.test/mcp"}
+            config = _make_config(servers=[_user("notes", **{**remote, **server})])
+            return _make_sandbox(config)._compute_user_mcp_config_hash()
 
-    def test_user_mcp_config_hash_changes_on_url_vault_ref_retarget(self):
-        """A vault ref retarget inside the URL also churns the hash."""
-        c1 = _make_config(
-            servers=[
-                _user("notes", transport="http", url="https://example.test/${vault:SECRET_A}")
-            ]
-        )
-        c2 = _make_config(
-            servers=[
-                _user("notes", transport="http", url="https://example.test/${vault:SECRET_B}")
-            ]
-        )
-        assert (
-            _make_sandbox(c1)._compute_user_mcp_config_hash()
-            != _make_sandbox(c2)._compute_user_mcp_config_hash()
-        )
-
-    def test_user_mcp_config_hash_changes_on_header_name(self):
-        """Adding a header NAME (config-only edit) changes the hash → re-upload."""
-        c1 = _make_config(
-            servers=[_user("notes", transport="http", url="https://example.test/mcp")]
-        )
-        c2 = _make_config(
-            servers=[
-                _user(
-                    "notes",
-                    transport="http",
-                    url="https://example.test/mcp",
-                    headers={"X-Api-Key": "${vault:K}"},
-                )
-            ]
-        )
-        assert (
-            _make_sandbox(c1)._compute_user_mcp_config_hash()
-            != _make_sandbox(c2)._compute_user_mcp_config_hash()
-        )
-
-    def test_user_mcp_config_hash_changes_on_discovery_uses_secrets_toggle(self):
-        """Flipping discovery_uses_secrets changes the generated client's vault
-        gating, so the manifest hash MUST churn → re-upload.
-
-        Uses a STDIO server: the flag is meaningful there (it guards an
-        untrusted subprocess). For a remote server with a vault-ref header the
-        effective value is always on, so the toggle is a no-op — covered by
-        ``test_remote_auth_header_forces_discovery_secrets_in_hash`` below.
-        """
-        c_off = _make_config(
-            servers=[
-                _user(
-                    "notes",
-                    transport="stdio",
-                    command="npx",
-                    args=["x"],
-                    env={"TOK": "${vault:K}"},
-                    discovery_uses_secrets=False,
-                )
-            ]
-        )
-        c_on = _make_config(
-            servers=[
-                _user(
-                    "notes",
-                    transport="stdio",
-                    command="npx",
-                    args=["x"],
-                    env={"TOK": "${vault:K}"},
-                    discovery_uses_secrets=True,
-                )
-            ]
-        )
-        assert (
-            _make_sandbox(c_off)._compute_user_mcp_config_hash()
-            != _make_sandbox(c_on)._compute_user_mcp_config_hash()
-        )
+        assert config_hash(before) != config_hash(after)
 
     def test_remote_auth_header_forces_discovery_secrets_in_hash(self):
         """A remote server with a vault-ref header is authenticated: its
@@ -279,7 +191,7 @@ class TestManifestRegression:
         def _cfg(**extra):
             return _make_config(
                 servers=[
-                    _connector(
+                    _user(
                         "notes",
                         transport="http",
                         url="https://example.test/mcp",
@@ -303,7 +215,7 @@ class TestManifestRegression:
         def _cfg(connection_id):
             return _make_config(
                 servers=[
-                    _connector(
+                    _user(
                         "notes",
                         transport="http",
                         url="https://example.test/mcp",
@@ -521,7 +433,7 @@ class TestWarmSandboxOAuthBinding:
         config = _make_config(
             servers=[
                 _builtin("yfinance"),
-                _connector(
+                _user(
                     "notes",
                     transport="http",
                     url="https://example.test/mcp",
@@ -1329,7 +1241,7 @@ class TestStaleDocSweep:
 
     def _sandbox(self, tools, *, stdout=None):
         config = _make_config(
-            servers=[_connector("broker", transport="http", url="https://example.test/mcp")]
+            servers=[_user("broker", transport="http", url="https://example.test/mcp")]
         )
         sandbox = _make_sandbox(config)
         sandbox._work_dir = self.WORK_DIR
@@ -1635,13 +1547,6 @@ class TestDiscoverUserMcpSchemas:
     async def test_parses_file_ipc_and_isolates_errors(self, discovery_sandbox):
         sandbox = discovery_sandbox
 
-        async def fake_download(path):
-            if "alpha" not in path and "beta" not in path:
-                return None
-            # The temp file name uses a hash of the server name; route by which
-            # download call this is via a counter on the mock.
-            return None
-
         # Map output files by server: alpha → ok with one tool, beta → error.
         results_by_server = {
             "alpha": {
@@ -1673,8 +1578,6 @@ class TestDiscoverUserMcpSchemas:
             server = path_to_server.get(path)
             if server is None:
                 return None
-            import json
-
             return json.dumps(results_by_server[server]).encode()
 
         sandbox.runtime.exec = AsyncMock(side_effect=fake_exec)
@@ -1709,8 +1612,6 @@ class TestDiscoverUserMcpSchemas:
             return ExecResult("", "", 0)
 
         async def fake_download_bytes(path):
-            import json
-
             return json.dumps(
                 {"server": "beta", "status": "ok", "error": "", "tools": []}
             ).encode()
@@ -1799,7 +1700,6 @@ class TestDiscoverUserMcpSchemas:
         must each exec against a client containing THEIR server. With a shared
         client path, the second upload clobbers the first and discovery reports
         a spurious ``unknown server``."""
-        import asyncio
         import shlex
 
         sandbox = discovery_sandbox

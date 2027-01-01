@@ -113,6 +113,9 @@ class TestDockerRuntimeProperties:
             working_dir="/home/workspace",
         )
 
+    def test_it_cannot_archive_update_env_or_stop_itself(self, runtime):
+        assert not (runtime.archives or runtime.updates_env or runtime.autostops)
+
     def test_id_property(self, runtime):
         assert runtime.id == "docker-test123"
 

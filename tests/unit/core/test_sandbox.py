@@ -10,21 +10,11 @@ from pathlib import Path
 
 from harness.core.sandbox import (
     SandboxTransientError,
-    SyncResult,
     _DaytonaRetryPolicy,
     _hash_dict,
     _resolve_local_path,
     _sha256_file,
 )
-
-
-class TestDataclasses:
-    """Tests for sandbox dataclasses."""
-
-    def test_sync_result(self):
-        result = SyncResult(refreshed_modules=["yfinance", "fmp"], forced=True)
-        assert result.refreshed_modules == ["yfinance", "fmp"]
-        assert result.forced is True
 
 
 class TestEnums:

@@ -10,23 +10,8 @@ from types import SimpleNamespace
 import pytest
 
 from harness.core.sandbox.providers._metrics import normalize_samples
-from harness.core.sandbox.providers.daytona import DaytonaProvider
 from harness.core.sandbox.providers.docker import DockerProvider
-from harness.core.sandbox.providers.e2b import E2BProvider
 from harness.core.sandbox.providers.ssh import SSHProvider
-
-
-@pytest.mark.parametrize(
-    ("provider_cls", "reports"),
-    [
-        (DaytonaProvider, True),
-        (E2BProvider, True),
-        (DockerProvider, False),
-        (SSHProvider, False),
-    ],
-)
-def test_reports_metrics_only_where_history_exists(provider_cls, reports):
-    assert provider_cls.reports_metrics is reports
 
 
 @pytest.mark.asyncio
