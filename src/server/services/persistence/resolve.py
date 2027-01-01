@@ -148,21 +148,3 @@ async def resolve_file_bytes_or_none(
     except FileBytesUnavailable as e:
         logger.warning(f"Blob unavailable {context}: {e}")
         return None
-
-
-async def resolve_file_text_or_none(
-    file_record: dict, *, user_id: str, context: str
-) -> str | None:
-    """:func:`resolve_file_bytes_or_none`, decoded. Same uniform-absent policy.
-
-    ``replace`` is a guard, not a decoding strategy: the write path only leaves
-    ``is_binary`` false after a strict UTF-8 decode of the whole file, so a
-    caller that honours the flag never reaches a replacement character. One
-    that doesn't gets mojibake instead of an exception.
-    """
-    data = await resolve_file_bytes_or_none(
-        file_record, user_id=user_id, context=context
-    )
-    if data is None:
-        return None
-    return data.decode("utf-8", errors="replace")

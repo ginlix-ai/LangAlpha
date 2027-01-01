@@ -83,8 +83,6 @@ def canonicalize_request(
         raise JsonRpcRejected("JSON-RPC body is not valid UTF-8") from exc
     try:
         parsed = json.loads(text, object_pairs_hook=_reject_duplicate_keys)
-    except JsonRpcRejected:
-        raise
     except json.JSONDecodeError as exc:
         raise JsonRpcRejected(f"JSON-RPC body is not valid JSON: {exc.msg}") from exc
 

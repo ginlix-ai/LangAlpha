@@ -370,20 +370,6 @@ async def test_a_disabled_cache_is_a_noop():
 
 
 @pytest.mark.asyncio
-async def test_legacy_meta_hashes_are_expired():
-    """Written by workers on the previous release, read by nobody."""
-    client = FakeRedis(
-        [
-            f"workflow:events:meta:{TID}:{DEAD_RUN}",
-            f"subagent:events:meta:{TID}:{DEAD_TASK}",
-        ]
-    )
-    tally = await run_sweep(client)
-    assert tally["legacy"] == 2
-    assert all(nx is True for _, _, nx in client.expire_calls)
-
-
-@pytest.mark.asyncio
 async def test_stop_event_halts_paging_mid_cycle():
     client = FakeRedis([root_key(GONE_RUN), root_key(DEAD_RUN)])
     sweeper = StreamRetentionSweeper()

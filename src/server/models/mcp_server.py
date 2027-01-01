@@ -124,15 +124,11 @@ def _validate_secret_map(
 ) -> dict[str, str]:
     """Validate an env/header map: legal keys, and values that may embed
     ``${vault:NAME}`` refs; the value rule is ``_validate_secret_value``."""
-    if not isinstance(mapping, dict):
-        raise ValueError(f"{kind} must be an object of string→string")
     for key, value in mapping.items():
-        if not isinstance(key, str) or not key_re.match(key):
+        if not key_re.match(key):
             raise ValueError(
                 f"{kind} name {key!r} is invalid: must match {key_re.pattern}"
             )
-        if not isinstance(value, str):
-            raise ValueError(f"{kind} value for {key!r} must be a string")
         _validate_secret_value(value, kind=kind, key=key)
     return mapping
 

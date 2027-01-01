@@ -35,9 +35,9 @@ from src.server.services.ssh_computer_repair import (
     check_repairable,
     folder_owner,
     plan_reconnect,
-    renew_reconnect_tunnel,
     take_back_folder,
 )
+from src.server.services.ssh_computers import renew_pairing_tunnel
 from src.server.services.windows_start import is_windows, starts_with_windows
 
 logger = logging.getLogger(__name__)
@@ -364,7 +364,7 @@ class ComputerRepairMixin:
                 if not locked:
                     raise ComputerRepairRefused("busy", _BUSY)
                 fresh = await self._repair_row(computer_id, decided)
-                await renew_reconnect_tunnel(
+                await renew_pairing_tunnel(
                     str(fresh["user_id"]), plan.tunnel_id, computer_id=computer_id
                 )
                 updated = await repoint_computer_machine(

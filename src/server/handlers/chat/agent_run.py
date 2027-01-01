@@ -890,7 +890,7 @@ async def astream_agent_workflow(
                 runs_in=home.moved_off,
             )
             if firing:
-                await automation_settlement.take_over_firing(
+                await automation_settlement.link_run(
                     firing["automation_execution_id"], run_id
                 )
             await comments.admitted()

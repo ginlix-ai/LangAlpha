@@ -32,12 +32,6 @@ class NewsArticle(BaseModel):
     sentiments: list[NewsSentiment] | None = None
 
 
-class NewsResponse(BaseModel):
-    results: list[NewsArticle]
-    count: int
-    next_cursor: str | None = None
-
-
 class NewsArticleCompact(BaseModel):
     id: str
     title: str

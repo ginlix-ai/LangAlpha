@@ -149,8 +149,6 @@ async def computer_stop_heartbeat(
                             key, token, ex=STOP_HEARTBEAT_TTL_S, nx=True
                         )
                     )
-                except asyncio.CancelledError:
-                    raise
                 except Exception:
                     continue
                 if not acquired:
@@ -175,8 +173,6 @@ async def computer_stop_heartbeat(
                         computer_id,
                     )
                     return
-            except asyncio.CancelledError:
-                raise
             except Exception:
                 logger.warning(
                     "Could not refresh stop heartbeat for computer %s",

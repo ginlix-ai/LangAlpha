@@ -486,7 +486,7 @@ async def test_a_post_follows_the_thread_rule_and_the_seat(
     from src.server.services.thread_posts import service
 
     nudged = []
-    monkeypatch.setattr(service, "_nudge", lambda: nudged.append(1))
+    monkeypatch.setattr(service, "nudge", lambda: nudged.append(1))
     async with patched_get_db_connection() as conn:
         s = await _seed(conn)
         cur = await conn.execute(
@@ -565,7 +565,7 @@ async def test_a_call_puts_the_callers_bot_in_the_chat_with_the_post(
     from src.server.services.bots import seats
     from src.server.services.thread_posts import service
 
-    monkeypatch.setattr(service, "_nudge", lambda: None)
+    monkeypatch.setattr(service, "nudge", lambda: None)
     async with patched_get_db_connection() as conn:
         s = await _seed(conn)
 
@@ -1360,7 +1360,7 @@ async def test_others_call_a_bot_once_its_owner_lets_them(
     from src.server.services.bots import calling, seats
     from src.server.services.thread_posts import service
 
-    monkeypatch.setattr(service, "_nudge", lambda: None)
+    monkeypatch.setattr(service, "nudge", lambda: None)
     # The organization's rule, as the auth service would answer it.
     monkeypatch.setattr(calling, "organization_allows", AsyncMock(return_value=True))
     async with patched_get_db_connection() as conn:

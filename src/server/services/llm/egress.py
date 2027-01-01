@@ -19,7 +19,6 @@ import asyncio
 import errno
 import functools
 import importlib
-import ipaddress
 import os
 import selectors
 import socket
@@ -46,7 +45,7 @@ from src.utils.egress_guard import (
     resolve_public_ips,
     resolve_public_ips_sync,
 )
-from src.utils.hosts import canonical_host
+from src.utils.hosts import canonical_host, is_ip_address
 
 PRIVATE_ADDRESS = "it points to a private or reserved address. Use a public URL."
 UNRESOLVED = "its host could not be resolved. Check the URL."
@@ -218,7 +217,7 @@ async def endpoint_refusal(url: str, *, require_resolution: bool = True) -> str 
     name = canonical_host(host) or host
     if name == "localhost" or name.endswith(".localhost"):
         return PRIVATE_ADDRESS
-    if not require_resolution and _CHECK_RESOLVER.full() and not _is_address(host):
+    if not require_resolution and _CHECK_RESOLVER.full() and not is_ip_address(host):
         return None
     try:
         await asyncio.wait_for(
@@ -234,15 +233,6 @@ async def endpoint_refusal(url: str, *, require_resolution: bool = True) -> str 
     except EgressBlockedError:
         return PRIVATE_ADDRESS
     return None
-
-
-def _is_address(host: str) -> bool:
-    """Whether ``host`` is an IP address, which is checked with no lookup."""
-    try:
-        ipaddress.ip_address(host)
-    except ValueError:
-        return False
-    return True
 
 
 async def save_refusals(urls: Iterable[str | None]) -> dict[str, str | None]:

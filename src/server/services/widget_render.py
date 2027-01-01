@@ -710,10 +710,7 @@ async def render_widget(
     time, or the browser failed: a widget never checked is never reported
     broken.
     """
-    try:
-        from playwright.async_api import Error as PlaywrightError
-    except ImportError:
-        raise WidgetRenderUnavailable("playwright is not installed") from None
+    from playwright.async_api import Error as PlaywrightError
 
     root = render_dir()
     if root is None:

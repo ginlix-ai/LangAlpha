@@ -458,8 +458,6 @@ class OrderReconciler:
                         ),
                         timeout=float(config.group_timeout_seconds),
                     )
-            except asyncio.CancelledError:
-                raise
             except TimeoutError:
                 # Not counted as skipped: the deadline can land after some of
                 # this account's rows were already settled, and those are
@@ -579,16 +577,12 @@ class OrderReconciler:
                 for key, query in distinct.items():
                     try:
                         listings[key] = await reader.read(client, query)
-                    except asyncio.CancelledError:
-                        raise
                     except Exception as e:
                         report.errors[vendor] += 1
                         logger.warning(
                             "[OrderReconcile] %s: status read %r failed: %s",
                             vendor, query.tool, e,
                         )
-        except asyncio.CancelledError:
-            raise
         except Exception as e:
             report.errors[vendor] += 1
             logger.warning(

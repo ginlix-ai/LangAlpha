@@ -326,8 +326,6 @@ class TestAnAcquireThatWaitedOrRetriedIsStillItsTurns(_Base):
 
         got = await manager._await_in_flight_start(
             _current_binding(),
-            user_id="user-1",
-            workspace_user_id="user-1",
             on_state_observed=None,
             attempt=0,
             assets_later=True,
@@ -344,8 +342,6 @@ class TestAnAcquireThatWaitedOrRetriedIsStillItsTurns(_Base):
 
         got = await manager._await_in_flight_start(
             _current_binding(),
-            user_id="user-1",
-            workspace_user_id="user-1",
             on_state_observed=None,
             attempt=0,
             assets_later=True,

@@ -166,10 +166,10 @@ INVALID_HEADER_VALUE = (
 )
 
 
-def vault_ref_names(headers: Mapping[str, str] | None) -> list[str]:
-    """Every ``${vault:NAME}`` a header map refers to, first occurrence first."""
+def vault_ref_names(values: Iterable[str | None]) -> list[str]:
+    """Every ``${vault:NAME}`` the values refer to, first occurrence first."""
     names: list[str] = []
-    for value in (headers or {}).values():
+    for value in values:
         names.extend(n for n in VAULT_REF_RE.findall(value or "") if n not in names)
     return names
 
@@ -661,7 +661,7 @@ async def probe_configured(
             credential=True,
         )
     extra = dict(extra_secrets or {})
-    refs = vault_ref_names(headers)
+    refs = vault_ref_names((headers or {}).values())
     names = [n for n in refs if n not in extra]
     stored = await get_user_secrets_decrypted(user_id, names) if names else {}
     values = {**stored, **extra}

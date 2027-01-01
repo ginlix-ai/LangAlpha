@@ -8,13 +8,10 @@ the draw-back hint); they also persist a compact summary into query metadata so
 the chat can re-render the selection card on history replay.
 """
 
-import logging
 from datetime import datetime
 from typing import Any, List, Optional
 
 from src.server.models.additional_context import ChartSelectionContext, SelectionBar
-
-logger = logging.getLogger(__name__)
 
 # Cap the OHLCV rows rendered into the prompt. The model already bounds the
 # transported bars; this keeps the table itself compact when the selection is

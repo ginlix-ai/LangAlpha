@@ -33,7 +33,7 @@ from src.server.services.mcp_oauth.tokens import (
     registered_client,
     token_request_auth,
 )
-from src.utils.hosts import canonical_host
+from src.utils.hosts import canonical_host, host_of
 from src.utils.refusals import refused
 
 if TYPE_CHECKING:
@@ -81,7 +81,7 @@ async def revoke_at_server(bundle: RefreshBundle, *, keep: Iterable[str | None] 
             "[mcp_oauth] not revoking at %s: the revocation endpoint is not at "
             "the token endpoint's origin (%s)",
             host,
-            _host_of(str(token_endpoint)) if token_endpoint else None,
+            host_of(token_endpoint),
             key=host,
         )
         return
@@ -172,13 +172,6 @@ def _same_origin(a: str, b: str) -> bool:
     except ValueError:
         return False
     return first[1] is not None and first == second
-
-
-def _host_of(url: str) -> str | None:
-    try:
-        return urlsplit(url).hostname
-    except ValueError:
-        return None
 
 
 async def _revoke_one(

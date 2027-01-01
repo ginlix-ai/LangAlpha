@@ -37,6 +37,7 @@ from src.server.models.bot import BotUpdateIn
 from src.server.models.workspace_bot import WorkspaceBotCreateIn, WorkspaceBotUpdateIn
 from src.server.services import activity
 from src.server.services.bots import service as bots
+from src.server.services.bots.service import _not_found
 from src.server.services.bots.shared_rights import Viewer, refuse, viewer_for, workspace_not_found
 from src.server.services.llm.thread_model import require_selectable_model
 from src.server.services.shared_workspaces.access import SharedAccess
@@ -45,10 +46,6 @@ from src.server.utils.bounded import gather_bounded
 from src.server.utils.pg_sanitize import normalize_uuid
 
 logger = logging.getLogger(__name__)
-
-
-def _not_found() -> NoReturn:
-    refuse(404, "bot_not_found", "That bot was not found.")
 
 
 def _busy() -> NoReturn:

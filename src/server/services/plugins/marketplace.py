@@ -20,7 +20,6 @@ page view. Without Redis every call fetches live.
 """
 
 import asyncio
-import json
 import logging
 import re
 from collections.abc import Iterable, Mapping
@@ -44,6 +43,7 @@ from src.server.services.plugins.archive import extract_plugin_archive
 from src.server.services.plugins.discover import (
     ExternalSource,
     LocalSource,
+    read_json,
     read_marketplace_index,
     resolve_entry_source,
     select_subtree,
@@ -146,15 +146,6 @@ class _Home:
         if self.ref is None and self.subdir is None:
             return self.repo
         return compose_tree_url(self.repo, self.subdir, self.ref)
-
-
-def _json(raw: bytes | None) -> Any:
-    if raw is None:
-        return None
-    try:
-        return json.loads(raw.decode("utf-8"))
-    except (ValueError, RecursionError):
-        return None
 
 
 def _text(value: Any, limit: int) -> str | None:
@@ -386,7 +377,7 @@ def _read_vocabulary(
 ) -> dict[str, list[MarketplaceTerm] | None]:
     """Each section's terms in file order; None for a section the catalog
     does not define, which then neither filters nor labels anything."""
-    doc = _json(raw)
+    doc = read_json(raw) if raw is not None else None
     out: dict[str, list[MarketplaceTerm] | None] = {}
     for section in _VOCABULARY_SECTIONS:
         terms = doc.get(section) if isinstance(doc, dict) else None

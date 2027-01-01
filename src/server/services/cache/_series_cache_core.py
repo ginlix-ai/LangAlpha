@@ -219,6 +219,15 @@ class _SeriesCacheCore:
             return max(base_ttl, secs) if secs > 0 else base_ttl
         return base_ttl
 
+    def _chain_head(
+        self, provider, symbol: str, interval: str, is_index: bool,
+    ) -> Optional[str]:
+        """The source this family's chain asks first for the series, if any."""
+        names = provider.source_names_for(
+            symbol, self._capability, interval=interval, is_index=is_index,
+        )
+        return names[0] if names else None
+
     async def _series_clock(
         self, symbol: str, interval: str, is_index: bool, publisher: Optional[str],
         entry: Optional[str],
@@ -229,10 +238,7 @@ class _SeriesCacheCore:
         intraday = self._capability == "intraday"
         head = None
         if intraday and bars_regular_only(publisher):
-            chain = (await self._provider()).source_names_for(
-                symbol, self._capability, interval=interval, is_index=is_index,
-            )
-            head = chain[0] if chain else None
+            head = self._chain_head(await self._provider(), symbol, interval, is_index)
         return series_clock(
             symbol, is_index, intraday=intraday, publisher=publisher, head=head, entry=entry,
         )
@@ -254,10 +260,6 @@ class _SeriesCacheCore:
                     del self._refresh_locks[stale]
             self._refresh_locks[cache_key] = asyncio.Lock()
         return self._refresh_locks[cache_key]
-
-    @staticmethod
-    def _is_live(to_date: Optional[str]) -> bool:
-        return is_live_window(to_date)
 
     @staticmethod
     def _delta_from(
@@ -293,7 +295,7 @@ class _SeriesCacheCore:
         return canonical_series_key(
             symbol, interval, from_date, to_date,
             is_index=is_index,
-            live=self._is_live(to_date) if live is None else live,
+            live=is_live_window(to_date) if live is None else live,
         )
 
     # -- dual-read --------------------------------------------------------
@@ -350,10 +352,8 @@ class _SeriesCacheCore:
         The chain's order is the provider's own, the ruleset cell when there
         is one and the configured order otherwise.
         """
-        names = provider.source_names_for(
-            symbol, self._capability, interval=interval, is_index=is_index,
-        )
-        return not names or names[0] == pinned
+        head = self._chain_head(provider, symbol, interval, is_index)
+        return head is None or head == pinned
 
     @staticmethod
     def _pin_item(
@@ -472,10 +472,7 @@ class _SeriesCacheCore:
                 fetched = pinned_empty
         bars, source, truncated = fetched
         fill = self._basis_of(symbol, interval, is_index, source, stated_of(fetched))
-        names = provider.source_names_for(
-            symbol, self._capability, interval=interval, is_index=is_index,
-        )
-        head = names[0] if names else None
+        head = self._chain_head(provider, symbol, interval, is_index)
         cache = self._cache_client()
         live = cache_key == self._build_key(symbol, interval, None, None, is_index, live=True)
         for _ in range(WRITE_TRIES):
@@ -606,10 +603,7 @@ class _SeriesCacheCore:
         if not bars:
             ttl = _EMPTY_RESULT_TTL
         elif fill.source:
-            names = (await self._provider()).source_names_for(
-                symbol, self._capability, interval=interval, is_index=is_index,
-            )
-            head = names[0] if names else None
+            head = self._chain_head(await self._provider(), symbol, interval, is_index)
             if head and head != fill.source:
                 if pin is not None and pin.publisher == head:
                     head_basis = pin.basis
@@ -683,11 +677,7 @@ class _SeriesCacheCore:
         now = time.time()
         remaining = int(envelope.get("stored_ttl", 0) - (now - envelope.get("fetched_at", 0)))
         ttl = max(remaining, _EMPTY_RESULT_TTL)
-        kept = {**raw, "stored_ttl": ttl}
-        if isinstance(raw.get("header"), dict):
-            kept["header"] = {**raw["header"], "fetched_at": now}
-        else:
-            kept["fetched_at"] = now
+        kept = {**raw, "stored_ttl": ttl, "header": {**raw["header"], "fetched_at": now}}
         return kept, await restamp_series(self._cache_client(), cache_key, kept, ttl, lineage)
 
     async def _note_repair(self, cache_key: str) -> None:

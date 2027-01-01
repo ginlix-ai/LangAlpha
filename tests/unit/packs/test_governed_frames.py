@@ -223,7 +223,7 @@ def test_the_registry_governs_as_finances_order_map_says(brokerage):
                 capabilities.order_tool(brokerage, spelled)
             )
             family = connector_families.withheld_by(brokerage, spelled)
-            assert (family is not None) is capabilities.trading_rule_withholds(brokerage, spelled)
+            assert (family is not None) is capabilities.curated(brokerage).rule_withholds(spelled)
             assert family is None or family.policy_rule == "trading"
 
 

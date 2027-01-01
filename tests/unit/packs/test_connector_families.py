@@ -296,23 +296,23 @@ def test_the_brokerage_curation_is_finances_tables():
 @pytest.mark.usefixtures("finance_only")
 @pytest.mark.parametrize("brokerage", [b.name for b in BROKERAGES])
 def test_the_registry_answers_as_finance_does(brokerage):
-    every = capabilities.group_keys_for(brokerage)
+    every = capabilities.curated(brokerage).group_keys()
     tools = sorted(frozenset().union(*capabilities.CURATION[brokerage].values()))
     tools += sorted(capabilities.UNCURATED.get(brokerage, ())) + ["no_such_tool"]
     assert connector_families.group_keys_for(brokerage) == every
     for granted in ((), every, ("trading",), ("account", "trading")):
-        assert connector_families.denied_tools(brokerage, granted) == capabilities.denied_tools(
+        assert connector_families.denied_tools(
             brokerage, granted
-        )
+        ) == capabilities.curated(brokerage).denied_tools(granted)
         assert connector_families.effective_capabilities(
             brokerage, granted
-        ) == capabilities.effective_capabilities(brokerage, granted)
+        ) == capabilities.curated(brokerage).effective_capabilities(granted)
     for tool in tools:
         assert connector_families.group_of_tool(brokerage, tool.upper()) == (
-            capabilities.group_of_tool(brokerage, tool)
+            capabilities.curated(brokerage).group_of_tool(tool)
         )
         assert connector_families.is_always_denied(brokerage, tool) is (
-            capabilities.is_always_denied(brokerage, tool)
+            capabilities.curated(brokerage).is_always_denied(tool)
         )
 
 
@@ -375,7 +375,7 @@ def test_a_member_with_no_map_has_a_policy_that_refuses_nothing_and_an_unknown_o
 @pytest.mark.usefixtures("without_finance")
 @pytest.mark.parametrize("brokerage", [b.name for b in BROKERAGES])
 def test_with_no_pack_running_a_brokerage_is_an_uncurated_server(brokerage):
-    every = capabilities.group_keys_for(brokerage)
+    every = capabilities.curated(brokerage).group_keys()
     assert connector_families.curated(brokerage).curation is None
     assert connector_families.denied_tools(brokerage, every) is None
     assert connector_families.curated(brokerage).tools_for(every) is None

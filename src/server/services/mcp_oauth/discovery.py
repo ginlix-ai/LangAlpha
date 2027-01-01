@@ -539,13 +539,7 @@ async def _discovery_pass(
         )
         return
     if row is not None and row.get("status") == "ok":
-        try:
-            await resync_live_sandboxes(user_id)
-        except Exception:
-            logger.warning(
-                "[mcp_discovery] resync after %s discovery of %s failed",
-                reason, name, exc_info=True,
-            )
+        await resync_live_sandboxes(user_id)
 
 
 def _detach(coro, name: str) -> asyncio.Task:

@@ -25,6 +25,7 @@ from src.data_client.normalize import (
     build_series,
     change_from,
     minor_unit_places,
+    positive_number as _positive,
     scale_price,
     scale_snapshot_prices,
     symbol_timezone,
@@ -92,13 +93,6 @@ _PRIOR_DAYS = 21
 _PRIOR_TTL = 600
 # History reads one index batch keeps in flight.
 _HISTORY_READS = 8
-
-
-def _positive(value: Any) -> float | None:
-    """*value* as a usable price: a finite number above zero, else None."""
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return None
-    return float(value) if math.isfinite(value) and value > 0 else None
 
 
 def _same(a: float, b: float) -> bool:

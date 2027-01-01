@@ -271,7 +271,5 @@ class TunnelStatusReconciler:
             for step in (reconcile_once, tell_untold_health):
                 try:
                     await step()
-                except asyncio.CancelledError:
-                    raise
                 except Exception:
                     logger.error("[TunnelStatus] %s failed", step.__name__, exc_info=True)

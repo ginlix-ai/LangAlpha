@@ -22,5 +22,5 @@ def test_a_costly_diff_falls_back_to_a_multiset(monkeypatch):
 
 
 def test_runs_join_adjacent_writers():
-    assert linediff.runs_of([3, 2, 3, 1, 5, 4]) == [(1, 3, 3), (4, 4, 5)]
+    assert linediff.runs_of(linediff.packed([3, 3, 3, 5, 5, 5, 5])) == [(1, 3, 3), (4, 4, 5)]
     assert linediff.packed(linediff.unpacked([3, 2, 5, 1])) == [3, 2, 5, 1]

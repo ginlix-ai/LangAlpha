@@ -135,7 +135,9 @@ async def execute_steer(job: dict) -> None:
         return
 
     if payload.get("target") == "task":
-        await _execute_task_steer(job)
+        from src.server.services.report_back.task_steer import execute_task_steer
+
+        await execute_task_steer(job)
         return
 
     sender = payload.get("sender") or "user"
@@ -280,19 +282,8 @@ async def _settle_dispatched(job: dict, attempts: int, run_id, fence, finish) ->
         await asyncio.sleep(_START_POLL)
 
 
-async def _execute_task_steer(job: dict) -> None:
-    from src.server.services.report_back.task_steer import execute_task_steer
-
-    await execute_task_steer(job)
-
-
-async def _on_exhausted(job: dict) -> None:
-    from src.server.services.report_back.task_steer import refresh_exhausted
-
-    await refresh_exhausted(job)
-
-
 def register_outbox_executors() -> None:
     from src.server.ports.outbox import register_hook_executor
+    from src.server.services.report_back.task_steer import refresh_exhausted
 
-    register_hook_executor("steer", execute_steer, on_exhausted=_on_exhausted)
+    register_hook_executor("steer", execute_steer, on_exhausted=refresh_exhausted)

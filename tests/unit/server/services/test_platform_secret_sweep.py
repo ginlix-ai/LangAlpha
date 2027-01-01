@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
@@ -328,7 +329,7 @@ async def test_sweep_once_is_inert_without_a_registered_rollout():
 @pytest.mark.asyncio
 async def test_start_is_inert_without_a_catalog():
     sweeper = PlatformSecretSweeper()
-    sweeper.start(_sweep_config(catalog=False))
+    sweeper.configure(_sweep_config(catalog=False)).start()
     assert sweeper._loop_task is None
 
 
@@ -336,12 +337,17 @@ async def test_start_is_inert_without_a_catalog():
 async def test_start_and_stop_lifecycle():
     """A catalog alone starts it: a deployment on a provider without platform
     Secrets can still hold computers on one that has them."""
-    sweeper = PlatformSecretSweeper(interval=0.01)
+    sweeper = PlatformSecretSweeper()
     config = _sweep_config()
     config.sandbox.provider = "docker"
-    with patch.object(sweeper, "sweep_once", AsyncMock(return_value=0)):
-        sweeper.start(config)
+    with patch.object(sweeper, "sweep_once", AsyncMock(return_value=0)) as sweep:
+        sweeper.configure(config).start()
         assert sweeper._loop_task is not None
+        await asyncio.sleep(0)
+        sweep.assert_awaited_once()  # the migration after a deploy waits for no interval
+        for other in (_sweep_config(), _sweep_config(catalog=False)):
+            sweeper.configure(other).start()
+            assert sweeper._config is config  # a running sweep keeps its settings
         await sweeper.stop()
     assert sweeper._loop_task is None
 

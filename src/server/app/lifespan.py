@@ -664,9 +664,9 @@ async def _lifespan(
                 PlatformSecretSweeper,
             )
 
-            PlatformSecretSweeper.get_instance().start(
+            PlatformSecretSweeper.get_instance().configure(
                 runtime.agent_config.to_core_config()
-            )
+            ).start()
         except Exception as e:
             logger.warning(f"Failed to start PlatformSecretSweeper: {e}")
 

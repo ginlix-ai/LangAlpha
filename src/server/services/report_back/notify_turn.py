@@ -675,10 +675,7 @@ async def release_parked_notifications(thread_id: str) -> None:
 
     async with get_db_connection() as conn:
         await parking_db.release_deferred_notifications(conn, thread_id)
-    try:
-        nudge()
-    except Exception:
-        pass
+    nudge()
 
 
 def run_marker(latest: dict | None) -> tuple[str, str] | None:
@@ -871,25 +868,15 @@ async def post_notification_turn(
                         # same request_key (crash before the dispatched run id
                         # was persisted): adopt its run instead of deferring
                         # behind it forever.
-                        try:
-                            detail = (await resp.json()).get("detail")
-                        except Exception:
-                            detail = None
-                        if (
-                            isinstance(detail, dict)
-                            and detail.get("code") == "duplicate_request"
-                            and detail.get("run_id")
-                        ):
+                        detail = await _detail(resp)
+                        if detail.get("code") == "duplicate_request" and detail.get("run_id"):
                             logger.info(
                                 f"{log_prefix} Adopting existing notification "
                                 f"run {detail['run_id']} for {subject} on "
                                 f"thread {thread_id} (request_key dedup)"
                             )
                             return "dispatched", detail["run_id"]
-                        if (
-                            isinstance(detail, dict)
-                            and detail.get("code") == "steer_taken"
-                        ):
+                        if detail.get("code") == "steer_taken":
                             logger.info(
                                 f"{log_prefix} {subject or 'Steer'} on thread "
                                 f"{thread_id} was taken in elsewhere; not posting"
@@ -1013,11 +1000,7 @@ async def _account_suspended(resp) -> bool:
 
     if resp.status != 403:
         return False
-    try:
-        detail = (await resp.json()).get("detail")
-    except Exception:
-        return False
-    return isinstance(detail, dict) and detail.get("type") == ACCOUNT_SUSPENDED
+    return (await _detail(resp)).get("type") == ACCOUNT_SUSPENDED
 
 
 async def _plan_limited(resp) -> dict | None:
@@ -1025,13 +1008,9 @@ async def _plan_limited(resp) -> dict | None:
     up until ``held_until`` (``require_plan``), else None."""
     if resp.status != 400:
         return None
-    try:
-        detail = (await resp.json()).get("detail")
-    except Exception:
-        return None
+    detail = await _detail(resp)
     if (
-        isinstance(detail, dict)
-        and detail.get("type") == "claude_code_off"
+        detail.get("type") == "claude_code_off"
         and detail.get("reason") == "plan_limited"
         and isinstance(detail.get("held_until"), str)
     ):
@@ -1057,11 +1036,8 @@ async def _too_many_turns(resp) -> bool:
     one plan reset all come due in the same minute."""
     if resp.status != 400:
         return False
-    try:
-        detail = (await resp.json()).get("detail")
-    except Exception:
-        return False
-    return isinstance(detail, dict) and detail.get("type") == "claude_code_off" and detail.get("reason") == "too_many_turns"
+    detail = await _detail(resp)
+    return detail.get("type") == "claude_code_off" and detail.get("reason") == "too_many_turns"
 
 
 async def _lasting_refusal(resp) -> bool:
@@ -1088,11 +1064,7 @@ async def _no_provider(resp) -> bool:
     """A turn refused because the account has no model provider set up."""
     if resp.status != 403:
         return False
-    try:
-        detail = (await resp.json()).get("detail")
-    except Exception:
-        return False
-    return isinstance(detail, dict) and detail.get("type") == "no_provider"
+    return (await _detail(resp)).get("type") == "no_provider"
 
 
 async def _account_refusal(resp) -> bool:

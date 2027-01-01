@@ -607,11 +607,6 @@ class TestInterruptHandling:
         assert len(parsed["action_requests"]) == 2
 
 
-# ---------------------------------------------------------------------------
-# RunSSEProducer — event_counter integration
-# ---------------------------------------------------------------------------
-
-
 class TestTaskArtifactEvent:
     """Tests that task artifact SSE events include tool_call_id.
 
@@ -740,28 +735,6 @@ class TestProvenanceEvent:
         assert parsed["timestamp"] == "2024-01-01T00:00:00Z"
         # no nested data envelope
         assert "data" not in parsed
-
-
-# ---------------------------------------------------------------------------
-# RunSSEProducer — event_counter integration
-# ---------------------------------------------------------------------------
-
-
-class TestEventCounter:
-    """Test that event_counter (shared counter) is respected."""
-
-    def test_uses_event_counter_when_set(self):
-        from src.server.services.runs.sse_producer import RunSSEProducer
-
-        handler = RunSSEProducer(thread_id="t1", run_id="r-test")
-        counter = MagicMock()
-        counter.next.side_effect = [42, 43]
-        handler.event_counter = counter
-        e1 = handler._format_sse_event("message_chunk", {"content": "a"})
-        e2 = handler._format_sse_event("message_chunk", {"content": "b"})
-        assert "id: 42\n" in e1
-        assert "id: 43\n" in e2
-        assert counter.next.call_count == 2
 
 
 class TestToolNodeInnerLLMSuppression:

@@ -70,7 +70,6 @@ async def preview_launch_lease(sandbox_id: str, port: int) -> AsyncIterator[None
     cache = get_cache_client()
     key = _preview_launch_key(sandbox_id, port)
     token = uuid.uuid4().hex
-    held = False
     loop = asyncio.get_running_loop()
     deadline = loop.time() + _PREVIEW_LAUNCH_WAIT_S
     while True:
@@ -82,7 +81,6 @@ async def preview_launch_lease(sandbox_id: str, port: int) -> AsyncIterator[None
                 "Preview coordination is unavailable. Try again."
             )
         if acquired:
-            held = True
             break
         if loop.time() >= deadline:
             raise RuntimeError(f"Port {port} is busy. Try again.")
@@ -90,8 +88,7 @@ async def preview_launch_lease(sandbox_id: str, port: int) -> AsyncIterator[None
     try:
         yield
     finally:
-        if held:
-            await asyncio.shield(cache.release_lock(key, token))
+        await asyncio.shield(cache.release_lock(key, token))
 
 
 async def get_preview_owner(sandbox_id: str, port: int) -> str | None:

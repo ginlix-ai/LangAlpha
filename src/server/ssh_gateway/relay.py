@@ -190,10 +190,6 @@ class AbandonedOpens:
         self._late = late
         self._pending: dict[asyncssh.SSHServerConnection, set[asyncio.Future]] = {}
 
-    def pending_for(self, conn: asyncssh.SSHServerConnection) -> int:
-        """How many opens on ``conn`` are still unanswered."""
-        return len(self._pending.get(conn, ()))
-
     def add(self, fwd: Forward, opening: asyncio.Future, asked: float) -> None:
         """Wait out an open no worker waits for: close its channel if it
         opens, and close the machine's connection if it stays unanswered."""

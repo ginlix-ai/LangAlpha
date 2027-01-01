@@ -32,7 +32,6 @@ from src.server.services.shared_workspaces.access import (
 MANAGERS: ShareOut = "managers"
 MEMBERS: ShareOut = "members"
 NONE: ShareOut = "none"
-VALUES: tuple[ShareOut, ...] = (MANAGERS, MEMBERS, NONE)
 
 #: The ``type`` of a member's refusal where only a manager may share out.
 MANAGERS_ONLY = "share_out_managers_only"

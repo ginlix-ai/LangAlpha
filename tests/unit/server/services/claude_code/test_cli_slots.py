@@ -18,6 +18,7 @@ import pytest
 from harness.core.claude_code_clis import CLIS_MAX, CliCount
 from harness.core.sandbox.providers._ssh_transport import SlotWaitTimeout
 from src.server.services.claude_code import cli_slots
+from src.utils.cache import redis_cache
 
 CID = "c-1"
 
@@ -95,7 +96,7 @@ def count(monkeypatch):
 @pytest.fixture
 def redis(monkeypatch, count):
     client = _Redis()
-    monkeypatch.setattr(cli_slots, "get_cache_client", lambda: _Cache(client))
+    monkeypatch.setattr(redis_cache, "get_cache_client", lambda: _Cache(client))
     monkeypatch.setattr(cli_slots, "POLL_S", 0.05)
     return client
 
@@ -108,7 +109,7 @@ def _held(redis):
 @pytest.mark.parametrize("cache", ["up", "down", "disabled"])
 async def test_a_worker_holds_its_own_clis_to_the_computers_count_with_or_without_redis(monkeypatch, count, cache):
     client = _Redis(down=cache == "down")
-    monkeypatch.setattr(cli_slots, "get_cache_client", lambda: _Cache(client, enabled=cache != "disabled"))
+    monkeypatch.setattr(redis_cache, "get_cache_client", lambda: _Cache(client, enabled=cache != "disabled"))
     async with cli_slots.computer_cli_slot(CID, 1), cli_slots.computer_cli_slot(CID, 1):
         with pytest.raises(SlotWaitTimeout) as refused:
             async with cli_slots.computer_cli_slot(CID, 0.2):

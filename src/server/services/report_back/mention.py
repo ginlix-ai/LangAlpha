@@ -860,17 +860,10 @@ async def _execute(job: dict) -> None:
         raise
 
 
-async def _on_closed(job: dict) -> None:
-    from src.server.services.report_back.subagent import publish_cleared_wake
-
-    thread_id = job.get("conversation_thread_id")
-    if thread_id:
-        await publish_cleared_wake(str(thread_id))
-
-
 def register_outbox_executors() -> None:
     from src.server.ports.outbox import register_hook_executor
+    from src.server.services.report_back.subagent import wake_on_report_closed
 
     # Both types run here; only this build runs ``bot_call`` (``hook_jobs``).
     for hook in (MENTION_HOOK, CALL_HOOK):
-        register_hook_executor(hook, _execute, on_closed=_on_closed)
+        register_hook_executor(hook, _execute, on_closed=wake_on_report_closed)

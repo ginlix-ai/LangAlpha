@@ -444,19 +444,15 @@ class BackgroundSubagentMiddleware(AgentMiddleware):
                 if getattr(cache, "enabled", False):
                     from .redis_stream import (
                         legacy_task_events_key,
-                        task_meta_key,
                         task_stream_key,
                     )
 
                     async with task.redis_spill_lock:
-                        # Best-effort by contract — nothing reads either key as
-                        # an archive, so failing to clear them cannot corrupt a
-                        # replay. They go first so a stream-delete failure does
-                        # not skip them. The legacy List key is a one-release
+                        # Best-effort by contract: nothing reads this key as an
+                        # archive, so failing to clear it cannot corrupt a
+                        # replay. It goes first so a stream-delete failure does
+                        # not skip it. The legacy List key is a one-release
                         # backward-compat sweep for pre-cutover workers.
-                        await cache.delete(
-                            task_meta_key(self.registry.thread_id, task.task_id)
-                        )
                         await cache.delete(
                             legacy_task_events_key(
                                 self.registry.thread_id, task.task_id

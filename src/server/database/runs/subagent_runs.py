@@ -888,35 +888,15 @@ async def list_settled_runs_of_unseen_turns(
             return [dict(r) for r in rows]
 
 
-async def count_open_runs_for_workspace(workspace_id: str) -> int:
-    """Live task runs across every thread of the workspace — the durable
-    signal that a background subagent still needs the sandbox, regardless of
-    which worker owns it or whether any root run is active."""
-    async with pool.get_db_connection() as conn:
-        async with conn.cursor() as cur:
-            await cur.execute(
-                """
-                SELECT COUNT(*)
-                FROM subagent_runs r
-                JOIN conversation_threads t
-                  ON t.conversation_thread_id = r.thread_id
-                WHERE t.workspace_id = %s AND r.status = 'in_progress'
-                """,
-                (workspace_id,),
-            )
-            return (await cur.fetchone())[0]
-
-
 async def count_open_runs_for_computer(computer_id: str) -> int:
     """Live task runs across every workspace bound to the computer, and
     those whose Claude Code CLI runs on it for a workspace on another
     (``CLI_COMPUTER``), or that run in Home's stand-in on it
     (``STAND_IN_COMPUTER``).
 
-    The machine-scoped twin of ``count_open_runs_for_workspace``. A join, never
-    a denormalised counter: this gates tearing a computer down, so the count has
-    to be derived from the run rows a crashed worker cannot have skewed. At one
-    workspace per computer the two functions return the same thing.
+    A join, never a denormalised counter: this gates tearing a computer down,
+    so the count has to be derived from the run rows a crashed worker cannot
+    have skewed.
     """
     async with pool.get_db_connection() as conn:
         async with conn.cursor(row_factory=dict_row) as cur:

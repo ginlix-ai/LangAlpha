@@ -82,7 +82,6 @@ async def _fail_open(thread_id: str, run_id: str, metadata: dict | None, **settl
         "_schedule_replay_refresh",
         "_schedule_transcript_export",
         "_schedule_archive_prune",
-        "_nudge_hook_drainer",
     ):
         setattr(coordinator, tail, MagicMock())
     scope = RunScope(user_id=None, burst_slot_id=None)

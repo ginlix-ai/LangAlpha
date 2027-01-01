@@ -255,10 +255,6 @@ def calculate_infrastructure_credits(
                 service_entry["credits_per_use"] = pricing["credits_per_use"]
             elif prior.get("credits_per_use") == pricing["credits_per_use"]:
                 service_entry["credits_per_use"] = pricing["credits_per_use"]
-        elif "credits_per_1k_ops" in pricing:
-            service_entry["credits_per_1k_ops"] = pricing["credits_per_1k_ops"]
-        elif "credits_per_op" in pricing:
-            service_entry["credits_per_op"] = pricing["credits_per_op"]
 
         services[service] = service_entry
 
@@ -326,29 +322,3 @@ def format_infrastructure_usage(tool_usage: Dict[str, int]) -> Dict[str, Any]:
         services[service] = service_entry
 
     return {"services": services}
-
-
-# Example usage
-if __name__ == "__main__":
-    # Example tool usage
-    tool_usage = {
-        "TavilySearchTool": 5,
-        "technical_analysis": 1,
-        "cache_operations": 2500,
-        "filesystem_operations": 10
-    }
-
-    # Calculate credits
-    result = calculate_infrastructure_credits(tool_usage)
-
-    print("Infrastructure Credits Calculation:")
-    print(f"Total Credits: {result['total_credits']}")
-    print("\nBreakdown by Service:")
-    for service, service_data in result['services'].items():
-        print(f"  {service}: {service_data}")
-
-    # Format for database storage
-    formatted = format_infrastructure_usage(tool_usage)
-    print("\nFormatted for database storage:")
-    import json
-    print(json.dumps(formatted, indent=2))

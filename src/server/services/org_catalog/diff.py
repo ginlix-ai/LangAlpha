@@ -14,6 +14,7 @@ from src.server.services.org_catalog.archive import version_archive
 from src.server.services.org_catalog.errors import no_version
 from src.server.services.org_catalog.rights import Viewer
 from src.server.services.org_catalog.views import readable_versions, visible_item
+from src.server.services.user_skills.browse import text_or_none
 from src.server.services.user_skills.validate import archive_entries
 
 #: The text diffs one answer carries in all, so a large skill cannot make one
@@ -71,15 +72,6 @@ async def archive(viewer: Viewer, item_id: str, version: int) -> tuple[str, byte
     item, _ = await visible_item(viewer, item_id)
     await _readable(viewer, item, [version])
     return item["name"], await version_archive(item_id, version)
-
-
-def _text(data: bytes) -> str | None:
-    if b"\0" in data:
-        return None
-    try:
-        return data.decode("utf-8")
-    except UnicodeDecodeError:
-        return None
 
 
 def _lines(text: str) -> list[str]:
@@ -153,7 +145,7 @@ def compare(
         omitted: str | None = None
         if sides[0] == sides[1]:
             text = ""
-        elif None in (texts := [_text(d) for d in sides]):
+        elif None in (texts := [text_or_none(d) for d in sides]):
             omitted = "binary"
         elif any(_too_large(d) for d in sides):
             omitted = "too_large"

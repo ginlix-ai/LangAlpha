@@ -22,15 +22,3 @@ PARAM_OVERLAYS: dict[str, dict[str, dict[str, str]]] = {
         },
     },
 }
-
-
-def overlay_tool_schemas(vendor: str | None, tools: list[dict]) -> list[dict]:
-    """The same list with the curated text folded into parameter descriptions.
-
-    Copies only what it changes; a vendor with no overlay gets its list back
-    untouched.
-    """
-    # Imported here: the capability map reads the table above when it loads.
-    from src.server.services.brokerage_capabilities import curated
-
-    return curated(vendor).overlay_tool_schemas(tools)

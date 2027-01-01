@@ -602,17 +602,8 @@ async def save_edits(
     grants, warning, epochs = await drive.review_edits(shared, edits, final_people, added=tuple(added))
     audience_changed = row.everyone != edits.everyone or row.team_ids != selected
     details_changed = edits.name is not None or edits.description is not None
-    sharing_changed = edits.sharing is not None and edits.sharing != row.share_out
-    context_changed = edits.member_context is not None and edits.member_context != row.member_context
-    bots_changed = edits.member_bots is not None and edits.member_bots != row.member_bots
-    makers_changed = edits.bot_makers is not None and edits.bot_makers != row.bot_makers
-    outside_changed = (
-        edits.bot_outside_calls is not None and edits.bot_outside_calls != row.bot_outside_calls
-    )
-    settings_changed = (
-        sharing_changed or context_changed or bots_changed or makers_changed or outside_changed
-    )
-    if not (details_changed or settings_changed or audience_changed or added or edits.roles or edits.drive):
+    settings = _changed_settings(edits, row)
+    if not (details_changed or settings or audience_changed or added or edits.roles or edits.drive):
         # A no-op skips the conditional revision update in _commit.
         current = await db.get_shared_workspace(ws)
         with _updating():
@@ -620,16 +611,16 @@ async def save_edits(
                 raise db.AccessChanged()
         return
     fresh = await _commit(
-        shared, edits, added, grants, audience_changed or settings_changed,
+        shared, edits, added, grants, audience_changed or bool(settings),
         epochs=epochs,
     )
 
-    _record_edits(shared, edits, before, added, grants, warning)
+    _record_edits(shared, edits, before, added, settings, grants, warning)
     if audience_changed or edits.drive or added or edits.roles:
         await publish_members_changed(shared.org_id, ws)
-    if settings_changed or details_changed:
+    if settings or details_changed:
         await publish_workspace_changed(shared.org_id, ws, "updated")
-    if audience_changed or sharing_changed:
+    if audience_changed or "sharing" in settings:
         _keep_in(replace(row, everyone=edits.everyone, share_out=edits.sharing or row.share_out))
     narrowed = not edits.everyone and (row.everyone or set(row.team_ids) - set(selected))
     if narrowed or (removed and not edits.everyone):
@@ -637,9 +628,26 @@ async def save_edits(
         await finish_cleanup(ws, edits.access_revision + 1, removed if fresh and not narrowed else None)
 
 
+def _changed_settings(edits: WorkspaceEdits, row: SharedRow) -> dict[str, tuple[Any, Any]]:
+    """Each setting the edits change, as its new value and the row's."""
+    held = {
+        "sharing": row.share_out,
+        "member_context": row.member_context,
+        "member_bots": row.member_bots,
+        "bot_makers": row.bot_makers,
+        "bot_outside_calls": row.bot_outside_calls,
+    }
+    return {
+        name: (new, was)
+        for name, was in held.items()
+        if (new := getattr(edits, name)) is not None and new != was
+    }
+
+
 def _record_edits(
     shared: SharedAccess, edits: WorkspaceEdits, before: dict[str, db.Role],
-    added: dict[str, db.Role], grants: list[Space], warning: dict[str, Any],
+    added: dict[str, db.Role], settings: dict[str, tuple[Any, Any]],
+    grants: list[Space], warning: dict[str, Any],
 ) -> None:
     ws, caller, row = shared.workspace_id, shared.caller, shared.row
     selected = tuple(edits.team_ids)
@@ -659,19 +667,9 @@ def _record_edits(
         detail["everyone"] = edits.everyone
     if row.team_ids != selected:
         detail.update(team_ids=list(selected), was_team_ids=list(row.team_ids))
-    if edits.sharing is not None and edits.sharing != row.share_out:
-        detail.update(sharing=edits.sharing, was=row.share_out)
-    if edits.member_context is not None and edits.member_context != row.member_context:
-        detail.update(member_context=edits.member_context, was_member_context=row.member_context)
-    if edits.member_bots is not None and edits.member_bots != row.member_bots:
-        detail.update(member_bots=edits.member_bots, was_member_bots=row.member_bots)
-    if edits.bot_makers is not None and edits.bot_makers != row.bot_makers:
-        detail.update(bot_makers=edits.bot_makers, was_bot_makers=row.bot_makers)
-    if edits.bot_outside_calls is not None and edits.bot_outside_calls != row.bot_outside_calls:
-        detail.update(
-            bot_outside_calls=edits.bot_outside_calls,
-            was_bot_outside_calls=row.bot_outside_calls,
-        )
+    for name, (new, was) in settings.items():
+        detail[name] = new
+        detail["was" if name == "sharing" else f"was_{name}"] = was
     if edits.drive:
         detail.update(
             drive=drive.summary(grants)[: activity.MAX_DETAIL_LIST],

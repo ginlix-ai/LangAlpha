@@ -590,8 +590,6 @@ class ProvisioningMixin:
         *,
         tier: str | None = None,
         auto_stop_minutes: int | None = None,
-        ws_version: int | None,
-        kick_discovery: bool,
         post_init: "Callable[[Session], Any]",
         core_config: Any,
         expected_previous_sandbox_id: str | None = None,
@@ -601,8 +599,7 @@ class ProvisioningMixin:
 
         Earlier publication looks stale and can trigger retirement mid-restore,
         removing the cleanup handle and orphaning a billed sandbox. Discovery also
-        requires publication for its liveness gate. ws_version=None forces MCP
-        resolution; failures and cancellation before the bind must destroy the
+        requires publication for its liveness gate. Failures and cancellation before the bind must destroy the
         partial provision. After it the row names the sandbox, which is kept
         unless the restore could not guard the next backup.
         ``core_config`` has no default: the sandbox is built on the provider it
@@ -625,7 +622,7 @@ class ProvisioningMixin:
 
             # Install before asset sync so codegen includes user-server wrappers.
             resolved_mcp = await self._apply_session_mcp(
-                binding, user_id, session, ws_version=ws_version
+                binding, user_id, session, ws_version=None
             )
             self._freeze_tool_view(binding.computer_id, workspace_id, session)
 
@@ -687,7 +684,7 @@ class ProvisioningMixin:
             # Now a marker permits clearing it; absent a marker, retry the restore.
             await self._maybe_restore_files(binding, session.sandbox)
 
-            if kick_discovery and resolved_mcp is not None:
+            if resolved_mcp is not None:
                 view = self.tool_view(session, workspace_id)
                 self._kick_mcp_discovery(
                     binding,
@@ -805,8 +802,6 @@ class ProvisioningMixin:
             user_id,
             tier=tier,
             auto_stop_minutes=auto_stop_minutes,
-            ws_version=None,
-            kick_discovery=True,
             post_init=_post_init,
             core_config=core_config,
             expected_previous_sandbox_id=previous_sandbox_id,
@@ -1174,11 +1169,8 @@ class ProvisioningMixin:
     async def _ensure_workspace_dirs(
         self, workspace_id: str, sandbox: Any, dir_name: Optional[str]
     ) -> None:
-        make_dirs = getattr(sandbox, "_ensure_workspace_dirs", None)
-        if make_dirs is None:
-            return
         try:
-            await make_dirs(dir_name)
+            await sandbox._ensure_workspace_dirs(dir_name)
         except Exception as e:
             logger.warning(f"Folder setup failed for {workspace_id}: {e}")
 

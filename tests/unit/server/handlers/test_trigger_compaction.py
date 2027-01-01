@@ -667,9 +667,7 @@ def _turn_reader(summary_before=None, *, error=None):
         side_effect=error,
         return_value=(
             [
-                TurnAnchor(
-                    turn_ordinal=0, input_checkpoint_id="cp-in", tail_checkpoint_id="cp-tail"
-                )
+                TurnAnchor(input_checkpoint_id="cp-in", tail_checkpoint_id="cp-tail")
             ],
             "cp-tail",
         ),

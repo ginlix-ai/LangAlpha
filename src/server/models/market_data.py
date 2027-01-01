@@ -15,8 +15,6 @@ from src.data_client.freshness import Freshness
 # Supported intervals for intraday data. 1s was removed from the REST API —
 # second-level data exists only as the WS forming-bar stream (ohlcv-1s records).
 SUPPORTED_INTERVALS = ("1min", "5min", "15min", "30min", "1hour", "4hour")
-STOCK_INTERVALS = SUPPORTED_INTERVALS
-INDEX_INTERVALS = SUPPORTED_INTERVALS
 
 
 class IntradayDataPoint(BaseModel):
@@ -158,7 +156,7 @@ class BatchIntradayRequest(BaseModel):
     )
     interval: str = Field(
         "1min",
-        description="Data interval (1min, 5min, 15min, 30min, 1hour, 4hour for stocks; 1min, 5min, 1hour for indexes)"
+        description="Data interval (1min, 5min, 15min, 30min, 1hour, 4hour)"
     )
     from_date: Optional[str] = Field(
         None,

@@ -517,8 +517,8 @@ async def test_resume_steals_claim_before_redis_deletes():
         result = await mw.awrap_tool_call(_resume(), _ok_handler)
 
     assert "Resumed" in result.content
-    assert evictions == [False, False, False]  # fence refused every attempt
-    assert locked_during_delete == [True, True, True]
+    assert evictions == [False, False]  # fence refused every attempt
+    assert locked_during_delete == [True, True]
     assert registry._tasks.get("tc-orig") is task  # membership survived
     assert task.collector_response_id is None
     await task.asyncio_task

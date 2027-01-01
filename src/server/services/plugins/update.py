@@ -94,9 +94,10 @@ from src.server.services.plugins.package import (
     pending_secret_declarations,
 )
 from src.server.services.plugins.reconcile import ReconcileArms, reconcile
-from src.server.services.plugins.server_fanout import fan_out_servers
+from src.server.services.plugins.server_fanout import SERVER_EXISTS_REASON, fan_out_servers
 from src.server.services.plugins.subagent_fanout import reconcile_subagents
 from src.server.services.plugins.skill_fanout import (
+    SKILL_EXISTS_REASON,
     fan_out_skills,
     store_skill_archive,
 )
@@ -125,12 +126,6 @@ def _customized_mid_run(noun: str) -> str:
     difference in what happened to their fork.
     """
     return f"this {noun} was customized while the update ran; left untouched"
-
-
-# Install's own wording for a name it found taken, so a collision reads the
-# same through either door.
-_SERVER_EXISTS_REASON = "a server with this name already exists; left untouched"
-_SKILL_EXISTS_REASON = "a skill with this name already exists; left untouched"
 
 
 def _predates(row: Mapping[str, Any], installed_at: str) -> bool:
@@ -673,7 +668,7 @@ async def _update_servers(
         if existing is None or str(existing.get("plugin_id") or "") == plugin_id:
             return False
         report.components.append(
-            ComponentResult.of(plan, "exists", reason=_SERVER_EXISTS_REASON)
+            ComponentResult.of(plan, "exists", reason=SERVER_EXISTS_REASON)
             if _predates(existing, installed_at)
             else ComponentResult.of(
                 plan, "detached",
@@ -817,10 +812,7 @@ async def _update_skills(
             report.components.append(
                 ComponentResult.of(
                     plan, "detached", name=row["name"],
-                    reason=(
-                        "this skill was customized while the update ran; "
-                        "left untouched"
-                    ),
+                    reason=_customized_mid_run("skill"),
                 )
             )
             return
@@ -870,7 +862,7 @@ async def _update_skills(
             return False
         report.components.append(
             ComponentResult.of(
-                plan, "exists", name=directory, reason=_SKILL_EXISTS_REASON
+                plan, "exists", name=directory, reason=SKILL_EXISTS_REASON
             )
             if _predates(existing, installed_at)
             else ComponentResult.of(

@@ -33,9 +33,7 @@ from src.server.utils.db import UpdateQueryBuilder
 
 logger = logging.getLogger(__name__)
 
-# Sentinel hash returned for empty/cold-user payloads. Stable across replicas
-# so two readers of an empty profile agree on the version without hitting DB
-# timestamps that don't exist yet.
+# In the pack contract (``pack_api.user_data``): an empty payload's version.
 EMPTY_VERSION = "sha256:0"
 
 
@@ -240,7 +238,6 @@ def stamp_version(payload: dict[str, Any]) -> dict[str, Any]:
 # =============================================================================
 
 
-_PREFERENCE_KEYS = ("risk_preference", "investment_preference", "agent_preference", "other_preference")
 # Keys exposed to the agent in preference.json. `other_preference` and
 # `model_preference` are server-managed JSONB columns (onboarding state,
 # platform flags, model routing) — keeping them out of the agent's view means
@@ -272,7 +269,7 @@ async def exists_preferences_for_user(user_id: str) -> bool:
 
 def serialize_preferences(prefs: dict[str, Any] | None) -> dict[str, Any]:
     """Serialize agent-visible preference columns. Excludes `other_preference`."""
-    payload: dict[str, Any] = {"__version__": EMPTY_VERSION}
+    payload: dict[str, Any] = {}
     src = prefs or {}
     for key in _AGENT_PREFERENCE_KEYS:
         payload[key] = src.get(key) or {}
@@ -429,7 +426,6 @@ def serialize_user(row: dict[str, Any] | None) -> dict[str, Any]:
     """The columns the agent may set, from the user's row."""
     src = row or {}
     return stamp_version({
-        "__version__": EMPTY_VERSION,
         "name": src.get("name"),
         "timezone": src.get("timezone"),
         "locale": src.get("locale"),

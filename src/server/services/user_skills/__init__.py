@@ -20,19 +20,13 @@ from src.server.services.user_skills.audience import (
     worker_withheld_skills,
 )
 from src.server.services.user_skills.validate import (
-    SkillNamesUnavailable,
-    SkillValidationError,
     configured_skill_dirs,
     reserved_skill_names,
-    valid_command,
-    validate_skill_archive,
 )
 
 __all__ = [
     "Audience",
     "EMPTY_USER_SKILL_BUNDLE",
-    "SkillNamesUnavailable",
-    "SkillValidationError",
     "configured_skill_dirs",
     "drop_archive_if_unused",
     "fetch_skill_archive",
@@ -43,6 +37,4 @@ __all__ = [
     "skill_audience",
     "worker_withheld_skills",
     "skills_delivery_signature",
-    "valid_command",
-    "validate_skill_archive",
 ]

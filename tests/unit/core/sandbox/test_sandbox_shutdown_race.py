@@ -3,7 +3,7 @@ Tests for sandbox shutdown race condition fix.
 
 Verifies that:
 - cleanup_idle_workspaces skips workspaces with active workflows
-- LocalRunExecutor.has_active_tasks_for_workspace works correctly
+- LocalRunExecutor.has_active_tasks_for_computer works correctly
 - _init_task is cancelled during stop_sandbox() and cleanup()
 """
 
@@ -89,25 +89,25 @@ def _durable_probes(*, root_active=False, open_task_runs=0, error=None):
         root.side_effect = error
     with (
         patch(
-            "src.server.database.runs.lifecycle.workspace_has_active_run",
+            "src.server.database.runs.lifecycle.computer_has_active_run",
             new=root,
         ),
         patch(
-            "src.server.database.runs.subagent_runs.count_open_runs_for_workspace",
+            "src.server.database.runs.subagent_runs.count_open_runs_for_computer",
             new=AsyncMock(return_value=open_task_runs),
         ),
     ):
         yield
 
 
-class TestHasActiveTasksForWorkspace:
-    """LocalRunExecutor.has_active_tasks_for_workspace returns correct results."""
+class TestHasActiveTasksForComputer:
+    """LocalRunExecutor.has_active_tasks_for_computer returns correct results."""
 
     @pytest.mark.asyncio
     async def test_no_tasks(self):
         mgr = LocalRunExecutor()
         with _durable_probes():
-            assert await mgr.has_active_tasks_for_workspace("ws-1") is False
+            assert await mgr.has_active_tasks_for_computer("comp-1", workspace_id="ws-1") is False
 
     @pytest.mark.asyncio
     async def test_running_task_matches(self):
@@ -119,7 +119,7 @@ class TestHasActiveTasksForWorkspace:
             created_at=datetime.now(),
             metadata={"workspace_id": "ws-1"},
         )
-        assert await mgr.has_active_tasks_for_workspace("ws-1") is True
+        assert await mgr.has_active_tasks_for_computer("comp-1", workspace_id="ws-1") is True
 
     @pytest.mark.asyncio
     async def test_completed_task_does_not_match(self):
@@ -132,7 +132,7 @@ class TestHasActiveTasksForWorkspace:
             metadata={"workspace_id": "ws-1"},
         )
         with _durable_probes():
-            assert await mgr.has_active_tasks_for_workspace("ws-1") is False
+            assert await mgr.has_active_tasks_for_computer("comp-1", workspace_id="ws-1") is False
 
     @pytest.mark.asyncio
     async def test_different_workspace_does_not_match(self):
@@ -145,15 +145,15 @@ class TestHasActiveTasksForWorkspace:
             metadata={"workspace_id": "ws-other"},
         )
         with _durable_probes():
-            assert await mgr.has_active_tasks_for_workspace("ws-1") is False
+            assert await mgr.has_active_tasks_for_computer("comp-1", workspace_id="ws-1") is False
 
     @pytest.mark.asyncio
     async def test_remote_root_run_counts(self):
         """An in_progress response row on another worker's thread keeps the
-        workspace active even with an empty local task map."""
+        computer active even with an empty local task map."""
         mgr = LocalRunExecutor()
         with _durable_probes(root_active=True):
-            assert await mgr.has_active_tasks_for_workspace("ws-1") is True
+            assert await mgr.has_active_tasks_for_computer("comp-1", workspace_id="ws-1") is True
 
     @pytest.mark.asyncio
     async def test_open_subagent_run_counts(self):
@@ -161,7 +161,7 @@ class TestHasActiveTasksForWorkspace:
         sandbox via its in_progress ledger row."""
         mgr = LocalRunExecutor()
         with _durable_probes(open_task_runs=1):
-            assert await mgr.has_active_tasks_for_workspace("ws-1") is True
+            assert await mgr.has_active_tasks_for_computer("comp-1", workspace_id="ws-1") is True
 
     @pytest.mark.asyncio
     async def test_probe_failure_counts_as_active(self):
@@ -169,7 +169,7 @@ class TestHasActiveTasksForWorkspace:
         ledger must defer, never destroy."""
         mgr = LocalRunExecutor()
         with _durable_probes(error=RuntimeError("db down")):
-            assert await mgr.has_active_tasks_for_workspace("ws-1") is True
+            assert await mgr.has_active_tasks_for_computer("comp-1", workspace_id="ws-1") is True
 
 
 class TestCleanupIdleWorkspacesGuard:

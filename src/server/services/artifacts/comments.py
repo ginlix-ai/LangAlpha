@@ -610,7 +610,7 @@ class CommentSendScope:
             else None
         )
         text, parts = render_message(note, self._claimed, places=places)
-        await self._publish(_by_artifact(self._claimed))
+        await self._publish(_grouped((c.artifact_id, c.comment_id) for c in self._claimed))
         shown = shown_send(note, self._claimed, reading=request.reading, parts=parts)
         return _carrying(request, text, shown), text
 
@@ -840,11 +840,4 @@ def _grouped(pairs: Iterable[tuple[str, str]]) -> dict[str, list[str]]:
     changed: dict[str, list[str]] = {}
     for artifact_id, comment_id in pairs:
         changed.setdefault(artifact_id, []).append(comment_id)
-    return changed
-
-
-def _by_artifact(claimed: Iterable[ClaimedComment]) -> dict[str, list[str]]:
-    changed: dict[str, list[str]] = {}
-    for c in claimed:
-        changed.setdefault(c.artifact_id, []).append(c.comment_id)
     return changed

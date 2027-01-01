@@ -20,12 +20,7 @@ from decimal import Decimal
 
 import pytest
 
-from src.server.services.brokerage_capabilities import (
-    denied_tools,
-    group_keys_for,
-    group_of_tool,
-    is_always_denied,
-)
+from src.server.services.brokerage_capabilities import curated
 from src.server.services.brokerage_orders import (
     AttemptStatus,
     ComboRef,
@@ -263,8 +258,8 @@ def test_a_read_is_not_an_order():
 
 @pytest.mark.parametrize("tool", ["place_event_instruction", "place_algo_instruction"])
 def test_what_the_adapter_cannot_describe_is_refused_at_every_grant(tool):
-    assert is_always_denied("webull", tool)
-    assert tool in denied_tools("webull", group_keys_for("webull"))
+    assert curated("webull").is_always_denied(tool)
+    assert tool in curated("webull").denied_tools(curated("webull").group_keys())
     assert WEBULL.parse_request(tool, call(stock_order())) is None
 
 
@@ -477,4 +472,4 @@ def test_two_strategies_on_different_legs_are_different_orders():
 def test_the_users_own_posts_are_not_market_data():
     """The market data grant says nothing about the user, so their posts are an
     account read."""
-    assert group_of_tool("webull", "get_my_community_posts") == "account"
+    assert curated("webull").group_of_tool("get_my_community_posts") == "account"

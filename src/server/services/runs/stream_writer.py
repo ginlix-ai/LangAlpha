@@ -27,17 +27,6 @@ def stream_key(thread_id: str, run_id: str) -> str:
     return f"workflow:stream:{thread_id}:{run_id}"
 
 
-def stream_meta_key(thread_id: str, run_id: str) -> str:
-    """Per-run event-buffer metadata, no longer written by this release.
-
-    LEGACY_META_COMPAT — kept only so the terminal path can stamp a TTL on
-    hashes a previous release's workers wrote during a rolling deploy. Grep
-    that tag for every site that goes with it; the removal checklist lives in
-    ``stream_retention_sweep``.
-    """
-    return f"workflow:events:meta:{thread_id}:{run_id}"
-
-
 # Visible end-of-run frame (I6): written only after the finalize CAS commits,
 # carrying {thread_id, run_id, outcome}, plus the thread's token_totals when
 # they were read and what its next send summarizes first, if anything.
@@ -214,7 +203,6 @@ async def append_run_end_event(
         if not cache.enabled or not cache.client:
             return
         stream_k = stream_key(thread_id, run_id)
-        meta_k = stream_meta_key(thread_id, run_id)
         gate_key = f"workflow:run_end_gate:{thread_id}:{run_id}"
 
         if outcome is None:
@@ -236,14 +224,10 @@ async def append_run_end_event(
         # Terminal retention stamp: active streams carry no TTL, so the
         # attach-grace clock starts HERE. Unconditional and idempotent —
         # every emitter stamps it, regardless of who wins the run_end
-        # gate below (EXPIRE on a missing key is a no-op). ``meta_k`` is
-        # LEGACY_META_COMPAT: this release stopped writing that hash, but a
-        # previous-release worker in the same rotation may have created it,
-        # and an unstamped hash would live forever.
+        # gate below (EXPIRE on a missing key is a no-op).
         try:
             async with cache.client.pipeline(transaction=False) as pipe:
                 pipe.expire(stream_k, redis_event_ttl)
-                pipe.expire(meta_k, redis_event_ttl)
                 await pipe.execute()
         except Exception as exc:
             logger.debug(
@@ -318,11 +302,9 @@ async def append_run_end_event(
                 maxlen=max_stored_messages * 2,
                 approximate=True,
             )
-            # Stamp TTLs so a run_end landing on an expired/cleared
-            # key can't recreate it without an expiry — meta_k included,
-            # else a swallowed first stamp leaves it permanent.
+            # Stamped again so a run_end landing on an expired/cleared
+            # key can't recreate it without an expiry.
             pipe.expire(stream_k, redis_event_ttl)
-            pipe.expire(meta_k, redis_event_ttl)
             await pipe.execute()
     except Exception as exc:
         logger.debug(
@@ -350,11 +332,7 @@ async def bump_remote_consumers(
     """Best-effort: a failed bump only skews a heuristic, never a run."""
     try:
         cache = get_cache_client()
-        if (
-            cache is None
-            or not getattr(cache, "enabled", False)
-            or cache.client is None
-        ):
+        if not cache.enabled or cache.client is None:
             return
         key = consumers_key(thread_id, run_id)
         pipe = cache.client.pipeline(transaction=False)
@@ -379,11 +357,7 @@ async def remote_consumer_signal(
     local counters are the whole truth."""
     try:
         cache = get_cache_client()
-        if (
-            cache is None
-            or not getattr(cache, "enabled", False)
-            or cache.client is None
-        ):
+        if not cache.enabled or cache.client is None:
             return 0
         raw = await cache.client.get(consumers_key(thread_id, run_id))
         return max(0, int(raw)) if raw is not None else 0

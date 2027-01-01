@@ -20,6 +20,7 @@ from src.server.contracts.handoff_keys import (
     RB_RUN_TTL,
     TEARDOWN_TOMBSTONE_TTL,
     decode,
+    json_dict,
     origin_key,
     rb_done_key,
     rb_run_key,
@@ -320,17 +321,13 @@ async def claim_report_back_run(
     state = int(state)
     if state == 0:
         raw = decode(incumbent)
-        incumbent_run: str | None = None
-        claimed_at: float | None = None
+        incumbent_pointer = json_dict(raw) or {}
         try:
-            t = json.loads(raw)
-            incumbent_run = t.get("run_id")
-            if t.get("claimed_at") is not None:
-                claimed_at = float(t["claimed_at"])
-        except (ValueError, TypeError):
-            pass  # Lua validated run_id before returning; belt-and-suspenders
+            claimed_at = float(incumbent_pointer["claimed_at"])
+        except (KeyError, ValueError, TypeError):
+            claimed_at = None
         return PointerClaim(
-            incumbent_run,
+            incumbent_pointer.get("run_id"),
             False,
             incumbent_raw=raw,
             incumbent_claimed_at=claimed_at,

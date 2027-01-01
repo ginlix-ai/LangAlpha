@@ -19,15 +19,11 @@ asks them to share an origin with each other or with the server.
 
 from __future__ import annotations
 
-import ipaddress
 from collections.abc import Iterable, Mapping
 from typing import Any
-from urllib.parse import urlsplit
-
-from tld import get_fld
 
 from src.server.services import connector_families
-from src.utils.hosts import canonical_host
+from src.utils.hosts import canonical_host_of, registrable_domain
 
 # The metadata members a sign-in sends something to: the browser to the first,
 # the code and the client's secret to the other two.
@@ -38,39 +34,13 @@ SIGN_IN_ENDPOINTS = (
 )
 
 
-def _host(url: str | None) -> str | None:
-    if not url:
-        return None
-    try:
-        return canonical_host(urlsplit(url).hostname)
-    except ValueError:
-        return None
-
-
-def _site(host: str) -> str:
-    """The registrable domain (eTLD+1) of ``host``; an address is its own.
-
-    A name under no listed suffix falls to the list's default rule, which
-    makes its last label the suffix, as browsers do.
-    """
-    try:
-        ipaddress.ip_address(host.strip("[]"))
-    except ValueError:
-        pass
-    else:
-        return host
-    return get_fld(host, fix_protocol=True, fail_silently=True) or ".".join(
-        host.split(".")[-2:]
-    )
-
-
 def _owner(endpoint: str) -> tuple[connector_families.ConnectorFamily, str] | None:
     """The family whose sign-in service ``endpoint`` is at, with the label of
     the member it was matched by; None when no family's is."""
-    host = _host(endpoint)
+    host = canonical_host_of(endpoint)
     if host is None:
         return None
-    site = _site(host)
+    site = registrable_domain(host)
     registry = connector_families.registry()
     # Families whose pack does not run too: no server can be their member here,
     # so their sign-in services are refused to every server.
@@ -81,10 +51,10 @@ def _owner(endpoint: str) -> tuple[connector_families.ConnectorFamily, str] | No
             preset = presets.get(member)
             return family, preset.label if preset is not None else member
         for preset in presets.values():
-            preset_host = _host(preset.url)
+            preset_host = canonical_host_of(preset.url)
             if preset_host is None:
                 continue
-            if preset_host == host or _site(preset_host) == site:
+            if preset_host == host or registrable_domain(preset_host) == site:
                 return family, preset.label
     return None
 
@@ -126,4 +96,4 @@ def foreign_sign_in_for(
 def endpoint_hosts(as_metadata: Mapping[str, Any]) -> list[str | None]:
     """The hosts of the sign-in endpoints, for a log line that must not quote
     a whole URL."""
-    return [_host(as_metadata.get(field)) for field in SIGN_IN_ENDPOINTS]
+    return [canonical_host_of(as_metadata.get(field)) for field in SIGN_IN_ENDPOINTS]

@@ -232,25 +232,27 @@ def drop_dead_models(
     resolvable = _resolver(model_pref)
     if resolvable is None:
         return model_pref, []
-    return drop_models(model_pref, keys, resolvable)
+    return drop_models(model_pref, keys, lambda _key, m: resolvable(m))
 
 
 def drop_models(
-    model_pref: dict, keys: Iterable[str], keep: Callable[[str], bool]
+    model_pref: dict, keys: Iterable[str], keep: Callable[[str, str], bool]
 ) -> tuple[dict, list[tuple[str, str]]]:
     live = dict(model_pref)
     dropped: list[tuple[str, str]] = []
     for key in keys:
         val = live.get(key)
-        if val and not keep(val):
+        if val and not keep(key, val):
             del live[key]
             dropped.append((key, val))
 
     fallback = live.get("fallback_models")
     if isinstance(fallback, list):
-        kept = [m for m in fallback if keep(m)]
+        kept = [m for m in fallback if keep("fallback_models", m)]
         if len(kept) != len(fallback):
-            dropped.extend(("fallback_models", m) for m in fallback if not keep(m))
+            dropped.extend(
+                ("fallback_models", m) for m in fallback if not keep("fallback_models", m)
+            )
             # Emptied stays empty: a user whose every pick is gone gets no
             # fallback, as when each dead one was skipped, rather than the
             # deployment's list on a key they never chose.
@@ -395,18 +397,9 @@ async def drop_off_plan_models(
     if not off:
         return model_pref, []
 
-    def is_off(key: str, value: object) -> bool:
-        return judged(key, value) and value in off
-
-    view = dict(model_pref)
-    dropped: list[tuple[str, str]] = []
-    for key in _MODEL_PREF_KEYS:
-        if is_off(key, view.get(key)):
-            dropped.append((key, view.pop(key)))
-    if any(is_off("fallback_models", m) for m in fallback):
-        view["fallback_models"] = [m for m in fallback if not is_off("fallback_models", m)]
-        dropped.extend(("fallback_models", m) for m in fallback if is_off("fallback_models", m))
-    return view, dropped
+    return drop_models(
+        model_pref, _MODEL_PREF_KEYS, lambda key, m: not (judged(key, m) and m in off)
+    )
 
 
 def policy_refuses(policy: Policy, model_pref: dict, name: str) -> str | None:
@@ -483,7 +476,7 @@ def drop_policy_refused(policy: Policy, model_pref: dict) -> tuple[dict, list[tu
         model_pref,
         _MODEL_PREF_KEYS,
         # Anything but a name is left to the checks that already judge it.
-        lambda m: not isinstance(m, str) or policy_refuses(policy, model_pref, m) is None,
+        lambda _key, m: not isinstance(m, str) or policy_refuses(policy, model_pref, m) is None,
     )
 
 

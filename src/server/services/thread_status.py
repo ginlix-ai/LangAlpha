@@ -28,16 +28,6 @@ logger = logging.getLogger(__name__)
 
 
 async def get_checkpoint_tuple(thread_id: str, checkpoint_id: str = None):
-    """
-    Get checkpoint tuple from checkpointer.
-
-    Args:
-        thread_id: Thread identifier
-        checkpoint_id: Optional specific checkpoint ID
-
-    Returns:
-        CheckpointTuple or None if not found
-    """
     checkpointer = get_checkpointer()
     config = build_checkpoint_config(thread_id, checkpoint_id)
     return await checkpointer.aget_tuple(config)

@@ -24,16 +24,13 @@ class OAuthRefusal(HTTPException):
         self.error = {"code": code, "message": message, **extra}
 
 
-_fail = OAuthRefusal
-
-
 def require_cache():
     # Where a sign-in's pending state lives.
     from src.utils.cache.redis_cache import get_cache_client
 
     cache = get_cache_client()
     if not cache.enabled or not cache.client:
-        raise _fail(
+        raise OAuthRefusal(
             503, "redis_unavailable",
             "Connecting an account is unavailable right now. Try again shortly.",
             retryable=True,
@@ -46,16 +43,16 @@ def exchange_failure(upstream: str, e: Exception) -> OAuthRefusal:
     if isinstance(e, httpx.HTTPStatusError):
         status = e.response.status_code
         if status != 429 and status < 500:
-            return _fail(
+            return OAuthRefusal(
                 400, "exchange_failed", f"{upstream} did not accept the authorization. Start again.",
                 retryable=False, upstream_code=upstream_error_code(e.response),
             )
     if isinstance(e, (httpx.HTTPStatusError, httpx.TransportError, TimeoutError)):
-        return _fail(
+        return OAuthRefusal(
             502, "upstream_unavailable", f"{upstream} could not be reached. Try again.",
             retryable=True,
         )
-    return _fail(
+    return OAuthRefusal(
         502, "exchange_failed", f"{upstream} sent an unexpected answer. Start again.",
         retryable=False,
     )

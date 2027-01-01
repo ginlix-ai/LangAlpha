@@ -574,8 +574,6 @@ async def sweep_once() -> None:
 async def _sweep_step(row: dict[str, Any], what: str, step) -> None:
     try:
         await step(row)
-    except asyncio.CancelledError:
-        raise
     except Exception:
         logger.error(f"Upload {row['upload_id']} {what} failed in the sweep", exc_info=True)
 

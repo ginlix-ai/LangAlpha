@@ -11,7 +11,6 @@ no tool that changes an order.
 
 from __future__ import annotations
 
-import asyncio
 import logging
 from dataclasses import dataclass, field
 from typing import Any
@@ -81,8 +80,6 @@ async def _find(
         for query in queries:
             try:
                 listing = await reader.read(client, query)
-            except asyncio.CancelledError:
-                raise
             except Exception as e:
                 logger.info("[OrderWatch] read %r found nothing: %s", query.tool, e)
                 continue

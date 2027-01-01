@@ -21,7 +21,7 @@ from harness.core.sandbox.providers._ssh_bootstrap import STATE_DIR
 from harness.core.sandbox.providers.ssh_errors import SSHConnectError, SSHFolderMarked
 from src.config.product import get_product
 from src.server.database.computer import get_computers_for_user
-from src.server.database.ssh_tunnels import get_user_tunnel, renew_tunnel
+from src.server.database.ssh_tunnels import get_user_tunnel
 from src.config.ssh_release import profiles_available, runtime_release
 from src.server.models.computer import (
     CLAIMABLE_FOR_START,
@@ -500,31 +500,6 @@ async def plan_reconnect(
         take_over=owner,
         moved=not same,
     )
-
-
-async def renew_reconnect_tunnel(
-    user_id: str, tunnel_id: Optional[str], *, computer_id: str
-) -> None:
-    """Renew the tunnel a reconnect of ``computer_id`` names, before the row
-    names it, so the sweep cannot take it off the machine meanwhile. Renewed
-    for that computer, so its removal later still releases the tunnel.
-
-    Raises:
-        SSHConnectError: ``not_connected``, the tunnel is gone or being
-            taken off its machine.
-    """
-    if tunnel_id is None:
-        return
-    renewed = await renew_tunnel(user_id, tunnel_id, paired_for=computer_id)
-    if renewed is not True:
-        raise SSHConnectError(
-            "not_connected",
-            "That machine's tunnel no longer exists. Run the command on the "
-            "machine again."
-            if renewed is None
-            else "That machine's tunnel is being taken off it. Run the command "
-            "on the machine again in a minute.",
-        )
 
 
 def require_ssh(computer: Dict[str, Any]) -> None:

@@ -258,8 +258,6 @@ class McpDescriptionWorker:
                     seed_at = time.monotonic() + SEED_EVERY_S
                 while not self._stop_event.is_set() and await self.run_once():
                     pass
-            except asyncio.CancelledError:
-                raise
             except Exception:
                 logger.error(f"{_LOG} pass failed", exc_info=True)
             jitter = interval * (0.8 + 0.4 * random.random())
@@ -281,8 +279,6 @@ class McpDescriptionWorker:
         try:
             async with asyncio.timeout(JOB_RUN_S):
                 landed = await run_job(job, runtime.llm_service)
-        except asyncio.CancelledError:
-            raise
         except Exception as e:
             attempt = int(job["attempts"])
             retry = _RETRY_AFTER_S[min(attempt, len(_RETRY_AFTER_S)) - 1]

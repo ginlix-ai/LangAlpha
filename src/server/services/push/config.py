@@ -17,7 +17,6 @@ class ApnsConfig:
     key_id: str
     team_id: str
     private_key: str
-    bundle_ids: tuple[str, ...]
 
 
 def push_available() -> bool:
@@ -46,5 +45,4 @@ def apns_config() -> Optional[ApnsConfig]:
         key_id=env.APNS_KEY_ID,
         team_id=env.APNS_TEAM_ID,
         private_key=key,
-        bundle_ids=env.APNS_BUNDLE_IDS,
     )

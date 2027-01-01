@@ -56,6 +56,7 @@ from src.server.models.thread_post import (
     post_comments,
     thread_post,
 )
+from src.server.ports.outbox import nudge
 from src.server.ports.thread_lifecycle_feed import (
     build_lifecycle_event,
     publish_user_event,
@@ -239,19 +240,8 @@ async def _publish(
     await publish_user_event(None, event, shared_org=org_id)
 
 
-def _nudge() -> None:
-    """After a call commits: the drainer claims its job now, not at its next
-    poll."""
-    try:
-        from src.server.ports.outbox import nudge
-
-        nudge()
-    except Exception:
-        logger.debug("[thread_posts] outbox nudge failed", exc_info=True)
-
-
 def _refuse_unavailable(said: str, shared: access.SharedAccess) -> None:
-    """Refuse a call to a workspace bot :func:`shared_calls.verdict` does not
+    """Refuse a call to a workspace bot :func:`shared_calls.held_verdict` does not
     let the caller make here."""
     if said == "callable":
         return
@@ -286,7 +276,7 @@ async def _others_called(
     A bot that is gone is read as the caller's, which the write refuses.
     A workspace bot needs neither, only the deployment's ``workspace_bots``
     (404 otherwise): one of this workspace may always be called here, and
-    one of another only while ``shared_calls.verdict`` lets it be (403
+    one of another only while ``shared_calls.held_verdict`` lets it be (403
     ``bot_not_for_you``, ``member_bots_off`` or ``bot_unavailable`` with its
     reason; an account that cannot be read now is the 503 every route
     answers). The write checks the workspace again under its locks, holding the access
@@ -431,7 +421,7 @@ async def post_as_member(caller: str, thread_id: str, body: ThreadPostIn) -> Pos
     post = thread_post(written.row)
     if written.created:
         if calls:
-            _nudge()
+            nudge()
         await _publish(post, workspace_id, found.shared.org_id, request_key=body.request_key)
         placing.place_soon(post)
         logger.info(

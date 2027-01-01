@@ -154,11 +154,6 @@ async def ensure_free_of_platform(
         )
 
 
-async def ensure_free_of_catalog(user_id: str, command: str) -> None:
-    """:func:`refuse_catalog_trigger` against the user's delivery as it is now."""
-    refuse_catalog_trigger((await catalog_delivery(user_id)).names, command)
-
-
 def refuse_catalog_trigger(catalog_names: Collection[str], command: str) -> None:
     """An alias must stay clear of the organization's skills delivered to the
     user (``catalog_names``), which keep their names as triggers. A skill the
@@ -188,7 +183,7 @@ async def set_platform_alias(
         command = None
     if command is not None:
         # Read ahead of the guard: the delivery asks the account service.
-        await ensure_free_of_catalog(user_id, command)
+        refuse_catalog_trigger((await catalog_delivery(user_id)).names, command)
     # The guard holds the same per-user lock the row writers take for their
     # trigger checks, so neither tier can read the other pre-commit and
     # conclude a trigger is free while the other is writing it.

@@ -34,7 +34,6 @@ class ThreadHistory:
 def _turn(ordinal, messages, turn_index=None, new_ui_records=None):
     return TurnSlice(
         anchor=TurnAnchor(
-            turn_ordinal=ordinal,
             input_checkpoint_id=f"cp-in-{ordinal}",
             tail_checkpoint_id=None,
             end_checkpoint_id=f"cp-end-{ordinal}",
@@ -299,7 +298,7 @@ def _mock_reader(monkeypatch, history, task_messages=None, task_history=None):
                 replace(
                     anchor,
                     tail_checkpoint_id=anchor.tail_checkpoint_id
-                    or f"cp-tail-{anchor.turn_ordinal}",
+                    or anchor.input_checkpoint_id.replace("cp-in-", "cp-tail-"),
                     ending_interrupts=list(anchor.ending_interrupts),
                 )
             )

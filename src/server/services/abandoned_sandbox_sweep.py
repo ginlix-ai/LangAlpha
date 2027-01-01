@@ -16,11 +16,10 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import random
 from datetime import timedelta
-from typing import Any, Optional
+from typing import Any
 
-from src.utils.concurrency import cancel_and_join
+from src.server.services.sweep_loop import JitteredSweeper
 
 logger = logging.getLogger(__name__)
 
@@ -33,7 +32,6 @@ ABSENT_FOR = timedelta(minutes=30)
 ROW_BUDGET_S = 10.0
 # About an hour of passes between warnings about one sandbox, from its first.
 WARN_EVERY = 12
-STOP_GRACE = 30.0
 
 
 def install_abandoned_sink() -> None:
@@ -47,65 +45,10 @@ def install_abandoned_sink() -> None:
     set_abandoned_sink(abandoned_sandboxes.record)
 
 
-class AbandonedSandboxSweeper:
-    _instance: Optional["AbandonedSandboxSweeper"] = None
-
-    def __init__(self, *, interval: float = SWEEP_INTERVAL_S) -> None:
-        self._interval = interval
-        self._loop_task: Optional[asyncio.Task] = None
-        self._stop_event = asyncio.Event()
-
-    @classmethod
-    def get_instance(cls) -> "AbandonedSandboxSweeper":
-        if cls._instance is None:
-            cls._instance = AbandonedSandboxSweeper()
-        return cls._instance
-
-    @classmethod
-    def reset_instance(cls) -> None:
-        cls._instance = None
-
-    def start(self) -> None:
-        if self._loop_task is not None and not self._loop_task.done():
-            return
-        self._stop_event = asyncio.Event()
-        self._loop_task = asyncio.create_task(
-            self._loop(), name="abandoned-sandbox-sweeper"
-        )
-        logger.info(
-            f"[AbandonedSandboxSweeper] started (interval={self._interval:.0f}s)"
-        )
-
-    async def stop(self) -> None:
-        if self._loop_task is None:
-            return
-        self._stop_event.set()
-        try:
-            await asyncio.wait_for(self._loop_task, timeout=STOP_GRACE)
-        except TimeoutError:
-            await cancel_and_join(self._loop_task)
-        except Exception:
-            logger.warning(
-                "[AbandonedSandboxSweeper] loop ended with an error at shutdown",
-                exc_info=True,
-            )
-        self._loop_task = None
-        self._stop_event = asyncio.Event()
-
-    async def _loop(self) -> None:
-        while not self._stop_event.is_set():
-            try:
-                await self.sweep_once()
-            except asyncio.CancelledError:
-                raise
-            except Exception:
-                logger.error("[AbandonedSandboxSweeper] sweep failed", exc_info=True)
-            jitter = self._interval * (0.8 + 0.4 * random.random())
-            try:
-                await asyncio.wait_for(self._stop_event.wait(), timeout=jitter)
-                return
-            except TimeoutError:
-                pass
+class AbandonedSandboxSweeper(JitteredSweeper):
+    name = "AbandonedSandboxSweeper"
+    interval = SWEEP_INTERVAL_S
+    run_first = True
 
     async def sweep_once(self) -> int:
         """One bounded pass; returns how many rows it settled for good."""

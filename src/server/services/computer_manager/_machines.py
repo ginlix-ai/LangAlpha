@@ -154,10 +154,6 @@ async def settle_claim(
     return task.result()
 
 
-def default_computer_name(kind: str) -> str:
-    return provider_class(kind).default_computer_name
-
-
 def _record_added(
     user_id: str, computer: Dict[str, Any], *, automatic: bool = False
 ) -> None:
@@ -370,7 +366,7 @@ class MachineLifecycleMixin:
         if name:
             computer = await insert(name)
         else:
-            base = (default_name or "").strip() or default_computer_name(kind)
+            base = (default_name or "").strip() or provider_class(kind).default_computer_name
             computer = await insert_under_free_name(user_id, base, insert)
         if record:
             _record_added(user_id, computer)
@@ -652,7 +648,9 @@ class MachineLifecycleMixin:
             # Named after the project, which nobody typed for a computer, so
             # one of the user's computers holding it numbers it instead.
             computer = await insert_under_free_name(
-                user_id, workspace.get("name") or default_computer_name(kind), insert
+                user_id,
+                workspace.get("name") or provider_class(kind).default_computer_name,
+                insert,
             )
             if adopt_ref:
                 minted_here = str(computer.get("computer_id")) == candidate_id

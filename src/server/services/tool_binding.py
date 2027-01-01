@@ -50,7 +50,6 @@ from src.server.contracts.tool_binding_words import read_bindings, read_preset
 from src.server.services import connector_families
 from src.server.services.connector_families import (
     ALL_BINDINGS,
-    BINDINGS,
     Binding,
     Curated,
     GovernedAction,
@@ -61,7 +60,6 @@ from src.server.services.egress.naming import fold_tool_name, folded_contains
 
 __all__ = [
     "ALL_BINDINGS",
-    "BINDINGS",
     "Binding",
     "BindingInputs",
     "BindingPlan",
@@ -386,7 +384,7 @@ def _ladder(
     group: Group | None, tool: str, inputs: BindingInputs
 ) -> tuple[Binding, BindingSource]:
     override = inputs.folded_overrides.get(fold_tool_name(tool))
-    if override in BINDINGS:
+    if override in ALL_BINDINGS:
         return override, "override"  # type: ignore[return-value]
     if inputs.preset == PRESET_COMPUTER_ONLY:
         return "computer", "preset"
@@ -472,12 +470,6 @@ _PATH_WORDS: dict[str, str] = {
 }
 
 
-def _disallowed(
-    vendor: str | None, tool: str, binding: str, relayable: bool = True
-) -> bool:
-    return binding not in allowed_bindings(vendor, tool, relayable=relayable)
-
-
 def _refusal(
     vendor: str | None, tool: str, binding: str, relayable: bool
 ) -> str | None:
@@ -556,8 +548,8 @@ def validate_overrides(
     """
     stored = stored or {}
     for tool, binding in overrides.items():
-        if binding not in BINDINGS:
-            return f"{tool!r}: binding must be one of {sorted(BINDINGS)}"
+        if binding not in ALL_BINDINGS:
+            return f"{tool!r}: binding must be one of {sorted(ALL_BINDINGS)}"
         if stored.get(tool) == binding:
             continue
         refusal = _refusal(vendor, tool, binding, relayable)
@@ -591,5 +583,5 @@ def strip_disallowed_overrides(
     return {
         tool: binding
         for tool, binding in overrides.items()
-        if not _disallowed(vendor, tool, binding, relayable)
+        if binding in allowed_bindings(vendor, tool, relayable=relayable)
     }

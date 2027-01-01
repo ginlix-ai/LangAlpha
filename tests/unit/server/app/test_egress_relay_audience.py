@@ -346,7 +346,7 @@ async def test_a_server_without_an_audience_asks_no_source(env, client, pictures
         )
     ]
     asked = AsyncMock()
-    with patch("src.server.services.mcp_audience._roles", asked):
+    with patch("src.server.services.mcp_audience.source_roles", asked):
         response = await _post(client, token=_jwt(), body=_search())
 
     assert response.status_code == 200

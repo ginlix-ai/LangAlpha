@@ -49,10 +49,6 @@ class ProgressFollowers:
             cls._instance = cls()
         return cls._instance
 
-    @classmethod
-    def reset_instance(cls) -> None:
-        cls._instance = None
-
     def start(self) -> None:
         if self._task is None:
             self._task = asyncio.ensure_future(self._scan())
@@ -90,8 +86,6 @@ class ProgressFollowers:
                     if self._cooling.get(computer_id, 0.0) > now:
                         continue
                     await self._try(computer_id)
-            except asyncio.CancelledError:
-                raise
             except Exception as e:  # noqa: BLE001 - the next scan tries again
                 logger.warning(f"{_LOG} scan failed ({type(e).__name__}: {e})")
             await asyncio.sleep(SCAN_S)

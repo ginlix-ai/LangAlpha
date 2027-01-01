@@ -37,8 +37,6 @@ async def _hold(runtime_of: Callable[[], Optional[Any]]) -> None:
             try:
                 if not await runtime.hold_awake(HOLD_S):
                     return
-            except asyncio.CancelledError:
-                raise
             except Exception as e:  # noqa: BLE001 - the next renewal tries again
                 logger.debug(f"[TURN_AWAKE] hold not renewed: {type(e).__name__}: {e}")
         await asyncio.sleep(RENEW_S)

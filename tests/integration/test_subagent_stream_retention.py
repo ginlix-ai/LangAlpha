@@ -187,7 +187,6 @@ async def turn(
     thread_id = str(uuid.uuid4())
     for name, value in {
         "_STREAM_PATTERN": f"*:stream:{thread_id}:*",
-        "_LEGACY_META_PATTERNS": (),
         "_LEASE_KEY": f"sweep:test:{thread_id}:lease",
         "_CURSOR_KEY": f"sweep:test:{thread_id}:cursor",
     }.items():

@@ -17,7 +17,6 @@ from src.server.services.persistence.resolve import (
     resolve_file_byte_range,
     resolve_file_bytes,
     resolve_file_bytes_or_none,
-    resolve_file_text_or_none,
 )
 from src.server.database.workspace_file_blobs import BlobFetchError
 
@@ -123,22 +122,6 @@ async def test_or_none_collapses_unavailable_to_absent():
         assert (
             await resolve_file_bytes_or_none({"blob_sha256": SHA}, user_id=USER, context="t") is None
         )
-        assert (
-            await resolve_file_text_or_none({"blob_sha256": SHA}, user_id=USER, context="t") is None
-        )
-
-
-@pytest.mark.asyncio
-async def test_or_none_text_decodes_utf8():
-    """The text routes must never hand redact() a None from
-    `.get("content_text", "")` — the key exists with a NULL value."""
-    assert await resolve_file_text_or_none({"content_text": "股票"}, user_id=USER, context="t") == "股票"
-    assert (
-        await resolve_file_text_or_none(
-            {"content_text": None, "blob_sha256": None}, user_id=USER, context="t"
-        )
-        is None
-    )
 
 
 @pytest.mark.asyncio

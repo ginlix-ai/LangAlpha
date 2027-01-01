@@ -38,6 +38,7 @@ from src.server.services.persistence.runtime_call import (
     run_transfer_op,
     runtime_digest,
 )
+from src.server.utils.pg_sanitize import utf8_encodable
 from src.utils.storage import get_blob_transfer_mode
 
 logger = logging.getLogger(__name__)
@@ -411,16 +412,6 @@ class ScanEntry:
         )
 
 
-def _encodable(*texts: str | None) -> bool:
-    try:
-        for text in texts:
-            if text is not None:
-                text.encode("utf-8")
-    except UnicodeEncodeError:
-        return False
-    return True
-
-
 def shown_name(path: str) -> str:
     """``path`` as text a response or a row can carry: a name that is not
     UTF-8 reaches the server holding lone surrogates, which neither Postgres
@@ -441,18 +432,18 @@ def _set_aside_unencodable(
     misnamed folder is misnamed too, and one line stands for it. Then the
     links among them whose own name is UTF-8, decided before any mark is
     shown, since a shown name always encodes."""
-    kept = [e for e in entries if _encodable(e.path, e.symlink_target)]
+    kept = [e for e in entries if utf8_encodable(e.path, e.symlink_target)]
     if len(kept) == len(entries):
         return entries, [], set()
     # Shortest first, and a set of tops: in path order ``bad\xff-old`` sorts
     # between ``bad\xff`` and ``bad\xff/child``.
     tops: dict[str, ScanEntry] = {}
-    for e in sorted((e for e in entries if not _encodable(e.path, e.symlink_target)), key=lambda e: e.path.count("/")):
+    for e in sorted((e for e in entries if not utf8_encodable(e.path, e.symlink_target)), key=lambda e: e.path.count("/")):
         parts = e.path.split("/")
         if not any("/".join(parts[:i]) in tops for i in range(1, len(parts))):
             tops[e.path] = e
     shown = [replace(e, path=shown_name(e.path)) for e in sorted(tops.values(), key=lambda e: e.path)]
-    return kept, shown, {path for path in tops if _encodable(path)}
+    return kept, shown, {path for path in tops if utf8_encodable(path)}
 
 
 @dataclass(slots=True)
@@ -634,11 +625,11 @@ async def scan_workspace(
     # A file too large to carry whose name is not UTF-8 is set aside with the
     # rest: shown with replacement marks, ``p\xff/.git/big.pack`` could pass
     # for a file in a real ``p\ufffd/.git`` and drop that history as too large.
-    oversized = [i for i in out.get("oversized", []) if _encodable(str(i.get("path")))]
+    oversized = [i for i in out.get("oversized", []) if utf8_encodable(str(i.get("path")))]
     misnamed_oversized = [
         ScanEntry(str(i.get("path")), "file", int(i.get("size") or 0), 0, 0, None, None, None)
         for i in out.get("oversized", [])
-        if not _encodable(str(i.get("path")))
+        if not utf8_encodable(str(i.get("path")))
     ]
     entries, unnamed, unnamed_links = _set_aside_unencodable(
         [
@@ -663,7 +654,7 @@ async def scan_workspace(
         whole_too_large=[
             {**item, "transient": named(item.get("transient") or [])}
             for item in out.get("whole_too_large", [])
-            if _encodable(str(item.get("path")))
+            if utf8_encodable(str(item.get("path")))
         ],
         errors=named(out.get("errors", [])),
         hashed=int(out.get("hashed") or 0),

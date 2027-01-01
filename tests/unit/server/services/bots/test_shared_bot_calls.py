@@ -102,7 +102,7 @@ async def test_why_a_workspace_bot_may_or_may_not_be_called(home, chat, rule, ex
 async def test_a_chat_of_the_bots_own_workspace_is_callable_with_nothing_read():
     reach = AsyncMock()
     with patch.object(access, "shared_access", reach):
-        assert await shared_calls.verdict(CALLEE, _shared(HOME)) == "callable"
+        assert (await shared_calls.held_verdict(CALLEE, _shared(HOME)))[0] == "callable"
     reach.assert_not_awaited()
 
 
@@ -111,16 +111,16 @@ async def test_its_own_workspaces_chat_calls_it_only_while_its_organization_has_
     """Read through the caller's own account; one that cannot be read is an
     outage, which a delivery retries and a post answers 503 for."""
     _org_has_them.return_value = False
-    assert await shared_calls.verdict(CALLEE, _shared(HOME)) == "not_for_you"
+    assert (await shared_calls.held_verdict(CALLEE, _shared(HOME)))[0] == "not_for_you"
     _org_has_them.assert_awaited_once_with(HOME, sender=CY)
     _org_has_them.return_value = None
     with pytest.raises(account.AccountUnknown):
-        await shared_calls.verdict(CALLEE, _shared(HOME))
+        await shared_calls.held_verdict(CALLEE, _shared(HOME))
     # A call from another workspace's chat asks it of the bot's workspace.
     home = access.Access(HOME_HOLDER, _shared(HOME))
     _org_has_them.return_value = False
     with patch.object(access, "shared_access", AsyncMock(return_value=home)):
-        assert await shared_calls.verdict(CALLEE, _shared()) == "not_for_you"
+        assert (await shared_calls.held_verdict(CALLEE, _shared()))[0] == "not_for_you"
 
 
 @pytest.mark.asyncio
@@ -155,7 +155,7 @@ async def test_org_allows_reads_the_organizations_grant_through_the_sender():
 )
 async def test_a_caller_who_does_not_reach_the_bots_workspace_is_not_for_it(refusal):
     with patch.object(access, "shared_access", AsyncMock(side_effect=refusal)):
-        assert await shared_calls.verdict(CALLEE, _shared()) == "not_for_you"
+        assert (await shared_calls.held_verdict(CALLEE, _shared()))[0] == "not_for_you"
 
 
 @pytest.mark.asyncio
@@ -166,7 +166,7 @@ async def test_a_caller_who_reaches_both_is_judged_by_the_bots_workspace():
         patch.object(access, "shared_access", AsyncMock(return_value=home)) as reach,
         patch.object(shared_calls, "verdict_from", judged),
     ):
-        assert await shared_calls.verdict(CALLEE, _shared()) == "kept_inside"
+        assert (await shared_calls.held_verdict(CALLEE, _shared()))[0] == "kept_inside"
     reach.assert_awaited_once_with(HOME_WS, HOME_HOLDER, CY)
     judged.assert_awaited_once_with(home.shared, _shared())
 

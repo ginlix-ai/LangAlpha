@@ -28,9 +28,5 @@ def fold_tool_name(name: str | None) -> str:
     return fold_name(name)
 
 
-def folded(names: Iterable[str | None] | None) -> frozenset[str]:
-    return frozenset(fold_tool_name(name) for name in names or ())
-
-
 def folded_contains(names: Iterable[str | None] | None, tool: str | None) -> bool:
-    return fold_tool_name(tool) in folded(names)
+    return fold_tool_name(tool) in {fold_tool_name(name) for name in names or ()}

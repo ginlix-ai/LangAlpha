@@ -32,6 +32,7 @@ from harness.core.sandbox.runtime import SandboxRuntime
 
 from src.server.database.runs import command_runs as cr_db
 from src.server.database.runs.command_runs import Outcome
+from src.server.ports.outbox import nudge
 from src.server.services.commands import outbox as job_outbox
 from src.server.services.commands.mirror import mirror_after_end
 from src.server.services.job_progress import address_from_row, end_job
@@ -270,16 +271,5 @@ async def settle(
         except Exception as e:  # noqa: BLE001 - a later launch prunes it
             logger.debug(f"[COMMANDS] discard after {row['command_id']} ended failed: {e}")
     if outcome.report == "now":
-        _nudge_hook_drainer()
-    return ended
-
-
-def _nudge_hook_drainer() -> None:
-    """Post-commit hint that a report-back was enqueued; the drainer's poll
-    in every worker is what delivers it, so a failed nudge is not an error."""
-    try:
-        from src.server.ports.outbox import nudge
-
         nudge()
-    except Exception:
-        logger.debug("[COMMANDS] hook drainer nudge failed", exc_info=True)
+    return ended

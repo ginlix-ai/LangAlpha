@@ -67,6 +67,14 @@ async def publish_cleared_wake(thread_id: str) -> None:
         )
 
 
+async def wake_on_report_closed(job: dict) -> None:
+    """The ``on_closed`` of a report-back job whose pendingness is its open
+    row: watchers reconcile now that it closed."""
+    thread_id = job.get("conversation_thread_id")
+    if thread_id:
+        await publish_cleared_wake(str(thread_id))
+
+
 async def publish_cleared_wake_if_no_open_job(thread_id: str) -> None:
     """Settled-watch reconciliation for the subagent collectors.
 
@@ -356,10 +364,6 @@ async def execute_task_report_back(job: dict) -> None:
 # ---------------------------------------------------------------------------
 
 
-async def _exec_subagent_report_back(job: dict) -> None:
-    await execute_task_report_back(job)
-
-
 async def _on_subagent_report_back_closed(job: dict) -> None:
     # Task report-back pendingness IS the open outbox row, and the frontend
     # watch is push-driven — a /status read that raced ahead of the ack, or
@@ -379,6 +383,6 @@ def register_outbox_executors() -> None:
 
     register_hook_executor(
         "task_report_back",
-        _exec_subagent_report_back,
+        execute_task_report_back,
         on_closed=_on_subagent_report_back_closed,
     )

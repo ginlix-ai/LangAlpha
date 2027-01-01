@@ -447,10 +447,9 @@ class TestStoppingAMachineWithWorkOnIt(_Base):
     """
 
     @staticmethod
-    def _executor(*, busy_machine=False, busy_project=False):
+    def _executor(*, busy_machine=False):
         executor = MagicMock()
         executor.has_active_tasks_for_computer = AsyncMock(return_value=busy_machine)
-        executor.has_active_tasks_for_workspace = AsyncMock(return_value=busy_project)
         return patch(
             f"{_LIFECYCLE}.LocalRunExecutor.get_instance",
             MagicMock(return_value=executor),
@@ -479,26 +478,6 @@ class TestStoppingAMachineWithWorkOnIt(_Base):
         # Nothing was written, so a refused stop leaves the machine running
         # rather than parked in 'stopping' with a live sandbox under it.
         status.assert_not_awaited()
-
-    @pytest.mark.asyncio
-    async def test_an_idle_sibling_does_not_settle_it(self):
-        """The probe is the machine's and names the asking project only to
-        exclude it, which is what makes a sibling's run count."""
-        manager = self._manager()
-        ws_id = str(uuid.uuid4())
-        gate, executor = self._executor(busy_machine=True, busy_project=False)
-        with (
-            patch(
-                f"{_LIFECYCLE}.get_computer",
-                AsyncMock(return_value=_computer(shadowed=[ws_id])),
-            ),
-            patch(f"{_MACHINES}.update_computer_status", AsyncMock()),
-            gate,
-        ):
-            with pytest.raises(RuntimeError, match="still has work running"):
-                await manager._stop_machine(COMPUTER_ID, workspace_id=ws_id)
-
-        executor.has_active_tasks_for_workspace.assert_not_awaited()
 
 
 class TestStopEntersThroughTheMachine(_Base):

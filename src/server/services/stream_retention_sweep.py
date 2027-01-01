@@ -21,9 +21,8 @@ import asyncio
 import logging
 import random
 import uuid
-from typing import Optional
 
-from src.utils.concurrency import cancel_and_join
+from src.server.services.sweep_loop import JitteredSweeper
 
 logger = logging.getLogger(__name__)
 
@@ -65,17 +64,6 @@ _STREAM_PATTERN = "*:stream:*"
 _ROOT_PREFIX = "workflow:stream:"
 _SUBAGENT_PREFIX = "subagent:stream:"
 
-# LEGACY_META_COMPAT — written by workers on the previous release; nothing
-# reads them. Swept for one release so a rolling deploy's leftovers expire.
-#
-# Removal checklist, one release after this ships (grep LEGACY_META_COMPAT):
-#   1. ``stream_writer.stream_meta_key`` + its EXPIRE in ``append_run_end_event``
-#   2. ``redis_stream.task_meta_key`` + its EXPIRE in ``stamp_task_retention``
-#   3. ``_LEGACY_META_PATTERNS``, ``_sweep_legacy_meta`` and the ``legacy`` tally
-_LEGACY_META_PATTERNS = ("workflow:events:meta:*", "subagent:events:meta:*")
-
-STOP_GRACE = 30.0
-
 
 def _canonical_uuid(value: str) -> bool:
     """True only for a canonically-formatted UUID.
@@ -99,56 +87,14 @@ def _decode(value) -> str:
     return value.decode("utf-8") if isinstance(value, (bytes, bytearray)) else value
 
 
-class StreamRetentionSweeper:
-    _instance: Optional["StreamRetentionSweeper"] = None
-
-    def __init__(self, *, interval: float = SWEEP_INTERVAL_S) -> None:
-        self._interval = interval
-        self._loop_task: Optional[asyncio.Task] = None
-        self._stop_event = asyncio.Event()
-
-    @classmethod
-    def get_instance(cls) -> "StreamRetentionSweeper":
-        if cls._instance is None:
-            cls._instance = StreamRetentionSweeper()
-        return cls._instance
-
-    @classmethod
-    def reset_instance(cls) -> None:
-        cls._instance = None
-
-    # ------------------------------------------------------------ lifecycle
-
-    def start(self) -> None:
-        if self._loop_task is not None and not self._loop_task.done():
-            return
-        self._stop_event = asyncio.Event()
-        self._loop_task = asyncio.create_task(
-            self._loop(), name="stream-retention-sweeper"
-        )
-        logger.info(
-            f"[StreamRetentionSweeper] started (interval={self._interval:.0f}s)"
-        )
-
-    async def stop(self) -> None:
-        if self._loop_task is None:
-            return
-        self._stop_event.set()
-        try:
-            await asyncio.wait_for(self._loop_task, timeout=STOP_GRACE)
-        except (TimeoutError, asyncio.TimeoutError):
-            logger.warning(
-                "[StreamRetentionSweeper] sweep exceeded stop grace; cancelling"
-            )
-            await cancel_and_join(self._loop_task)
-        except Exception:
-            logger.warning("[StreamRetentionSweeper] stop failed", exc_info=True)
-        self._loop_task = None
+class StreamRetentionSweeper(JitteredSweeper):
+    name = "StreamRetentionSweeper"
+    interval = SWEEP_INTERVAL_S
 
     async def _loop(self) -> None:
         # Stagger workers so they don't all contend for the lease on the same
         # tick after a simultaneous restart.
-        await self._sleep(random.uniform(0, min(30.0, self._interval)))
+        await self._sleep(random.uniform(0, min(30.0, self.interval)))
         while not self._stop_event.is_set():
             try:
                 await self.sweep_once()
@@ -156,7 +102,7 @@ class StreamRetentionSweeper:
                 return
             except Exception:
                 logger.warning("[StreamRetentionSweeper] cycle failed", exc_info=True)
-            await self._sleep(self._interval)
+            await self._sleep(self.interval)
 
     async def _sleep(self, seconds: float) -> None:
         try:
@@ -181,14 +127,11 @@ class StreamRetentionSweeper:
             return {}
 
         ttl = get_redis_ttl_workflow_events()
-        tally = {
-            "scanned": 0, "stamped": 0, "skipped_v1": 0, "legacy": 0, "retired": 0,
-        }
+        tally = {"scanned": 0, "stamped": 0, "skipped_v1": 0, "retired": 0}
         try:
             cursor = int(_decode(await client.get(_CURSOR_KEY)) or 0)
             cursor = await self._sweep_streams(client, cursor, ttl, tally)
             await client.set(_CURSOR_KEY, str(cursor), ex=_CURSOR_TTL_S)
-            tally["legacy"] = await self._sweep_legacy_meta(client, ttl)
         except Exception:
             logger.warning("[StreamRetentionSweeper] pass failed", exc_info=True)
         finally:
@@ -202,14 +145,13 @@ class StreamRetentionSweeper:
             except Exception:
                 pass
 
-        if tally["stamped"] or tally["legacy"] or tally["retired"]:
+        if tally["stamped"] or tally["retired"]:
             logger.info(
                 "[StreamRetentionSweeper] scanned=%d stamped=%d skipped_v1=%d "
-                "legacy=%d retired=%d",
+                "retired=%d",
                 tally["scanned"],
                 tally["stamped"],
                 tally["skipped_v1"],
-                tally["legacy"],
                 tally["retired"],
             )
         return tally
@@ -356,34 +298,3 @@ class StreamRetentionSweeper:
             for run_id, key in by_run.items()
             if statuses.get(run_id, "") != "in_progress"
         ]
-
-    async def _sweep_legacy_meta(self, client, ttl: int) -> int:
-        """Expire the write-only meta hashes a previous release still writes.
-
-        Cursor per pattern, persisted for the same reason the stream sweep
-        persists its own: restarting at 0 every cycle re-walks the head of the
-        keyspace and never reaches the tail.
-        """
-        stamped = 0
-        for pattern in _LEGACY_META_PATTERNS:
-            cursor_key = f"{_CURSOR_KEY}:legacy:{pattern}"
-            cursor = int(_decode(await client.get(cursor_key)) or 0)
-            seen = 0
-            rounds = 0
-            while seen < KEYS_PER_CYCLE and not self._stop_event.is_set():
-                if rounds >= _MAX_SCAN_ROUNDS:
-                    break
-                rounds += 1
-                cursor, keys = await client.scan(
-                    cursor=cursor, match=pattern, count=SCAN_BATCH
-                )
-                seen += len(keys)
-                if keys:
-                    async with client.pipeline(transaction=False) as pipe:
-                        for key in keys:
-                            pipe.expire(key, ttl, nx=True)
-                        stamped += sum(1 for r in await pipe.execute() if r)
-                if cursor == 0:
-                    break
-            await client.set(cursor_key, str(cursor), ex=_CURSOR_TTL_S)
-        return stamped

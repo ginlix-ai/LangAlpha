@@ -1,11 +1,13 @@
 """Redis keys and stored names of the Chief of Staff's hand-offs to an analyst.
 
 One home for every report-back key so a typo in a raw f-string can't silently
-break the cross-coroutine coordination. Pure functions and zero imports, so it
+break the cross-coroutine coordination. Pure functions over the standard library, so it
 is safe to import from any layer without cycles.
 """
 
 from __future__ import annotations
+
+import json
 
 # The ORIGIN_* names are the origin record's kind and the fields naming the
 # thread that handed the work off and its workspace; ORIGIN_THREAD_META is
@@ -76,6 +78,17 @@ def report_back_meta(analyst_thread_id: str) -> dict:
 def decode(value) -> str:
     """Normalize a Redis reply that may arrive as bytes."""
     return value.decode() if isinstance(value, (bytes, bytearray)) else value
+
+
+def json_dict(raw) -> dict | None:
+    """A raw Redis JSON value as a dict, or None for a missing or malformed one."""
+    if raw is None:
+        return None
+    try:
+        value = json.loads(raw)
+    except (TypeError, ValueError):
+        return None
+    return value if isinstance(value, dict) else None
 
 
 def watch_key(dispatcher_thread_id: str) -> str:

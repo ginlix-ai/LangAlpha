@@ -40,7 +40,6 @@ def _coordinator() -> RunCoordinator:
     coordinator = RunCoordinator()
     coordinator._schedule_replay_refresh = MagicMock()
     coordinator._schedule_search_index = MagicMock()
-    coordinator._nudge_hook_drainer = MagicMock()
     coordinator._newest_checkpoint = AsyncMock(return_value=NEWEST)
     return coordinator
 
@@ -159,11 +158,14 @@ async def test_a_turns_usage_row_names_the_full_agent():
 @pytest.mark.asyncio
 async def test_an_export_that_fails_to_schedule_only_logs():
     coordinator = _coordinator()
-    with patch(EXPORT, side_effect=RuntimeError("no loop")):
+    with (
+        patch(EXPORT, side_effect=RuntimeError("no loop")),
+        patch("src.server.services.runs.coordinator.nudge") as nudge,
+    ):
         coordinator.post_finalize_tail("thread-1", _row("completed"))
 
     coordinator._schedule_replay_refresh.assert_called_once_with("thread-1")
-    coordinator._nudge_hook_drainer.assert_called_once()
+    nudge.assert_called_once_with()
 
 
 CONFIRM = "src.server.services.report_back.steer.confirm_checkpointed_holds"

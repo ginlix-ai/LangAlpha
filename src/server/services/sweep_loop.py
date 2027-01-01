@@ -27,6 +27,8 @@ class JitteredSweeper(ABC):
 
     name: ClassVar[str]
     interval: ClassVar[float]
+    # One pass as the loop starts, for a sweep whose rows are due already.
+    run_first: ClassVar[bool] = False
     _instance: ClassVar[JitteredSweeper | None] = None
 
     def __init__(self) -> None:
@@ -44,15 +46,19 @@ class JitteredSweeper(ABC):
         cls._instance = None
 
     @abstractmethod
-    async def sweep_once(self) -> None: ...
+    async def sweep_once(self) -> object: ...
 
     def enabled(self) -> bool:
         return True
 
+    @property
+    def running(self) -> bool:
+        return self._loop_task is not None and not self._loop_task.done()
+
     def start(self) -> None:
         if not self.enabled():
             return
-        if self._loop_task is not None and not self._loop_task.done():
+        if self.running:
             return
         self._stop_event = asyncio.Event()
         self._loop_task = asyncio.create_task(self._loop(), name=self.name)
@@ -65,6 +71,7 @@ class JitteredSweeper(ABC):
         try:
             await asyncio.wait_for(self._loop_task, timeout=STOP_GRACE)
         except TimeoutError:
+            logger.warning(f"[{self.name}] sweep exceeded stop grace; cancelling")
             await cancel_and_join(self._loop_task)
         except Exception:
             logger.warning(f"[{self.name}] loop ended with an error at shutdown", exc_info=True)
@@ -72,19 +79,23 @@ class JitteredSweeper(ABC):
         self._stop_event = asyncio.Event()
 
     async def _loop(self) -> None:
+        wait_first = not self.run_first
         while not self._stop_event.is_set():
             # Jitter first, so workers started by one deploy do not all claim
             # at once.
-            jitter = self.interval * (0.8 + 0.4 * random.random())
-            try:
-                await asyncio.wait_for(self._stop_event.wait(), timeout=jitter)
-                return
-            except TimeoutError:
-                pass
+            if wait_first:
+                jitter = self.interval * (0.8 + 0.4 * random.random())
+                try:
+                    await asyncio.wait_for(self._stop_event.wait(), timeout=jitter)
+                    return
+                except TimeoutError:
+                    # A stop can land in the tick the wait runs out. A pass
+                    # begun then claims rows it never handles.
+                    if self._stop_event.is_set():
+                        return
+            wait_first = True
             try:
                 await self.sweep_once()
-            except asyncio.CancelledError:
-                raise
             except Exception:
                 logger.error(f"[{self.name}] sweep failed", exc_info=True)
 

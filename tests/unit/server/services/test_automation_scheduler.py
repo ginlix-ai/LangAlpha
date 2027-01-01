@@ -143,6 +143,22 @@ class TestLifecycle:
         assert scheduler._shutdown_event.is_set()
         assert poll_task.done() or poll_task.cancelled()
 
+    @patch("src.server.services.automation_scheduler.AutomationExecutor")
+    def test_a_second_start_polls_on_its_own_loop(self, mock_executor_cls):
+        mock_executor_cls.get_instance.return_value = MagicMock()
+        scheduler = AutomationScheduler()
+
+        async def lifecycle():
+            await scheduler.start()
+            await asyncio.sleep(0.05)
+            polling = not scheduler._poll_task.done()
+            await scheduler.shutdown()
+            return polling
+
+        with patch.object(scheduler, "_poll_once", AsyncMock()):
+            assert asyncio.run(lifecycle())
+            assert asyncio.run(lifecycle())
+
     @pytest.mark.asyncio
     @patch("src.server.services.automation_scheduler.AutomationExecutor")
     async def test_shutdown_without_start(self, mock_executor_cls):

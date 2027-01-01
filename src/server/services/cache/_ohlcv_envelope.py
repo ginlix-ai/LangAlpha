@@ -18,8 +18,7 @@ from src.data_client.instrument_clock import InstrumentClock, clock_for
 from src.packs.finance.market_hours import current_trading_date, interval_seconds
 
 # v4 (Phase 3): protocol Series container — header + records, keyed on
-# instrument_key. v3 (legacy source-segmented keys) still parses, though
-# nothing reads those keys any more.
+# instrument_key.
 #
 # Bump on ANY stored-contract change, additive included: closed-market TTLs
 # freeze complete envelopes until the venue's next open, so an unversioned
@@ -43,7 +42,6 @@ from src.packs.finance.market_hours import current_trading_date, interval_second
 # v12: a commodity quoted in US cents is served in dollars, unadjusted. A v11
 # corn close is 100 times too high.
 ENVELOPE_VERSION = 12
-_ENVELOPE_V3 = 3
 
 _SOFT_TTL_RATIO: float = get_infrastructure_config().redis.swr.soft_ttl_ratio
 _TRUNCATED_TTL_RATIO = 0.25  # aggressive refresh for truncated data
@@ -228,44 +226,38 @@ def stored_basis(stored: Optional[Dict[str, Any]]) -> Optional[SeriesBasis]:
 
 
 def _parse_envelope(raw: Any) -> Optional[Dict[str, Any]]:
-    """Normalize a stored envelope (v4 or legacy v3) to the working view.
+    """Normalize a stored envelope to the working view.
 
     The working view is the flat dict the staleness stack reads
-    (``bars/watermark/fetched_at/data_date/truncated/...``). v4 envelopes
-    additionally expose ``header``; v3 envelopes (written before the key
-    cutover) pass through as-is with no header.
-    Anything else → None (cache miss).
+    (``bars/watermark/fetched_at/data_date/truncated/...``), with ``header``.
+    Any other version or shape → None (cache miss).
     """
-    if not isinstance(raw, dict):
+    if not isinstance(raw, dict) or raw.get("v") != ENVELOPE_VERSION:
         return None
-    if raw.get("v") == ENVELOPE_VERSION:
-        header = raw.get("header")
-        if not isinstance(header, dict) or "records" not in raw:
-            return None
-        try:
-            header_statement(header)
-        except ValueError:
-            # It stated a value this build does not know. Labelled by its
-            # publisher's row instead, it could read fresher or differently
-            # adjusted than it is, so it is refetched, as the wire refuses it.
-            return None
-        return {
-            "v": ENVELOPE_VERSION,
-            "bars": raw["records"],
-            "watermark": header.get("watermark", 0),
-            "fetched_at": header.get("fetched_at", 0),
-            "market_phase": raw.get("market_phase"),
-            "complete": raw.get("complete", False),
-            "stored_ttl": raw.get("stored_ttl", 0),
-            "data_date": header.get("latest_trading_date"),
-            "truncated": bool((header.get("coverage") or {}).get("truncated")),
-            "window": raw.get("window") or _NO_WINDOW,
-            "refetch": _hole(raw.get("refetch")),
-            "header": header,
-        }
-    if raw.get("v") == _ENVELOPE_V3 and "bars" in raw:
-        return raw
-    return None
+    header = raw.get("header")
+    if not isinstance(header, dict) or "records" not in raw:
+        return None
+    try:
+        header_statement(header)
+    except ValueError:
+        # It stated a value this build does not know. Labelled by its
+        # publisher's row instead, it could read fresher or differently
+        # adjusted than it is, so it is refetched, as the wire refuses it.
+        return None
+    return {
+        "v": ENVELOPE_VERSION,
+        "bars": raw["records"],
+        "watermark": header.get("watermark", 0),
+        "fetched_at": header.get("fetched_at", 0),
+        "market_phase": raw.get("market_phase"),
+        "complete": raw.get("complete", False),
+        "stored_ttl": raw.get("stored_ttl", 0),
+        "data_date": header.get("latest_trading_date"),
+        "truncated": bool((header.get("coverage") or {}).get("truncated")),
+        "window": raw.get("window") or _NO_WINDOW,
+        "refetch": _hole(raw.get("refetch")),
+        "header": header,
+    }
 
 
 # The window a live series holds. ``from`` is the earliest requested start
@@ -778,7 +770,7 @@ def _tier_delay_ms(header: Optional[Dict[str, Any]]) -> int:
 
 
 def _envelope_tier(envelope: Dict[str, Any]) -> Tier:
-    """The envelope's declared feed tier; a headerless (v3) one reads as realtime,
+    """The envelope's declared feed tier; a headerless one reads as realtime,
     matching the strict tolerance :func:`_tier_delay_ms` gives it."""
     try:
         return Tier((envelope.get("header") or {}).get("tier"))

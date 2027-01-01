@@ -186,8 +186,6 @@ async def generate_thread_title(
         )
         words = getattr(result, "handle", None) if handled else None
         title = _sanitize_title(getattr(result, "title", ""))
-    except asyncio.CancelledError:
-        raise
     except asyncio.TimeoutError:
         logger.warning(
             "thread_title.timeout", extra={"thread_id": thread_id}
@@ -205,8 +203,6 @@ async def generate_thread_title(
             updated = await update_thread_title_cas(thread_id, title, expected_title)
             # Renamed or deleted mid-flight: the CAS lost on purpose.
             lost = updated is None
-        except asyncio.CancelledError:
-            raise
         except Exception as e:
             logger.warning(
                 "thread_title.persist_failed",
@@ -300,8 +296,6 @@ async def _handle_thread(thread_id: str, words: object, born) -> str | None:
         return await asyncio.wait_for(
             write_words(thread_id, words, born=born), timeout=_HANDLE_WRITE_TIMEOUT_S
         )
-    except asyncio.CancelledError:
-        raise
     except Exception as e:
         logger.warning(
             "thread_title.handle_failed",

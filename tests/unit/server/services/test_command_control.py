@@ -110,7 +110,7 @@ class _Edges:
             patch.object(control.jobs, "read_job_end", new=self.read_end),
             patch.object(control.jobs, "discard_jobs", new=discard),
             patch.object(control, "computer_jobs_runtime", jobs_runtime),
-            patch.object(settle, "_nudge_hook_drainer", new=lambda: calls.nudge()),
+            patch.object(settle, "nudge", new=lambda: calls.nudge()),
             patch("src.server.database.computer.get_computer", new=AsyncMock(return_value=self.computer)),
         ]
         for p in self._p:

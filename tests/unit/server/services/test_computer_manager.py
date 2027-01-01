@@ -1456,7 +1456,6 @@ class TestActivityGate(_Base):
         manager = _make_manager()
         executor = MagicMock()
         executor.has_active_tasks_for_computer = AsyncMock(return_value=True)
-        executor.has_active_tasks_for_workspace = AsyncMock(return_value=False)
         mock_executor_cls.get_instance.return_value = executor
 
         assert (
@@ -1466,7 +1465,6 @@ class TestActivityGate(_Base):
         executor.has_active_tasks_for_computer.assert_awaited_once_with(
             "comp-1", workspace_id="ws-a"
         )
-        executor.has_active_tasks_for_workspace.assert_not_awaited()
 
     @pytest.mark.asyncio
     @patch(f"{_LIFECYCLE}.LocalRunExecutor")
@@ -6359,9 +6357,9 @@ class TestAttachOnly(_Base):
     @pytest.mark.parametrize(
         "acquire",
         [
-            lambda m, b: m._await_stop_and_retry(b, user_id=None, workspace_user_id=None, on_state_observed=None, attempt=0),
+            lambda m, b: m._await_stop_and_retry(b, on_state_observed=None, attempt=0),
             lambda m, b: m._await_in_flight_start(
-                b, user_id=None, workspace_user_id=None, on_state_observed=None, attempt=0
+                b, on_state_observed=None, attempt=0
             ),
             lambda m, b: m._claim_and_restart(b, None, None, from_status="stopped", start_by=0.0),
             lambda m, b: m._recover_sandbox(b, "user-1", None),

@@ -488,8 +488,6 @@ class HookOutboxDrainer:
                         max_attempts=MAX_ATTEMPTS,
                         excluded_hook_types=excluded,
                     )
-                except asyncio.CancelledError:
-                    raise
                 except Exception:
                     logger.error("[HookOutbox] claim query failed", exc_info=True)
 
@@ -529,8 +527,6 @@ class HookOutboxDrainer:
             try:
                 for row in await sweep.run():
                     await sweep.on_row(row)
-            except asyncio.CancelledError:
-                raise
             except Exception:
                 logger.error(f"[HookOutbox] {sweep.name} sweep failed", exc_info=True)
 

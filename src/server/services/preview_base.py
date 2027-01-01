@@ -8,7 +8,6 @@ from the app's.
 
 from __future__ import annotations
 
-import ipaddress
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -16,7 +15,8 @@ from functools import lru_cache
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
-from tld import get_fld
+from src.config.urls import is_loopback_name
+from src.utils.hosts import is_ip_address, registrable_domain
 
 if TYPE_CHECKING:
     from harness.config.core import SandboxConfig
@@ -138,12 +138,12 @@ def parse_preview_base(value: str) -> PreviewBase | None:
             f"port, such as https://preview.example.com; got {value!r}"
         )
     host = parts.hostname.rstrip(".")
-    if _is_ip(host):
+    if is_ip_address(host):
         raise PreviewProxyConfigurationError(
             "PREVIEW_PROXY_BASE_URL must name a host, not an address: each "
             f"capability is a subdomain of it; got {value!r}"
         )
-    if parts.scheme == "http" and not _is_local(host):
+    if parts.scheme == "http" and not is_loopback_name(host):
         raise PreviewProxyConfigurationError(
             "PREVIEW_PROXY_BASE_URL must be https unless it is local "
             "(localhost or *.localhost): the capability travels in the "
@@ -154,37 +154,6 @@ def parse_preview_base(value: str) -> PreviewBase | None:
         scheme=parts.scheme,
         host=host,
         port=None if port in (None, default) else port,
-    )
-
-
-def _is_ip(host: str) -> bool:
-    try:
-        ipaddress.ip_address(host)
-    except ValueError:
-        return False
-    return True
-
-
-def _is_local(host: str) -> bool:
-    """A name or address that only ever reaches this machine."""
-    if host == "localhost" or host.endswith(".localhost"):
-        return True
-    try:
-        return ipaddress.ip_address(host).is_loopback
-    except ValueError:
-        return False
-
-
-def _site(host: str) -> str:
-    """The registrable domain (eTLD+1) a browser scopes cookies to.
-
-    A name under no listed suffix falls to the list's default rule, which
-    makes its last label the suffix, as browsers do.
-    """
-    if _is_ip(host):
-        return host
-    return get_fld(host, fix_protocol=True, fail_silently=True) or ".".join(
-        host.split(".")[-2:]
     )
 
 
@@ -199,7 +168,9 @@ def _shares_site(base: str, app: str) -> bool:
     both directions are checked. Usually that is one equality; it also holds
     when the base is itself listed as a public suffix under the app's domain.
     """
-    return _within(base, _site(app)) or _within(app, _site(base))
+    return _within(base, registrable_domain(app)) or _within(
+        app, registrable_domain(base)
+    )
 
 
 @lru_cache(maxsize=4)
@@ -226,12 +197,12 @@ def artifact_base() -> PreviewBase | None:
     only its own storage.
     """
     base = preview_base()
-    if base is None or not _is_local(base.host):
+    if base is None or not is_loopback_name(base.host):
         return base
     from src.config import env
 
     app_host = urlsplit(env.PUBLIC_APP_URL).hostname or ""
-    return base if _is_local(app_host.rstrip(".")) else None
+    return base if is_loopback_name(app_host.rstrip(".")) else None
 
 
 def preview_proxy_requirements(sandbox: SandboxConfig) -> tuple[str, ...]:
@@ -287,7 +258,7 @@ def check_preview_proxy_config(
                 f"PREVIEW_PROXY_BASE_URL ({base.host}) contains the app's host "
                 f"({host}); serve previews from a domain of their own"
             )
-        if not (_is_local(base.host) or _is_local(host)) and _shares_site(
+        if not (is_loopback_name(base.host) or is_loopback_name(host)) and _shares_site(
             base.host, host
         ):
             raise PreviewProxyConfigurationError(

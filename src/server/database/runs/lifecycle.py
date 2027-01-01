@@ -1338,26 +1338,6 @@ async def user_has_running_work(user_id: str) -> bool:
             return bool(row and row[0])
 
 
-async def workspace_has_active_run(workspace_id: str) -> bool:
-    """Any live root run on any thread of the workspace — cross-worker,
-    unlike the in-process task map."""
-    async with pool.get_db_connection() as conn:
-        async with conn.cursor() as cur:
-            await cur.execute(
-                """
-                SELECT EXISTS(
-                    SELECT 1
-                    FROM conversation_responses r
-                    JOIN conversation_threads t
-                      ON t.conversation_thread_id = r.conversation_thread_id
-                    WHERE t.workspace_id = %s AND r.status = 'in_progress'
-                )
-                """,
-                (workspace_id,),
-            )
-            return bool((await cur.fetchone())[0])
-
-
 def live_runs_exist(workspace: str) -> str:
     """SQL true when any root or background run is in progress on the threads
     of the workspace ``workspace`` names (a placeholder or a column), so every
@@ -1395,11 +1375,9 @@ async def computer_has_active_run(computer_id: str) -> bool:
     Claude Code CLI runs on it for a workspace on another (``CLI_COMPUTER``),
     or that runs in Home's stand-in on it (``STAND_IN_COMPUTER``).
 
-    The machine-scoped twin of ``workspace_has_active_run``, and a join rather
-    than a counter column because a torn-down computer takes every project on it
-    with it: the answer has to come from the runs themselves, not from a number
-    a crashed worker could have left behind. At one workspace per computer the
-    two functions return the same thing.
+    A join rather than a counter column because a torn-down computer takes
+    every project on it with it: the answer has to come from the runs
+    themselves, not from a number a crashed worker could have left behind.
     """
     async with pool.get_db_connection() as conn:
         async with conn.cursor(row_factory=dict_row) as cur:

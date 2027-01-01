@@ -15,10 +15,7 @@ session runs, since the live-data WebSocket carries US venues only.
 
 import asyncio
 import logging
-import math
-import numbers
 import time
-import uuid
 from datetime import datetime, timezone
 from functools import lru_cache
 from typing import Any, Collection, Dict, List, Optional, Tuple
@@ -41,11 +38,13 @@ from src.server.models.automation import (
     RetriggerMode,
 )
 from src.data_client.instrument_clock import clock_for, clock_for_ref
-from src.data_client.normalize import is_future
+from src.data_client.normalize import is_future, positive_number as _positive
 from src.packs.finance.automation_levels import shown
 from src.packs.finance.quote_session import pre_open_base
+from src.server.ports.outbox import nudge
 from src.server.services.cache._ohlcv_envelope import CLOSE_SETTLE_GRACE
 from src.server.services.market_data_feed import MarketDataFeed
+from src.server.utils.pg_sanitize import normalize_uuid
 
 logger = logging.getLogger(__name__)
 
@@ -188,41 +187,12 @@ def _thread_key(value: Any) -> Optional[str]:
     a re-read of every thread."""
     if isinstance(value, (bytes, bytearray)):
         value = value.decode("utf-8", "replace")
-    if value is None:
-        return None
-    try:
-        return str(uuid.UUID(str(value)))
-    except ValueError:
-        return None
+    return normalize_uuid(value)
 
 
 def _now_utc() -> datetime:
     """Return current UTC time. Extracted for testability."""
     return datetime.now(timezone.utc)
-
-
-def _nudge_hook_drainer() -> None:
-    """Post-commit hint that a notice was enqueued; the drainer's poll in
-    every worker is what delivers it, so a failed nudge is not an error."""
-    try:
-        from src.server.ports.outbox import nudge
-
-        nudge()
-    except Exception:
-        logger.debug("[PriceMonitor] hook drainer nudge failed", exc_info=True)
-
-
-def _positive(value: Any) -> Optional[float]:
-    """*value* as a float when it is a positive real number, else None.
-
-    A snapshot row can hold one field null while others carry data (the
-    provider drops only rows null throughout), so a number read off a row is
-    checked before anything compares it.
-    """
-    if isinstance(value, bool) or not isinstance(value, numbers.Real):
-        return None
-    value = float(value)
-    return value if math.isfinite(value) and value > 0 else None
 
 
 def fire_price(snap: dict) -> Optional[float]:
@@ -832,14 +802,7 @@ class PriceMonitorService:
         self, automation: Dict[str, Any], current_price: float
     ) -> None:
         """Evaluate conditions for an automation and trigger if all are met."""
-        config = automation.get("_parsed_config")
-        if config is None:
-            trigger_config = shown(automation.get("trigger_config", {}))
-            try:
-                config = PriceTriggerConfig(**trigger_config)
-            except Exception:
-                return
-
+        config = automation["_parsed_config"]
         listing = (config.symbol.upper(), config.market)
 
         # All conditions must be met (AND logic)
@@ -1058,7 +1021,7 @@ class PriceMonitorService:
                 row.get("price_value"), price, row.get("conversation_thread_id"),
             )
         if rows:
-            _nudge_hook_drainer()
+            nudge()
 
     async def _claim_targets(
         self, targets: List[Dict[str, Any]], price: float, traded_at: Optional[datetime]
@@ -1093,7 +1056,7 @@ class PriceMonitorService:
                 row.get("value"), price, row.get("conversation_thread_id"),
             )
         if rows:
-            _nudge_hook_drainer()
+            nudge()
 
     def _drop_target(self, target: Dict[str, Any]) -> None:
         listing = target["_listing"]
@@ -1206,7 +1169,7 @@ class PriceMonitorService:
                     break
             if warned:
                 logger.info("[PriceMonitor] Enqueued %d target expiry warnings", warned)
-                _nudge_hook_drainer()
+                nudge()
         except Exception:
             logger.error("[PriceMonitor] Target warning sweep failed", exc_info=True)
 
@@ -1488,7 +1451,4 @@ class PriceMonitorService:
                 pass
 
             if self._monitored_listings:
-                try:
-                    await self._evaluator.refresh_references(self._monitored_listings)
-                except Exception:
-                    logger.debug("[PriceMonitor] Reference refresh failed", exc_info=True)
+                await self._evaluator.refresh_references(self._monitored_listings)

@@ -53,7 +53,6 @@ async def test_turn_slicing_and_metadata():
 
     assert len(history.turns) == 3
     for i, turn in enumerate(history.turns):
-        assert turn.anchor.turn_ordinal == i
         assert _user(turn) is not None
         assert _user(turn).content == f"q{i}"
         # The slice starts at the turn's own input (the input checkpoint's
@@ -728,7 +727,6 @@ async def test_turn_slices_from_anchors_match_the_full_walk():
 
     def shape(t):
         return (
-            t.anchor.turn_ordinal,
             t.anchor.input_checkpoint_id,
             t.anchor.end_checkpoint_id,
             t.anchor.tail_checkpoint_id,
@@ -770,7 +768,7 @@ async def test_a_runs_turn_is_read_by_its_run():
     assert await reader.aget_run_turn(THREAD, "run-9") is None
     # A run that has already ended its turn is still found after later
     # turns start, not taken from the newest.
-    assert (await reader.aget_run_turn(THREAD, "run-0")).anchor.turn_ordinal == 0
+    assert _user(await reader.aget_run_turn(THREAD, "run-0")).content == "q0"
     assert await CheckpointHistoryReader(InMemorySaver()).aget_run_turn(THREAD, "run-0") is None
 
 

@@ -576,7 +576,7 @@ class TestSettle:
         ):
             await data_tokens.revoke(COMPUTER_ID)
 
-        recorded.assert_awaited_once_with(COMPUTER_ID)
+        recorded.assert_awaited_once_with(COMPUTER_ID, member=None, workspace_revision=None)
         settle.assert_awaited_once_with(_revocation())
 
 

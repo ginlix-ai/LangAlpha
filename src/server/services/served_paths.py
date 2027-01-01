@@ -27,9 +27,7 @@ from src.server.utils.pg_sanitize import like_escape
 # Derived from shared constants (source of truth: harness.core.paths)
 SYSTEM_DIR_PREFIXES = tuple(f"{d}/" for d in sorted(AGENT_SYSTEM_DIRS))
 _HIDDEN_DIR_PREFIXES = tuple(f"{d}/" for d in sorted(HIDDEN_DIR_NAMES))
-_ALWAYS_HIDDEN_SEGMENTS = ALWAYS_HIDDEN_PATH_SEGMENTS
 _ALWAYS_HIDDEN_BASENAMES = _SHARED_BASENAMES + (".file_sync_marker",)
-_ALWAYS_HIDDEN_SUFFIXES = ALWAYS_HIDDEN_SUFFIXES
 
 _ALWAYS_HIDDEN_DIR_SEGMENTS = tuple(f"/{d}/" for d in ALWAYS_HIDDEN_DIR_NAMES)
 
@@ -53,9 +51,9 @@ _FOLDED_SYSTEM_DIR_PREFIXES = tuple(f"/{name_fold(p)}" for p in SYSTEM_DIR_PREFI
 _FOLDED_HIDDEN_DIRS = tuple(f"/{name_fold(d)}" for d in sorted(HIDDEN_DIR_NAMES))
 _FOLDED_HIDDEN_DIR_PREFIXES = tuple(f"{d}/" for d in _FOLDED_HIDDEN_DIRS)
 _FOLDED_BASENAMES = tuple(name_fold(b) for b in _ALWAYS_HIDDEN_BASENAMES)
-_FOLDED_SUFFIXES = tuple(name_fold(s) for s in _ALWAYS_HIDDEN_SUFFIXES)
+_FOLDED_SUFFIXES = tuple(name_fold(s) for s in ALWAYS_HIDDEN_SUFFIXES)
 _FOLDED_SEGMENTS = tuple(
-    name_fold(s) for s in (*_ALWAYS_HIDDEN_SEGMENTS, *_UNLOADABLE_DIR_SEGMENTS)
+    name_fold(s) for s in (*ALWAYS_HIDDEN_PATH_SEGMENTS, *_UNLOADABLE_DIR_SEGMENTS)
 )
 
 
@@ -91,10 +89,10 @@ def is_always_hidden_path(client_path: str) -> bool:
     if normalized.endswith(_ALWAYS_HIDDEN_BASENAMES):
         return True
 
-    if normalized.endswith(_ALWAYS_HIDDEN_SUFFIXES):
+    if normalized.endswith(ALWAYS_HIDDEN_SUFFIXES):
         return True
 
-    if any(seg in normalized for seg in _ALWAYS_HIDDEN_SEGMENTS):
+    if any(seg in normalized for seg in ALWAYS_HIDDEN_PATH_SEGMENTS):
         return True
 
     if any(seg in normalized for seg in _ALWAYS_HIDDEN_DIR_SEGMENTS):
@@ -131,9 +129,9 @@ STORED_FILE_EXCLUDED_LIKES: tuple[str, ...] = (
     f"/{like_escape(SandboxLayout.INTERNAL_DIR)}",
     *(
         f"%{like_escape(s)}%"
-        for s in (*_ALWAYS_HIDDEN_SEGMENTS, *_ALWAYS_HIDDEN_DIR_SEGMENTS)
+        for s in (*ALWAYS_HIDDEN_PATH_SEGMENTS, *_ALWAYS_HIDDEN_DIR_SEGMENTS)
     ),
-    *(f"%{like_escape(e)}" for e in (*_ALWAYS_HIDDEN_BASENAMES, *_ALWAYS_HIDDEN_SUFFIXES)),
+    *(f"%{like_escape(e)}" for e in (*_ALWAYS_HIDDEN_BASENAMES, *ALWAYS_HIDDEN_SUFFIXES)),
 )
 # The transient root names, which a LIKE cannot keep to the root: it pairs
 # with the path holding no ``/``.

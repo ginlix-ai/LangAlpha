@@ -26,10 +26,10 @@ logger = logging.getLogger(__name__)
 
 _ARCHIVE_CONTENT_TYPE = "application/zip"
 
-# Defense-in-depth: refuse user_ids that could escape the
-# ``user-skills/{user_id}/...`` prefix even though every caller resolves
-# through ``CurrentUserId``. Rejects ``/``, ``..`` and whitespace explicitly.
-_USER_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+# Defense-in-depth: refuse an id that could escape its ``{prefix}/{id}/...``
+# prefix, though every caller resolves it first. Rejects ``/``, ``..`` and
+# whitespace explicitly.
+_OWNER_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 _CONTENT_HASH_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 
 
@@ -50,15 +50,19 @@ def is_configured() -> bool:
     return is_storage_enabled()
 
 
-def build_storage_key(user_id: str, content_hash: str) -> str:
-    """Build the content-addressed ``user-skills/{user_id}/{hash}.zip`` key."""
-    if not _USER_ID_RE.match(user_id):
-        msg = f"Refusing to build storage key for unsafe user_id: {user_id!r}"
+def _archive_key(prefix: str, owner: str, owner_id: str, content_hash: str) -> str:
+    if not _OWNER_ID_RE.match(owner_id):
+        msg = f"Refusing to build storage key for unsafe {owner}: {owner_id!r}"
         raise SkillArchiveStorageError(msg)
     if not _CONTENT_HASH_RE.match(content_hash):
         msg = f"Refusing to build storage key for unsafe content_hash: {content_hash!r}"
         raise SkillArchiveStorageError(msg)
-    return f"user-skills/{user_id}/{content_hash.removeprefix('sha256:')}.zip"
+    return f"{prefix}/{owner_id}/{content_hash.removeprefix('sha256:')}.zip"
+
+
+def build_storage_key(user_id: str, content_hash: str) -> str:
+    """Build the content-addressed ``user-skills/{user_id}/{hash}.zip`` key."""
+    return _archive_key("user-skills", "user_id", user_id, content_hash)
 
 
 def build_catalog_key(org_id: str, content_hash: str) -> str:
@@ -66,13 +70,7 @@ def build_catalog_key(org_id: str, content_hash: str) -> str:
     organization's catalog holds: its own copy, so a publisher deleting or
     replacing their skill never takes a version with it. Versions moved from
     the organization library keep their ``org-library/`` keys."""
-    if not _USER_ID_RE.match(org_id):
-        msg = f"Refusing to build storage key for unsafe org_id: {org_id!r}"
-        raise SkillArchiveStorageError(msg)
-    if not _CONTENT_HASH_RE.match(content_hash):
-        msg = f"Refusing to build storage key for unsafe content_hash: {content_hash!r}"
-        raise SkillArchiveStorageError(msg)
-    return f"org-catalog/{org_id}/{content_hash.removeprefix('sha256:')}.zip"
+    return _archive_key("org-catalog", "org_id", org_id, content_hash)
 
 
 async def store_catalog_archive(*, org_id: str, content: bytes, content_hash: str) -> str | None:

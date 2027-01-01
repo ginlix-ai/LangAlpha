@@ -31,7 +31,12 @@ from src.server.services.automation_computer_wait import (
     stopped_meanwhile,
 )
 from src.server.services.automation_outcomes import LIMITS, Outcome, clean_error_text
-from src.server.services.automation_settlement import plan_message, publish_automation_wait, settle
+from src.server.services.automation_settlement import (
+    link_run,
+    plan_message,
+    publish_automation_wait,
+    settle,
+)
 from src.server.database.runs.hook_jobs import AUTOMATION_HANDOFF_HOOK, automation_handoff_job
 from src.server.services.runs import restart_drain
 from src.server.services.runs.admission import BUSY_STATES
@@ -203,25 +208,6 @@ async def _keep_alive(execution_id: str) -> None:
                 f"[AUTOMATION_EXEC] Heartbeat failed: "
                 f"execution_id={execution_id} error={e}"
             )
-
-
-async def _link_run(execution_id: str, run_id: str) -> bool:
-    """Record the firing's run on its execution; False once the firing is no
-    longer running.
-
-    The one writer of the link. The run's finalize settles the firing either
-    way; the link lets the live run be opened from the firing, and lets the
-    sweep settle the firing by that run should its finalize job never run.
-    """
-    return (
-        await exec_db.transition_execution(
-            execution_id,
-            from_statuses=("running",),
-            to="running",
-            conversation_response_id=run_id,
-        )
-        is not None
-    )
 
 
 async def _keep_delivery(
@@ -801,7 +787,7 @@ class AutomationExecutor:
             if run["status"] == "cancelled":
                 return True
             if (
-                await _link_run(execution_id, firing.run_id)
+                await link_run(execution_id, firing.run_id)
                 and run["status"] == "in_progress"
                 and not firing.held
             ):
@@ -831,7 +817,7 @@ class AutomationExecutor:
         run = await tl_db.get_run(firing.run_id) if firing.run_id else None
         if run is None or (run.get("metadata") or {}).get("superseded"):
             return False
-        await _link_run(execution_id, firing.run_id)
+        await link_run(execution_id, firing.run_id)
         return True
 
     async def _left_to_run(

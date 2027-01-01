@@ -140,7 +140,6 @@ async def test_recovered_task_run_gets_its_retention_stamp_before_finalize():
     stamped = [c.args for c in pipe.expire.call_args_list]
     assert stamped == [
         ("subagent:stream:t-1:abc123", 86400),
-        ("subagent:events:meta:t-1:abc123", 86400),
         ("subagent:stream:t-1:run-9", 86400),
     ]
     # Set-if-absent: the recovery stamp must not resurrect a collector's

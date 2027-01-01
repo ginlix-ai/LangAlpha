@@ -374,7 +374,6 @@ async def _settle(
         "_schedule_replay_refresh",
         "_schedule_transcript_export",
         "_schedule_archive_prune",
-        "_nudge_hook_drainer",
     ):
         setattr(coordinator, tail, MagicMock())
     handle = RunHandle(
@@ -437,7 +436,6 @@ async def _recover(thread, run_id):
         "_schedule_replay_refresh",
         "_schedule_transcript_export",
         "_schedule_archive_prune",
-        "_nudge_hook_drainer",
     ):
         setattr(coordinator, tail, MagicMock())
     scanner = RecoveryScanner()
@@ -1458,7 +1456,6 @@ async def _reconcile(thread, run_id):
         "_schedule_replay_refresh",
         "_schedule_transcript_export",
         "_schedule_archive_prune",
-        "_nudge_hook_drainer",
     ):
         setattr(coordinator, tail, MagicMock())
     with (

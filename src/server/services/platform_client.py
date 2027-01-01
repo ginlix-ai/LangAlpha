@@ -12,6 +12,7 @@ from typing import Optional
 from fastapi import HTTPException
 
 from src.config.settings import PLATFORM_SERVICE_URL, HOST_MODE
+from src.server.auth.jwt_bearer import auth_unavailable
 from src.server.utils.http_client import get_http_client
 from src.server.services.shared_workspaces.holder import refuse_holder
 
@@ -53,12 +54,8 @@ SERVICE_UNAVAILABLE_RETRY_AFTER = 15  # seconds
 PLAN_LIMIT_ERROR_TYPE = "plan_limit"
 
 # -- the declared surface other modules call this one through ------------------
-# Three names are the whole of how this service talks to the quota service:
-# whose client (``get_http_client``, kept in ``src.server.utils.http_client``
-# so the auth layer borrows it without importing this module), whether to talk
-# at all, and what it authenticates with. They are public because the credit
-# gate's port needs the same three, and a borrowed underscore name is a
-# dependency no refactor here can see.
+# What the credit gate's port and the auth layer call too is public, since a
+# borrowed underscore name is a dependency no refactor here can see.
 
 
 def platform_gating_active() -> bool:
@@ -100,17 +97,7 @@ def quota_service_unavailable() -> HTTPException:
     an outage and retries instead of reading the status as a quota denial or a
     missing plan.
     """
-    return HTTPException(
-        status_code=503,
-        detail={
-            # Same wording the quota service uses for its own guard, so the
-            # user reads one sentence whichever side went dark.
-            "message": "Service temporarily unavailable. Please try again shortly.",
-            "type": "service_unavailable",
-            "retry_after": SERVICE_UNAVAILABLE_RETRY_AFTER,
-        },
-        headers={"Retry-After": str(SERVICE_UNAVAILABLE_RETRY_AFTER)},
-    )
+    return auth_unavailable(SERVICE_UNAVAILABLE_RETRY_AFTER)
 
 
 async def call_validate(

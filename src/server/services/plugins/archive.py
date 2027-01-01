@@ -145,6 +145,15 @@ def _level_keys(path: str) -> list[int]:
     return keys
 
 
+def _next_untaken(untaken: list[int], i: int) -> int:
+    """The next index at or past ``i`` that no scan has taken. A taken index
+    points past itself, and the walk shortens the chain as it goes."""
+    while untaken[i] != i:
+        untaken[i] = untaken[untaken[i]]
+        i = untaken[i]
+    return i
+
+
 def _links_seen_from(
     links: dict[str, str], root: str
 ) -> dict[str, str | None]:
@@ -166,14 +175,7 @@ def _links_seen_from(
     by_key: dict[int, list[str]] = {}
     for path in ordered:
         by_key.setdefault(_level_keys(path)[-1], []).append(path)
-    # The next index in ``ordered`` that no scan below a place has taken.
     untaken = list(range(len(ordered) + 1))
-
-    def next_untaken(i: int) -> int:
-        while untaken[i] != i:
-            untaken[i] = untaken[untaken[i]]
-            i = untaken[i]
-        return i
 
     seen: dict[str, str | None] = {}
     whole: set[str] = set()
@@ -204,13 +206,13 @@ def _links_seen_from(
                     land(path, below=area[len(path):])
         # Every path under ``area`` sorts in [area + "/", area + "0"): "0"
         # is the character after "/".
-        i = next_untaken(bisect.bisect_left(ordered, area + "/"))
+        i = _next_untaken(untaken, bisect.bisect_left(ordered, area + "/"))
         end = bisect.bisect_left(ordered, area + "0")
         while i < end:
             if ordered[i] not in whole:
                 land(ordered[i])
             untaken[i] = i + 1
-            i = next_untaken(i + 1)
+            i = _next_untaken(untaken, i + 1)
     return seen
 
 
@@ -745,12 +747,6 @@ def _links_holding_content(
     ordered = sorted(by_target)
     untaken = list(range(len(ordered) + 1))
 
-    def next_untaken(i: int) -> int:
-        while untaken[i] != i:
-            untaken[i] = untaken[untaken[i]]
-            i = untaken[i]
-        return i
-
     names = sorted(files)
 
     def under(paths: list[str], path: str) -> bool:
@@ -795,7 +791,7 @@ def _links_holding_content(
         # Only an archive no file system could hold has a second link above
         # a place, and there it is counted rather than followed.
         source = _final_target(links, path)
-        i = next_untaken(bisect.bisect_left(ordered, path + "/"))
+        i = _next_untaken(untaken, bisect.bisect_left(ordered, path + "/"))
         end = bisect.bisect_left(ordered, path + "0")
         while i < end:
             target = ordered[i]
@@ -804,7 +800,7 @@ def _links_holding_content(
             ):
                 fill(target)
             untaken[i] = i + 1
-            i = next_untaken(i + 1)
+            i = _next_untaken(untaken, i + 1)
     return held
 
 

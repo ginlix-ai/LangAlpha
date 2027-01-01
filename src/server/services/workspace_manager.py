@@ -1149,6 +1149,22 @@ class WorkspaceManager(ComputerManager, RemovalMovesMixin):
             ).keep_memory_hours,
         )
 
+    async def _sweep_loop(
+        self, label: str, interval: float, *steps: Callable[[], Awaitable[Any]]
+    ) -> None:
+        """Run ``steps`` in order after each ``interval``, until shutdown. A
+        step that fails ends its pass, not the loop."""
+        while not self._shutdown:
+            try:
+                await asyncio.sleep(interval)
+                if not self._shutdown:
+                    for step in steps:
+                        await step()
+            except asyncio.CancelledError:
+                break
+            except Exception as e:
+                logger.error(f"Error in {label} loop: {e}")
+
     async def start_cleanup_task(self) -> None:
         """Start the background cleanup task, and the idle, left-folder, usage,
         stuck-stop, primary-intent, paused-memory and provider-move sweeps
@@ -1162,92 +1178,6 @@ class WorkspaceManager(ComputerManager, RemovalMovesMixin):
             return
 
         self._shutdown = False
-
-        async def cleanup_loop():
-            while not self._shutdown:
-                try:
-                    await asyncio.sleep(self.cleanup_interval)
-                    if not self._shutdown:
-                        # Remove tombstoned project folders, and those moves
-                        # left, before idle cleanup can stop their computer and
-                        # make the runtime unavailable.
-                        await self.reap_pending_workspace_folder_cleanups()
-                        await self.reap_workspace_moves()
-                        await self.cleanup_idle_workspaces()
-                        await self.reap_stuck_starting_workspaces()
-                        await self.reap_retirement_pending_computers()
-                except asyncio.CancelledError:
-                    break
-                except Exception as e:
-                    logger.error(f"Error in workspace cleanup loop: {e}")
-
-        async def idle_loop():
-            while not self._shutdown:
-                try:
-                    await asyncio.sleep(_IDLE_SWEEP_INTERVAL_S)
-                    if not self._shutdown:
-                        await self.cleanup_idle_workspaces(reconcile=False)
-                except asyncio.CancelledError:
-                    break
-                except Exception as e:
-                    logger.error(f"Error in idle sweep loop: {e}")
-
-        async def left_folders_loop():
-            while not self._shutdown:
-                try:
-                    await asyncio.sleep(self.cleanup_interval)
-                    if not self._shutdown:
-                        await self.set_aside_left_folders()
-                except asyncio.CancelledError:
-                    break
-                except Exception as e:
-                    logger.error(f"Error in left-folder sweep loop: {e}")
-
-        async def stuck_stopping_loop():
-            while not self._shutdown:
-                try:
-                    await asyncio.sleep(self.cleanup_interval)
-                    if not self._shutdown:
-                        await self.reap_stuck_stopping_computers()
-                except asyncio.CancelledError:
-                    break
-                except Exception as e:
-                    logger.error(f"Error in stuck-stop sweep loop: {e}")
-
-        async def primary_intents_loop():
-            while not self._shutdown:
-                try:
-                    await asyncio.sleep(self.cleanup_interval)
-                    if not self._shutdown:
-                        await self.remove_after_moves()
-                        await self.apply_pending_make_primary()
-                except asyncio.CancelledError:
-                    break
-                except Exception as e:
-                    logger.error(f"Error in primary-intent sweep loop: {e}")
-
-        async def paused_memory_loop():
-            while not self._shutdown:
-                try:
-                    await asyncio.sleep(self.cleanup_interval)
-                    if not self._shutdown:
-                        await self.release_paused_memory()
-                except asyncio.CancelledError:
-                    break
-                except Exception as e:
-                    logger.error(f"Error in paused-memory sweep loop: {e}")
-
-        async def kind_moves_loop():
-            while not self._shutdown:
-                try:
-                    await asyncio.sleep(self.cleanup_interval)
-                    if not self._shutdown:
-                        await self.run_asked_kind_moves()
-                        await self.reap_computer_moves()
-                except asyncio.CancelledError:
-                    break
-                except Exception as e:
-                    logger.error(f"Error in provider-move loop: {e}")
 
         async def usage_loop():
             # First at once, so a deploy opens runs for the computers already
@@ -1267,14 +1197,38 @@ class WorkspaceManager(ComputerManager, RemovalMovesMixin):
                     logger.error(f"Error in usage sweep loop: {e}")
                     await asyncio.sleep(self.cleanup_interval)
 
-        self._cleanup_task = asyncio.create_task(cleanup_loop())
-        self._idle_task = asyncio.create_task(idle_loop())
-        self._left_folders_task = asyncio.create_task(left_folders_loop())
+        every = self.cleanup_interval
+        self._cleanup_task = asyncio.create_task(self._sweep_loop(
+            "workspace cleanup", every,
+            # Tombstoned project folders, and those moves left, go before idle
+            # cleanup can stop their computer and make the runtime unavailable.
+            self.reap_pending_workspace_folder_cleanups,
+            self.reap_workspace_moves,
+            self.cleanup_idle_workspaces,
+            self.reap_stuck_starting_workspaces,
+            self.reap_retirement_pending_computers,
+        ))
+        self._idle_task = asyncio.create_task(self._sweep_loop(
+            "idle sweep", _IDLE_SWEEP_INTERVAL_S,
+            lambda: self.cleanup_idle_workspaces(reconcile=False),
+        ))
+        self._left_folders_task = asyncio.create_task(
+            self._sweep_loop("left-folder sweep", every, self.set_aside_left_folders)
+        )
         self._usage_task = asyncio.create_task(usage_loop())
-        self._stuck_stopping_task = asyncio.create_task(stuck_stopping_loop())
-        self._primary_intents_task = asyncio.create_task(primary_intents_loop())
-        self._paused_memory_task = asyncio.create_task(paused_memory_loop())
-        self._kind_moves_task = asyncio.create_task(kind_moves_loop())
+        self._stuck_stopping_task = asyncio.create_task(
+            self._sweep_loop("stuck-stop sweep", every, self.reap_stuck_stopping_computers)
+        )
+        self._primary_intents_task = asyncio.create_task(self._sweep_loop(
+            "primary-intent sweep", every,
+            self.remove_after_moves, self.apply_pending_make_primary,
+        ))
+        self._paused_memory_task = asyncio.create_task(
+            self._sweep_loop("paused-memory sweep", every, self.release_paused_memory)
+        )
+        self._kind_moves_task = asyncio.create_task(self._sweep_loop(
+            "provider-move", every, self.run_asked_kind_moves, self.reap_computer_moves,
+        ))
         logger.info("Workspace cleanup task started")
 
 

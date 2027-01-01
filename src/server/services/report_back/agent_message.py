@@ -530,19 +530,10 @@ def _executor(pipeline: ReportPipeline):
 _EXECUTORS = {hook_type: _executor(pipeline) for hook_type, pipeline in PIPELINES.items()}
 
 
-async def _on_closed(job: dict) -> None:
-    # Pendingness is the open row, as for a subagent's report: watchers
-    # reconcile now that it closed.
-    from src.server.services.report_back.subagent import publish_cleared_wake
-
-    thread_id = job.get("conversation_thread_id")
-    if thread_id:
-        await publish_cleared_wake(str(thread_id))
-
-
 def register_outbox_executors() -> None:
     from src.server.ports.outbox import register_hook_executor
+    from src.server.services.report_back.subagent import wake_on_report_closed
 
     # One registration per job type: the outbox dispatches by type.
     for hook_type, execute in _EXECUTORS.items():
-        register_hook_executor(hook_type, execute, on_closed=_on_closed)
+        register_hook_executor(hook_type, execute, on_closed=wake_on_report_closed)

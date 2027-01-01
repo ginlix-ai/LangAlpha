@@ -406,8 +406,6 @@ class IdleCompactionSweeper:
                 return
             try:
                 await self.sweep_once()
-            except asyncio.CancelledError:
-                raise
             except Exception:
                 logger.error("[Compaction] idle sweep failed", exc_info=True)
 

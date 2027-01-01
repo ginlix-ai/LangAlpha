@@ -575,14 +575,7 @@ def _shape(value: Any) -> str:
 
 
 def _dig(value: Any, path: str) -> Any:
-    for part in filter(None, path.split(".")):
-        if isinstance(value, dict):
-            value = value.get(part)
-        elif isinstance(value, list) and part.isdigit() and int(part) < len(value):
-            value = value[int(part)]
-        else:
-            return None
-    return value
+    return _find(value, path)[1]
 
 
 def _without(data: Any, fields: frozenset[str]) -> Any:

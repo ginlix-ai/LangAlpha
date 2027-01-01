@@ -81,13 +81,11 @@ class LocalRunExecution:
     run_id: str
     status: LocalRunStatus
     created_at: datetime
-    started_at: Optional[datetime] = None
     completed_at: Optional[datetime] = None
     last_access_at: datetime = field(default_factory=datetime.now)
 
     task: Optional[asyncio.Task] = None
     inner_task: Optional[asyncio.Task] = None
-    error: Optional[str] = None
 
     explicit_cancel: bool = False
     # True only when the user pressed Stop (HTTP /cancel). System cancels
@@ -189,11 +187,6 @@ class LocalRunExecutor:
         # When a shutdown stops waiting, set by its first call.
         self._shutdown_deadline: float | None = None
 
-        # Compaction/mutation admission gating is owned by ThreadMutationRunner
-        # (v4 Phase 2.4): exclusive T(thread) + a Redis op-liveness key replace
-        # the old in-memory _compacting/_compaction_tasks maps, so the guard
-        # holds across workers, not just this process.
-
     @classmethod
     def get_instance(cls) -> 'LocalRunExecutor':
         if cls._instance is None:
@@ -288,47 +281,18 @@ class LocalRunExecutor:
             if self._awaiting_computer.get(key) is stopped:
                 del self._awaiting_computer[key]
 
-    async def has_active_tasks_for_workspace(self, workspace_id: str) -> bool:
-        """Check if any active tasks exist for a workspace.
-
-        Local root turns first (cheap), then the durable ledgers: in_progress
-        response rows cover other workers' root turns, in_progress subagent
-        runs cover tail-mode subagents that outlive every root run. A probe
-        failure counts as active — callers gate sandbox teardown/recreate,
-        where a false "idle" is destructive and a false "active" only defers.
-        """
-        async with self.task_lock:
-            for info in self.executions.values():
-                if (
-                    info.metadata.get("workspace_id") == workspace_id
-                    and info.status is LocalRunStatus.RUNNING
-                ):
-                    return True
-        try:
-            from src.server.database.runs import subagent_runs as sr_db
-            from src.server.database.runs import lifecycle as tl_db
-
-            if await tl_db.workspace_has_active_run(workspace_id):
-                return True
-            return await sr_db.count_open_runs_for_workspace(workspace_id) > 0
-        except Exception:
-            logger.warning(
-                f"Workspace activity probe failed for {workspace_id}; "
-                "treating as active",
-                exc_info=True,
-            )
-            return True
-
     async def has_active_tasks_for_computer(
         self, computer_id: str, *, workspace_id: str | None = None
     ) -> bool:
         """Whether any workspace bound to the computer still has work running.
 
-        What gates tearing a machine down, where ``has_active_tasks_for_workspace``
-        would answer for one project on it. ``workspace_id`` is the project the
+        What gates tearing a machine down. ``workspace_id`` is the project the
         caller already has in hand, used only for the cheap in-process
-        pre-check; the durable half spans the whole computer either way. Same
-        fail-closed contract: a probe failure counts as active.
+        pre-check; the durable half spans the whole computer either way:
+        in_progress response rows cover other workers' root turns, in_progress
+        subagent runs cover subagents that outlive every root run. A probe
+        failure counts as active, since a false "idle" is destructive and a
+        false "active" only defers.
         """
         if workspace_id is not None:
             async with self.task_lock:
@@ -741,7 +705,6 @@ class LocalRunExecutor:
             task_info.task.add_done_callback(
                 lambda t, info=task_info: self._drop_finished_task(info, t)
             )
-            task_info.started_at = datetime.now()
 
             self.executions[key] = task_info
             self.runs_started += 1
@@ -753,19 +716,13 @@ class LocalRunExecutor:
                 f"run_id={run_id} (running: {running_count + 1}/{self.max_concurrent})"
             )
 
-            started = task_info
-
         run_handle = (metadata or {}).get("run_handle")
 
         # I2: the guard monitor aborts the run on session loss before it can
         # act on a stale view — same force path as a user stop (cooperative
         # event + inner-task cancel), classified by the guard-lost downgrade.
         # Wired before the first await, so a cancelled caller cannot skip it.
-        if (
-            started is not None
-            and run_handle is not None
-            and run_handle.guard is not None
-        ):
+        if run_handle is not None and run_handle.guard is not None:
 
             def _abort_on_session_loss() -> None:
                 info = self.executions.get(key)
@@ -778,7 +735,7 @@ class LocalRunExecutor:
             run_handle.guard.attach_abort(_abort_on_session_loss)
 
         # A turn this process admits while it drains is left to the next one.
-        if started is not None and restart_drain.draining():
+        if restart_drain.draining():
             await self.signal_cancel(
                 thread_id, run_id, user_initiated=False, restart=True
             )
@@ -818,7 +775,7 @@ class LocalRunExecutor:
             await protected_finalize(
                 _recheck_cancel_intent(), label=f"handoff-{run_id}"
             )
-        return started
+        return task_info
 
     async def _run_workflow(
         self,
@@ -1289,13 +1246,12 @@ class LocalRunExecutor:
     ):
         """Resolve the run's outcome in-band and drive the single finalize CAS.
 
-        Replaces the pre-v4 ``_mark_completed``/``_mark_failed``/
-        ``_mark_cancelled`` trio. Interrupted-vs-completed comes from the
-        streaming handler's durability barrier (the timeout-prone
-        ``aget_state`` probe survives only as a no-handler fallback), and the
-        terminal write is ``RunCoordinator.finalize_run`` — one CAS
-        transaction carrying usage rows with it, so a persist failure can no
-        longer be swallowed into a zombie-ACTIVE turn.
+        Interrupted-vs-completed comes from the streaming handler's durability
+        barrier (the timeout-prone ``aget_state`` probe survives only as a
+        no-handler fallback), and the terminal write is
+        ``RunCoordinator.finalize_run``: one CAS transaction carrying usage
+        rows with it, so a persist failure can no longer be swallowed into a
+        zombie-ACTIVE turn.
         """
         key = (thread_id, run_id)
         async with self.task_lock:
@@ -1397,8 +1353,6 @@ class LocalRunExecutor:
                     "interrupted": LocalRunStatus.INTERRUPTED,
                 }.get(local_status, LocalRunStatus.COMPLETED)
                 task_info.completed_at = datetime.now()
-                if error:
-                    task_info.error = error
         else:
             async def finish(row: Dict[str, Any], *, tail: bool) -> None:
                 if tail:
@@ -1670,27 +1624,15 @@ class LocalRunExecutor:
     async def increment_connection(
         self, thread_id: str, run_id: Optional[str] = None
     ) -> bool:
-        found = False
-        async with self.task_lock:
-            if run_id is not None:
-                task_info = self.executions.get((thread_id, run_id))
-            else:
-                task_info = self._find_latest_for_thread(thread_id)
-            if task_info:
-                task_info.active_connections += 1
-                task_info.last_access_at = datetime.now()
-                run_id = task_info.run_id
-                found = True
-        # Remote bump even without a local entry: watching a foreign
-        # worker's run is exactly the case the counter exists for.
-        if run_id is not None:
-            await stream_writer.bump_remote_consumers(
-                thread_id, run_id, 1, ttl_seconds=self.abandoned_timeout
-            )
-        return found
+        return await self._bump_connections(thread_id, run_id, 1)
 
     async def decrement_connection(
         self, thread_id: str, run_id: Optional[str] = None
+    ) -> bool:
+        return await self._bump_connections(thread_id, run_id, -1)
+
+    async def _bump_connections(
+        self, thread_id: str, run_id: Optional[str], delta: Literal[1, -1]
     ) -> bool:
         found = False
         async with self.task_lock:
@@ -1699,12 +1641,16 @@ class LocalRunExecutor:
             else:
                 task_info = self._find_latest_for_thread(thread_id)
             if task_info:
-                task_info.active_connections = max(0, task_info.active_connections - 1)
+                task_info.active_connections = max(0, task_info.active_connections + delta)
+                if delta > 0:
+                    task_info.last_access_at = datetime.now()
                 run_id = task_info.run_id
                 found = True
+        # Remote bump even without a local entry: watching a foreign
+        # worker's run is exactly the case the counter exists for.
         if run_id is not None:
             await stream_writer.bump_remote_consumers(
-                thread_id, run_id, -1, ttl_seconds=self.abandoned_timeout
+                thread_id, run_id, delta, ttl_seconds=self.abandoned_timeout
             )
         return found
 

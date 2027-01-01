@@ -35,6 +35,7 @@ from src.server.models.mcp_server import McpServerInput
 from src.server.services.computer_manager import ComputerManager
 from src.server.services.computer_usage.causes import computer_cause
 from src.server.services.mcp_config import user_row_to_server_config
+from src.server.services.mcp_probe import vault_ref_names
 from src.server.services.mcp_validation import CheckFailure, Passed
 from src.server.utils.secret_redactor import get_redactor
 
@@ -81,14 +82,6 @@ class _Refused(Exception):
         self.reason = reason
 
 
-def _vault_refs(server: McpServerInput) -> list[str]:
-    """Every vault name the command's env and args refer to, first one first."""
-    names: list[str] = []
-    for value in [*server.env.values(), *server.args]:
-        names.extend(n for n in VAULT_REF_RE.findall(value or "") if n not in names)
-    return names
-
-
 async def check_command_server(
     user_id: str,
     server: McpServerInput,
@@ -107,7 +100,7 @@ async def check_command_server(
     its tools fails as ``command_failed`` with a short reason.
     """
     extra = dict(extra_secrets or {})
-    refs = _vault_refs(server)
+    refs = vault_ref_names([*server.env.values(), *server.args])
     stored_names = [n for n in refs if n not in extra]
     stored = (
         await get_user_secrets_decrypted(user_id, stored_names) if stored_names else {}

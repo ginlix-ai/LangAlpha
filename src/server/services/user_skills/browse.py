@@ -84,7 +84,8 @@ class DiskFolder:
         return (self._root / path).read_bytes()
 
 
-def _as_text(data: bytes) -> str | None:
+def text_or_none(data: bytes) -> str | None:
+    """The file as text; None when it is binary."""
     if b"\x00" in data:
         return None
     try:
@@ -106,7 +107,7 @@ def skill_content_response(
     return {
         "name": name,
         "path": path,
-        "content": _as_text(folder.read(path)) if size <= _SHOWN_BYTES else None,
+        "content": text_or_none(folder.read(path)) if size <= _SHOWN_BYTES else None,
         "size": size,
         "files": [{"path": p, "size": n} for p, n in folder.files.items()],
     }

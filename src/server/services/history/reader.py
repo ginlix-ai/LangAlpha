@@ -78,7 +78,6 @@ class TurnAnchor:
     survives forks of later turns.
     """
 
-    turn_ordinal: int
     input_checkpoint_id: str
     tail_checkpoint_id: str | None
     turn_index: Any | None = None
@@ -163,7 +162,6 @@ def turn_anchors(boundaries: list[Boundary], tip_id: str) -> list[TurnAnchor]:
         metadata = boundary.metadata if boundary.is_input else {}
         anchors.append(
             TurnAnchor(
-                turn_ordinal=i,
                 input_checkpoint_id=boundary.checkpoint_id,
                 tail_checkpoint_id=_tail_of_turn(boundaries, i, tip_id),
                 turn_index=metadata.get("turn_index"),
@@ -294,15 +292,7 @@ class CheckpointHistoryReader:
 
         async def _one(checkpoint_id: str) -> Any:
             async with semaphore:
-                return await self.graph.aget_state(
-                    {
-                        "configurable": {
-                            "thread_id": thread_id,
-                            "checkpoint_ns": f"task:{task_id}",
-                            "checkpoint_id": checkpoint_id,
-                        }
-                    }
-                )
+                return await self.aget_task_state(thread_id, task_id, checkpoint_id)
 
         states = dict(zip(ids, await asyncio.gather(*(_one(c) for c in ids))))
         return [
@@ -329,7 +319,7 @@ class CheckpointHistoryReader:
         checkpoint = await run_tail_id(self._checkpointer, thread_id, run_id)
         if checkpoint is None:
             return None
-        return await self._aget_state_at(thread_id, checkpoint)
+        return await self.aget_state(thread_id, checkpoint)
 
     async def aget_task_history(
         self, thread_id: str, task_id: str, at: str | None = None
@@ -417,30 +407,7 @@ class CheckpointHistoryReader:
     async def aget_tip_interrupts(
         self, thread_id: str, tip_checkpoint_id: str
     ) -> list[dict[str, Any]]:
-        """Pending (unanswered) interrupts at the branch tip."""
-        return await self._extract_interrupts(thread_id, tip_checkpoint_id)
-
-    async def _aget_state_at(self, thread_id: str, checkpoint_id: str):
-        return await self.graph.aget_state(
-            {"configurable": {"thread_id": thread_id, "checkpoint_id": checkpoint_id}}
-        )
-
-    async def _aget_states_at(
-        self, thread_id: str, checkpoint_ids: list[str]
-    ) -> list[Any]:
-        """Materialize several checkpoint states concurrently, order-preserving."""
-        semaphore = asyncio.Semaphore(_STATE_READ_CONCURRENCY)
-
-        async def _one(checkpoint_id: str) -> Any:
-            async with semaphore:
-                return await self._aget_state_at(thread_id, checkpoint_id)
-
-        return list(await asyncio.gather(*(_one(cid) for cid in checkpoint_ids)))
-
-    async def _extract_interrupts(
-        self, thread_id: str, tip_checkpoint_id: str
-    ) -> list[dict[str, Any]]:
-        """Pending interrupts at the branch tip, from raw checkpoint writes.
+        """Pending (unanswered) interrupts at the branch tip, from raw checkpoint writes.
 
         StateSnapshot.tasks can't reconstruct interrupts here — the reader
         graph doesn't contain the real agent node names — but the interrupt
@@ -455,3 +422,15 @@ class CheckpointHistoryReader:
             }
         )
         return interrupt_records(cp_tuple.pending_writes if cp_tuple else None)
+
+    async def _aget_states_at(
+        self, thread_id: str, checkpoint_ids: list[str]
+    ) -> list[Any]:
+        """Materialize several checkpoint states concurrently, order-preserving."""
+        semaphore = asyncio.Semaphore(_STATE_READ_CONCURRENCY)
+
+        async def _one(checkpoint_id: str) -> Any:
+            async with semaphore:
+                return await self.aget_state(thread_id, checkpoint_id)
+
+        return list(await asyncio.gather(*(_one(cid) for cid in checkpoint_ids)))

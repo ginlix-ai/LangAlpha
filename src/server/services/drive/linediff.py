@@ -121,17 +121,11 @@ def unpacked(pairs: list[int]) -> list[int]:
 
 
 def runs_of(pairs: list[int]) -> list[tuple[int, int, int]]:
-    """``(start_line, count, seq)``, 1-based, adjacent runs of one writer joined."""
+    """``(start_line, count, seq)`` of each of ``packed``'s pairs, 1-based."""
     out: list[tuple[int, int, int]] = []
     line = 1
     for i in range(0, len(pairs), 2):
         seq, count = pairs[i], pairs[i + 1]
-        if count <= 0:
-            continue
-        if out and out[-1][2] == seq:
-            start, n, _ = out[-1]
-            out[-1] = (start, n + count, seq)
-        else:
-            out.append((line, count, seq))
+        out.append((line, count, seq))
         line += count
     return out

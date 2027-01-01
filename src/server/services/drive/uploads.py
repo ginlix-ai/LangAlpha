@@ -55,6 +55,7 @@ from src.server.services.store_multipart import (
     PARTS_MISSING,
     UPLOAD_PART_BYTES,
     MultipartUpload,
+    shown_state,
     StoreUnreachable,
     assemble_parts,
     discard_upload,
@@ -130,11 +131,7 @@ def _md5_of(etag: str) -> str | None:
 
 
 async def status(row: dict[str, Any], *, parts: bool = True) -> dict[str, Any]:
-    state = row["state"]
-    if state == "uploading" and row["expires_at"] <= datetime.now(row["expires_at"].tzinfo):
-        # Past its deadline and not swept yet: a sign or a completion already
-        # refuses it as ended, so it is not offered as one to continue.
-        state = "aborted"
+    state = shown_state(row["state"], row["expires_at"])
     out: dict[str, Any] = {
         "upload_id": row["upload_id"],
         "state": state,

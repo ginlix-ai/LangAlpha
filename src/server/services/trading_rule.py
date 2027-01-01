@@ -88,21 +88,6 @@ def trading_rule(resolved: ResolvedMCP | None) -> TradingRule | None:
     )
 
 
-def with_trading_rule(
-    user_profile: dict[str, Any] | None, rule: TradingRule | None
-) -> dict[str, Any] | None:
-    """The profile the agent is built with, naming the rule when there is one;
-    a copy, since the cached profile is shared.
-
-    Named even when the profile read did not answer, since this turn's order
-    tools are stamped from the same plans either way; a profile holding only
-    the rule reads downstream as that unanswered read.
-    """
-    if rule is None:
-        return user_profile
-    return {**(user_profile or {}), **profile_keys(rule)}
-
-
 def profile_keys(rule: TradingRule | None) -> dict[str, Any]:
     """The profile keys that name the rule, in the order the block reads
     them; none without a rule."""

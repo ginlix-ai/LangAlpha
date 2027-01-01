@@ -179,6 +179,8 @@ def auth_unavailable(retry_after: int) -> HTTPException:
     return HTTPException(
         status_code=503,
         detail={
+            # Same wording the quota service uses for its own guard, so the
+            # user reads one sentence whichever side went dark.
             "message": "Service temporarily unavailable. Please try again shortly.",
             "type": "service_unavailable",
             "retry_after": retry_after,
