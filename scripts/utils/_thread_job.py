@@ -71,9 +71,9 @@ async def app_infra(*, redis: bool, agent_config: bool) -> AsyncIterator[None]:
 
         install_agent_runtime()
         if agent_config:
-            from harness.config import ConfigContext, load_from_files
+            from harness.config import load_from_files
 
-            runtime.agent_config = await load_from_files(context=ConfigContext.SDK)
+            runtime.agent_config = await load_from_files()
         yield
 
 

@@ -9,7 +9,6 @@ Covers:
 - Optional sections (agent, subagents, skills)
 - Subagent validation against builtins
 - load_from_files() config search behavior
-- generate_config_template()
 """
 
 from unittest.mock import patch
@@ -17,7 +16,7 @@ from unittest.mock import patch
 import pytest
 
 from harness.config.agent import DEFAULT_USER_SKILLS_DIR
-from harness.config.loaders import generate_config_template, load_from_dict
+from harness.config.loaders import load_from_dict
 
 
 # ---------------------------------------------------------------------------
@@ -484,62 +483,3 @@ class TestLoadFromFiles:
         config = await load_from_files(config_file=config_file, search_paths=False)
         assert config.llm.name == "test-model"
         assert config.config_file_dir == tmp_path
-
-    @pytest.mark.asyncio
-    async def test_auto_generate(self, tmp_path):
-        """auto_generate=True should create template when config not found."""
-        from harness.config.loaders import load_from_files
-
-        with (
-            patch("harness.config.loaders.find_config_file", return_value=None),
-            patch(
-                "harness.config.loaders.get_default_config_dir",
-                return_value=tmp_path,
-            ),
-        ):
-            # auto_generate creates a template, but it has placeholder values
-            # so load_from_dict will likely fail or succeed depending on the template
-            # The test verifies the auto_generate path creates a file
-            try:
-                await load_from_files(auto_generate=True)
-            except (ValueError, KeyError):
-                pass  # Template has placeholder values that may not validate
-
-            # Template file should have been created
-            assert (tmp_path / "agent_config.yaml").exists()
-
-
-# ---------------------------------------------------------------------------
-# generate_config_template
-# ---------------------------------------------------------------------------
-
-
-class TestGenerateConfigTemplate:
-    def test_creates_config_file(self, tmp_path):
-        result = generate_config_template(tmp_path)
-        assert "agent_config.yaml" in result
-        assert result["agent_config.yaml"].exists()
-
-    def test_raises_on_existing_no_overwrite(self, tmp_path):
-        generate_config_template(tmp_path)
-        with pytest.raises(FileExistsError):
-            generate_config_template(tmp_path, overwrite=False)
-
-    def test_overwrites_when_requested(self, tmp_path):
-        generate_config_template(tmp_path)
-        result = generate_config_template(tmp_path, overwrite=True)
-        assert result["agent_config.yaml"].exists()
-
-    def test_template_content_is_valid_yaml(self, tmp_path):
-        import yaml
-
-        result = generate_config_template(tmp_path)
-        content = result["agent_config.yaml"].read_text()
-        data = yaml.safe_load(content)
-        # Template should have required sections
-        assert "llm" in data
-        assert "daytona" in data["sandbox"]
-        assert "provider" not in data["sandbox"]  # detected from the keys
-        assert "mcp" in data
-        assert "logging" in data
-        assert "filesystem" in data

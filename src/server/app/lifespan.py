@@ -527,11 +527,10 @@ async def _lifespan(
 
     # Initialize the agent's configuration and session service
     with _agent_setup():
-        from harness.config import load_from_files, ConfigContext
+        from harness.config import load_from_files
 
         logger.info("Loading agent configuration...")
         runtime.agent_config = await load_from_files(
-            context=ConfigContext.SDK,
             autodetect=config_reading.autodetect,
             in_reach=config_reading.in_reach,
         )

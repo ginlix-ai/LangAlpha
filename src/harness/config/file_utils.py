@@ -15,7 +15,6 @@ from __future__ import annotations
 import logging
 import os
 import re
-from enum import Enum
 from pathlib import Path
 from typing import Any
 
@@ -34,12 +33,6 @@ PREVIOUS_CONFIG_DIR = Path("~/.ptc-agent")
 #: its sign-in in. Defined here rather than in ``harness.core.paths``, which
 #: re-exports it, because importing ``harness.core`` loads the whole sandbox.
 LANGALPHA_CONFIG_DIR: str = "langalpha"
-
-
-class ConfigContext(str, Enum):
-    """Context for configuration loading behavior."""
-
-    SDK = "sdk"  # CWD → git root → ~/.config/langalpha/ → ~/.ptc-agent/
 
 
 # =============================================================================
@@ -189,11 +182,7 @@ def ensure_config_dir() -> Path:
     return config_dir
 
 
-def get_config_search_paths(
-    start_path: Path | None = None,
-    *,
-    context: ConfigContext = ConfigContext.SDK,
-) -> list[Path]:
+def get_config_search_paths(start_path: Path | None = None) -> list[Path]:
     """Get ordered list of config search paths.
 
     Search order: CWD → project root → ~/.config/langalpha/ → ~/.ptc-agent/
@@ -213,8 +202,6 @@ def find_config_file(
     filename: str,
     search_paths: list[Path] | None = None,
     env_var: str | None = None,
-    *,
-    context: ConfigContext = ConfigContext.SDK,
 ) -> Path | None:
     """Find first existing config file in search paths."""
     if env_var:
@@ -226,7 +213,7 @@ def find_config_file(
                 return path
 
     if search_paths is None:
-        search_paths = get_config_search_paths(context=context)
+        search_paths = get_config_search_paths()
 
     for search_path in search_paths:
         candidate = search_path / filename

@@ -1500,14 +1500,7 @@ async def astream_agent_workflow(
         _mark_phase("workflow_start")
         total_ms = (time.time() - start_time) * 1000
         phases = " ".join(f"{k}={v:.0f}ms" for k, v in _phase_times.items())
-        llm_def = config.llm_definition
-        model_tag = (
-            f"{llm_def.provider}/{llm_def.model_id}"
-            if llm_def
-            else config.llm.name
-            if config.llm
-            else "unknown"
-        )
+        model_tag = config.llm.name if config.llm else "unknown"
         logger.info(
             f"[AGENT_TIMING] thread_id={thread_id} model={model_tag} total={total_ms:.0f}ms ({phases})"
         )

@@ -23,7 +23,6 @@ from harness.config.file_utils import (
     AGENT_CONFIG_FILE,
     CONFIG_FILE_ENV,
     clear_config_cache,
-    ConfigContext,
     find_config_file,
     find_project_root,
     get_config_search_paths,
@@ -84,13 +83,12 @@ class TestGetDefaultConfigDir:
 
 
 class TestGetConfigSearchPaths:
-    def test_sdk_context_includes_cwd(self):
-        """SDK context should include CWD in search paths."""
-        paths = get_config_search_paths(None, context=ConfigContext.SDK)
+    def test_includes_cwd(self):
+        paths = get_config_search_paths()
         assert any(str(p) == str(Path.cwd()) for p in paths)
 
-    def test_sdk_context_ends_with_the_config_folder_then_the_earlier_one(self):
-        paths = get_config_search_paths(None, context=ConfigContext.SDK)
+    def test_ends_with_the_config_folder_then_the_earlier_one(self):
+        paths = get_config_search_paths()
         assert paths[-2:] == [get_default_config_dir(), Path("~/.ptc-agent").expanduser()]
 
     @pytest.mark.parametrize(

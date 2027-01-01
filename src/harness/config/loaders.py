@@ -54,10 +54,8 @@ from harness.config.utils import (
 from harness.config.file_utils import (
     AGENT_CONFIG_FILE,
     CONFIG_FILE_ENV,
-    ConfigContext,
     find_config_file,
     get_config_search_paths,
-    get_default_config_dir,
     load_yaml_config,
     refuse_renamed_llm_keys,
 )
@@ -69,8 +67,6 @@ async def _resolve_config_file(
     config_file: Path | None,
     *,
     search_paths: bool,
-    context: ConfigContext,
-    auto_generate: bool = False,
 ) -> tuple[Path, dict[str, Any]]:
     """Find and load agent_config.yaml, returning the path and parsed data.
 
@@ -82,25 +78,14 @@ async def _resolve_config_file(
     if config_file is None:
         if search_paths:
             config_file = await asyncio.to_thread(
-                find_config_file,
-                AGENT_CONFIG_FILE,
-                None,
-                CONFIG_FILE_ENV,
-                context=context,
+                find_config_file, AGENT_CONFIG_FILE, env_var=CONFIG_FILE_ENV
             )
         else:
             config_file = cwd / AGENT_CONFIG_FILE
 
-    # Auto-generate if missing and requested
-    if (config_file is None or not config_file.exists()) and auto_generate:
-        generated = generate_config_template(
-            get_default_config_dir(), include_llms=False
-        )
-        config_file = generated["agent_config.yaml"]
-
     if config_file is None or not config_file.exists():
         searched = (
-            await asyncio.to_thread(get_config_search_paths, None, context=context)
+            await asyncio.to_thread(get_config_search_paths)
             if search_paths
             else [cwd]
         )
@@ -119,15 +104,12 @@ async def load_from_files(
     env_file: Path | None = None,
     *,
     search_paths: bool = True,
-    context: ConfigContext = ConfigContext.SDK,
-    auto_generate: bool = False,
     autodetect: bool = True,
     in_reach: KindsInReach | None = None,
 ) -> AgentConfig:
     """Load AgentConfig from config files (agent_config.yaml, .env).
 
-    Search order depends on context:
-    - SDK: CWD → git root → ~/.config/langalpha/ → ~/.ptc-agent/
+    Search order: CWD → git root → ~/.config/langalpha/ → ~/.ptc-agent/
 
     Environment variable overrides:
     - LANGALPHA_CONFIG_FILE: explicit path to agent_config.yaml
@@ -139,8 +121,6 @@ async def load_from_files(
         config_file: Optional path to agent_config.yaml file
         env_file: Optional path to .env file
         search_paths: If True, search multiple paths for config files
-        context: Loading context (SDK or CLI)
-        auto_generate: If True, generate config at ~/.config/langalpha/ when not found
         autodetect: Fill what the config leaves open (the sandbox provider,
             a search engine without a key) from the keys present
         in_reach: A self-hosted owner's sandbox choice made in the app
@@ -157,8 +137,6 @@ async def load_from_files(
     config_file, config_data = await _resolve_config_file(
         config_file,
         search_paths=search_paths,
-        context=context,
-        auto_generate=auto_generate,
     )
 
     config = load_from_dict(config_data, autodetect=autodetect, in_reach=in_reach)
@@ -181,18 +159,15 @@ async def load_core_from_files(
     env_file: Path | None = None,
     *,
     search_paths: bool = True,
-    context: ConfigContext = ConfigContext.SDK,
 ) -> CoreConfig:
     """Load CoreConfig from config files (agent_config.yaml, .env).
 
-    Search order depends on context:
-    - SDK: CWD → git root → ~/.config/langalpha/ → ~/.ptc-agent/
+    Search order: CWD → git root → ~/.config/langalpha/ → ~/.ptc-agent/
 
     Args:
         config_file: Optional path to agent_config.yaml file
         env_file: Optional path to .env file
         search_paths: If True, search multiple paths for config files
-        context: Loading context (SDK or CLI)
 
     Returns:
         Configured CoreConfig instance
@@ -206,7 +181,6 @@ async def load_core_from_files(
     config_file, config_data = await _resolve_config_file(
         config_file,
         search_paths=search_paths,
-        context=context,
     )
 
     _validate_core_sections(config_data)
@@ -393,122 +367,3 @@ def load_from_dict(
     )
 
     return config
-
-
-# =============================================================================
-# Config Template Generation
-# =============================================================================
-
-
-CONFIG_TEMPLATE = """# Agent configuration
-# Place this file in ~/.config/langalpha/agent_config.yaml or your project root
-
-# LLM Configuration
-# -----------------
-# Model name from src/llms/manifest/models.json
-llm:
-  name: "your-model-name"       # Required: primary model from models.json
-  # background: "your-model"    # Optional: model for background work
-  # compaction: "your-model"    # Optional: model for context compaction
-  # fetch: "your-model"         # Optional: model for web content extraction
-  # fallback:                   # Optional: fallback models when primary fails
-  #   - "fallback-model"
-
-# Sandbox
-# -------
-sandbox:
-  # daytona, daytona_v2, e2b or docker; unset it detects from the keys, SANDBOX_PROVIDER overrides it
-  # provider: "daytona"
-  daytona:
-    base_url: "https://app.daytona.io/api"
-    # api_key: set DAYTONA_API_KEY in environment or .env file
-    python_version: "3.12"
-    auto_stop_interval: 4200  # Daytona's own stop, a backstop for sandbox.idle_stop
-    auto_archive_interval: 604800  # 7 days
-    auto_delete_interval: 7776000  # 90 days
-  # e2b:  # with provider: "e2b"
-  #   # api_key: set E2B_API_KEY in environment or .env file
-  #   auto_stop_interval: 4200  # E2B's own pause, a backstop for sandbox.idle_stop
-  #   max_timeout: 3600  # plan's longest continuous run (86400 on Pro)
-
-# MCP Servers (optional)
-# ----------------------
-mcp:
-  servers: []
-  # Example:
-  # - name: "tavily"
-  #   description: "Web search capabilities"
-  #   command: "npx"
-  #   args: ["-y", "tavily-mcp@latest"]
-  #   env:
-  #     TAVILY_API_KEY: "${TAVILY_API_KEY}"
-
-# Logging
-# -------
-logging:
-  level: "INFO"
-
-# Filesystem
-# ----------
-filesystem:
-  # Filesystem access configuration for first-class filesystem tools
-  # These tools provide direct file and directory operations without code generation
-
-  # Working directory for the sandbox - used as the root for virtual path normalization
-  # Agent sees virtual paths like /work/task/file.txt which map to {working_directory}/work/task/file.txt
-  working_directory: "/home/workspace"
-
-  # allowed_directories and denied_directories are auto-derived from working_directory:
-  #   allowed: [working_directory, "/tmp"]
-  #   denied:  [working_directory/_internal]
-  # Override only if you need custom values.
-
-  enable_path_validation: true
-
-# Agent Settings (optional)
-# -------------------------
-agent:
-  background_auto_wait: false  # true to wait for background tasks before returning to CLI
-
-# Subagents (optional)
-# --------------------
-subagents:
-  enabled:
-    - "general-purpose"
-    # - "research"
-"""
-
-
-def generate_config_template(
-    output_dir: Path,
-    *,
-    include_llms: bool = False,  # Deprecated, kept for backward compatibility
-    overwrite: bool = False,
-) -> dict[str, Path]:
-    """Generate agent_config.yaml template.
-
-    This is useful for CLI 'config init' commands or first-run setup.
-
-    Args:
-        output_dir: Directory to write config files
-        include_llms: Deprecated, no longer used (llms.json replaced by models.json)
-        overwrite: Whether to overwrite existing files
-
-    Returns:
-        Dict mapping filename to path of created file
-
-    Raises:
-        FileExistsError: If file exists and overwrite is False
-    """
-    output_dir.mkdir(parents=True, exist_ok=True)
-    created = {}
-
-    # Write agent_config.yaml
-    config_path = output_dir / AGENT_CONFIG_FILE
-    if config_path.exists() and not overwrite:
-        msg = f"Config file already exists: {config_path}"
-        raise FileExistsError(msg)
-    config_path.write_text(CONFIG_TEMPLATE)
-    created[AGENT_CONFIG_FILE] = config_path
-
-    return created

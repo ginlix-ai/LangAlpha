@@ -1,4 +1,4 @@
-"""Tests for harness.core.sandbox dataclasses, enums, and helper functions.
+"""Tests for harness.core.sandbox dataclasses, errors, and helper functions.
 
 Tests the public data structures and pure utility functions without
 instantiating the full Sandbox (which requires Daytona credentials).
@@ -10,19 +10,14 @@ from pathlib import Path
 
 from harness.core.sandbox import (
     SandboxTransientError,
-    _DaytonaRetryPolicy,
     _hash_dict,
     _resolve_local_path,
     _sha256_file,
 )
 
 
-class TestEnums:
-    """Tests for sandbox enums."""
-
-    def test_daytona_retry_policy_values(self):
-        assert _DaytonaRetryPolicy.SAFE.value == "safe"
-        assert _DaytonaRetryPolicy.UNSAFE.value == "unsafe"
+class TestErrors:
+    """Tests for sandbox errors."""
 
     def test_sandbox_transient_error_is_runtime_error(self):
         err = SandboxTransientError("transport failed")
