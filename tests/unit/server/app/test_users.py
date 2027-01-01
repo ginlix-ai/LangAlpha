@@ -2535,3 +2535,22 @@ async def test_users_me_reports_when_the_account_was_created(client):
 
     assert resp.status_code == 200
     assert resp.json()["user"]["created_at"] == "2026-10-01T12:00:00Z"
+
+
+@pytest.mark.asyncio
+async def test_an_avatar_past_the_storage_cap_is_refused_unread(client):
+    from starlette.datastructures import UploadFile
+
+    cap = 10 * 1024 * 1024
+    with (
+        patch(f"{DB}.db_get_user", AsyncMock(return_value=_user())),
+        patch(f"{DB}.upload_bytes") as stored,
+        patch.object(UploadFile, "read", AsyncMock()) as read,
+    ):
+        answer = await client.post(
+            "/api/v1/users/me/avatar", files={"file": ("me.png", bytes(cap + 1), "image/png")}
+        )
+
+    assert answer.status_code == 413
+    read.assert_not_awaited()
+    stored.assert_not_called()
