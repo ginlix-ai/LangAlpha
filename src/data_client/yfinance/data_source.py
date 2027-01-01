@@ -20,7 +20,6 @@ import numpy as np
 
 from src.data_client.base import IntervalNotSupported
 from src.data_client.normalize import (
-    build_series,
     change_from,
     declared_venue,
     minor_unit_places,
@@ -28,7 +27,7 @@ from src.data_client.normalize import (
     scale_snapshot_prices,
     symbol_timezone,
 )
-from market_protocol import InstrumentRef, Series, to_canonical, to_major_units
+from market_protocol import InstrumentRef, to_canonical, to_major_units
 from market_protocol.calendars import get_calendar, session_bounds
 from market_protocol.enums import AssetClass, MarketPhase
 from market_protocol.symbology import ALWAYS_24_7, FUTURES_MIC, WEEKDAYS_24_5
@@ -55,13 +54,6 @@ async def _on_quote_pool(fn: Callable[..., Any], *args: Any) -> Any:
     context = contextvars.copy_context()
     return await asyncio.get_running_loop().run_in_executor(_quote_pool, context.run, fn, *args)
 
-
-def normalize_series(rows: list[dict], *, ref: InstrumentRef, schema: str) -> Series:
-    """Normalize yfinance bars (epoch-ms ``time`` already UTC-correct) to a Series."""
-    return build_series(
-        rows, ref=ref, schema=schema, publisher="yfinance",
-        ts_of=lambda row: int(row["time"]) if row.get("time") else 0,
-    )
 
 # Map data_client interval names → yfinance interval strings.
 # None means unsupported — raises ValueError so the chain can skip this source.

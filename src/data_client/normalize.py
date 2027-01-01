@@ -4,12 +4,11 @@ Single source of truth for converting the canonical
 ``{time, open, high, low, close, volume}`` shape to display format with
 exchange-local timestamps.
 
-Also holds the legacy-path minor-unit scale helpers: providers that quote a
-venue in a currency's minor unit (XLON equities quote GBX/pence) shift
-price-like fields by ``minor_unit_places`` on the legacy bar/snapshot path so
-the wire values are major units. The protocol path applies the same rule
-independently inside each provider's ``normalize_series`` — the two never
-chain, so conversion happens exactly once per path.
+Also holds the minor-unit scale helpers: providers that quote a venue in a
+currency's minor unit (XLON equities quote GBX/pence) shift price-like fields
+by ``minor_unit_places`` so the wire values are major units. The protocol's
+``build_series`` shifts its rows by the same rule, so it must never be handed
+bars that came through these helpers.
 """
 
 from __future__ import annotations
@@ -25,12 +24,10 @@ from zoneinfo import ZoneInfo
 
 from market_protocol import (
     InstrumentRef,
-    Series,
     market_home,
     to_canonical,
     to_major_units,
 )
-from market_protocol import build_series as _build_series
 from market_protocol.calendars import get_calendar
 from market_protocol.enums import AssetClass, FeedScope, PriceTreatment, Tier
 from market_protocol.futures import FUTURES_HOURS
@@ -566,28 +563,8 @@ def ref_for_key(instrument_key: str | None) -> InstrumentRef | None:
         return None
 
 
-def build_series(
-    rows: list[dict[str, Any]],
-    *,
-    ref: InstrumentRef,
-    schema: str,
-    publisher: str,
-    ts_of: Callable[[dict[str, Any]], int],
-) -> Series:
-    """Canonical raw-rows to a protocol :class:`Series`, lineage from :func:`series_lineage`.
-
-    The builder itself is the protocol's; this layer only knows which lineage
-    each langalpha publisher declares.
-    """
-    treatment, tier = series_lineage(publisher, ref)
-    return _build_series(
-        rows, ref=ref, schema=schema, publisher=publisher,
-        price_treatment=treatment, tier=tier, ts_of=ts_of,
-    )
-
-
 def minor_unit_places(symbol: str) -> int:
-    """Legacy-path decimal places to *symbol*'s major unit: 2 when quoted in GBX (pence).
+    """Decimal places to *symbol*'s major unit: 2 when quoted in GBX (pence).
 
     Resolved once per fetch from the canonical instrument's ``display_unit``
     (XLON equities quote in pence). Falls back to 0 for anything unresolvable.

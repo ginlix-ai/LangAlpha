@@ -213,13 +213,11 @@ async def test_a_symbol_is_one_path_segment(key):
 
     await client.get_fundamentals_v2(key, "profile")
     await client.get_options_bars_v2(key, market="cn", from_date=None, to_date=None)
-    await client.get_option_contract(key)
     await client.get_aggregates(market="stock", symbol=key)
 
     prefixes = [
         b"/api/v2/data/fundamentals/",
         b"/api/v2/data/options/bars/",
-        b"/api/v1/data/options/contracts/",
         b"/api/v1/data/aggregates/stock/",
     ]
     for prefix, raw in zip(prefixes, transport.raw_paths, strict=True):

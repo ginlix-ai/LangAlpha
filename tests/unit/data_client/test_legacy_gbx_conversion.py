@@ -1,32 +1,28 @@
-"""Legacy-path GBX (pence) → major-unit conversion for fmp and yfinance.
+"""GBX (pence) → major-unit conversion for fmp and yfinance.
 
-The legacy bar/snapshot interface (get_intraday / get_daily / get_snapshots)
-scales price-like fields by 0.01 for XLON (GBX-quoted) symbols and leaves US
-symbols untouched; change_percent and volume never scale. The protocol path
-(normalize_series) applies the same rule independently from its own raw rows —
-these tests pin single-conversion per path and that the two never double up.
+The bar and snapshot reads (get_intraday / get_daily / get_snapshots) scale
+price-like fields by 0.01 for XLON (GBX-quoted) symbols and leave US symbols
+untouched; change_percent and volume never scale.
 """
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
 from unittest.mock import AsyncMock, MagicMock, patch
 from zoneinfo import ZoneInfo
 
 import pytest
 
 from src.data_client.fmp.data_source import FMPDataSource
-from src.data_client.fmp.data_source import normalize_series as fmp_normalize_series
 from src.data_client.fmp.financial_source import FMPFinancialSource
 from src.data_client.instrument_clock import clock_for
 from src.data_client.normalize import minor_unit_places, scale_quote_prices, series_lineage
-from src.data_client.yfinance.data_source import YFinanceDataSource, _normalize_bar
-from src.data_client.yfinance.data_source import normalize_series as yf_normalize_series
+from src.data_client.yfinance.data_source import YFinanceDataSource
 from src.data_client.yfinance.financial_source import _get_analyst_price_targets as yf_targets
 from src.data_client.yfinance.financial_source import _get_key_metrics as yf_key_metrics
 from src.data_client.yfinance.financial_source import _get_profile as yf_profile
 from src.data_client.yfinance.financial_source import _get_realtime_quote as yf_realtime_quote
 from market_protocol import PriceTreatment, Tier, to_canonical
+from market_protocol.series import served_display_decimals
 
 LSE = "VOD.L"   # XLON — quotes GBX (pence)
 US = "AAPL"     # XNAS — quotes USD (major units)
@@ -74,7 +70,7 @@ def _fmp_quote(symbol, **over):
     return q
 
 
-# --- FMP legacy path --------------------------------------------------------
+# --- FMP --------------------------------------------------------------------
 
 @pytest.mark.asyncio
 async def test_fmp_intraday_lse_scaled_to_major_units():
@@ -163,7 +159,7 @@ def _yf_snapshot(sym, **over):
     return snap
 
 
-# --- yfinance legacy path ---------------------------------------------------
+# --- yfinance ---------------------------------------------------------------
 
 @pytest.mark.asyncio
 async def test_yfinance_intraday_lse_scaled_to_major_units():
@@ -408,7 +404,7 @@ def test_yfinance_realtime_quote_prices_a_missing_market_cap_in_pounds():
         row = yf_realtime_quote(LSE)[0]
     assert row["marketCap"] == pytest.approx(1172.0)
 
-# --- scale resolution + no double-conversion --------------------------------
+# --- scale resolution --------------------------------------------------------
 
 def test_minor_unit_places_resolution():
     assert minor_unit_places(LSE) == 2
@@ -416,44 +412,14 @@ def test_minor_unit_places_resolution():
     assert minor_unit_places("0700.HK") == 0  # HKD listing, not pence
 
 
-def test_no_double_conversion_fmp():
-    """FMP protocol and legacy paths each convert the same raw pence row exactly
-    once — to the same major-unit magnitude, never twice (0.00985) nor un-
-    converted (98.5)."""
-    ref = to_canonical(LSE)
-    raw = _fmp_bar()
-    protocol = fmp_normalize_series([raw], ref=ref, schema="ohlcv-1d").records[0]
-    legacy = FMPDataSource._normalize(raw, _LONDON, minor_unit_places(LSE))
-    assert protocol.close == pytest.approx(0.985)
-    assert legacy["close"] == pytest.approx(0.985)
-    assert 0.1 < legacy["close"] < 10
-
-
-def test_no_double_conversion_yfinance():
-    """normalize_series consumes RAW (pence) rows and scales once; feeding it the
-    already-scaled legacy bar would double-scale — proving the two paths must
-    stay independent (normalize_series has no legacy-fed caller in src/)."""
-    ref = to_canonical(LSE)
-    raw_row = {"time": 1_705_320_000_000, "open": 98.0, "high": 99.0,
-               "low": 97.0, "close": 98.5, "volume": 1000}
-    protocol = yf_normalize_series([raw_row], ref=ref, schema="ohlcv-1d").records[0]
-    assert protocol.close == pytest.approx(0.985)  # ×0.01, applied once
-
-    idx = datetime(2024, 1, 15, 12, tzinfo=timezone.utc)
-    legacy_bar = _normalize_bar(
-        idx, {"Open": 98.0, "High": 99.0, "Low": 97.0, "Close": 98.5, "Volume": 1000},
-        minor_unit_places(LSE),
-    )
-    assert legacy_bar["close"] == pytest.approx(0.985)
-    doubled = yf_normalize_series([legacy_bar], ref=ref, schema="ohlcv-1d").records[0]
-    assert doubled.close == pytest.approx(0.00985)  # why the paths must not chain
-
-
-def test_a_commodity_chart_is_in_dollars_unadjusted_and_on_its_own_day():
+@pytest.mark.asyncio
+async def test_a_commodity_chart_is_in_dollars_unadjusted_and_on_its_own_day():
     ref = to_canonical("ZCUSX")
     row = {"date": "2026-12-15", "open": 445.75, "high": 445.75, "low": 445.75, "close": 445.75, "volume": 7}
-    series = fmp_normalize_series([row], ref=ref, schema="ohlcv-1d")
-    assert (series.records[0].close, series.header.price_currency, series.header.display_decimals) == (4.4575, "USD", 4)
-    assert clock_for("ZCUSX").trading_date_of(series.records[0].ts_event) == "2026-12-15"
+    fake = _FakeFMPClient(daily=[row])
+    with patch("src.data_client.fmp.data_source.FMPClient", return_value=fake):
+        bar, = await FMPDataSource().get_daily("ZCUSX")
+    assert (bar["close"], ref.price_currency, served_display_decimals(ref)) == (4.4575, "USD", 4)
+    assert clock_for("ZCUSX").trading_date_of(bar["time"]) == "2026-12-15"
     # FMP's futures run from seconds to ten minutes behind, so no fixed delay is declared.
     assert series_lineage("fmp", ref) == (PriceTreatment.RAW, Tier.REALTIME)

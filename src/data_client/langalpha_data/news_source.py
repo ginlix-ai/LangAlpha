@@ -18,6 +18,8 @@ _FANOUT_CONCURRENCY = 8
 def _normalize_article(raw: dict[str, Any]) -> dict[str, Any]:
     """Map LangAlpha Data article schema → common NewsArticle dict."""
     publisher = raw.get("publisher") or {}
+    if not isinstance(publisher, dict):
+        publisher = {"name": str(publisher)}
     return {
         "id": str(raw.get("id", "")),
         "title": raw.get("title", ""),
@@ -27,18 +29,10 @@ def _normalize_article(raw: dict[str, Any]) -> dict[str, Any]:
         "article_url": raw.get("article_url", ""),
         "image_url": raw.get("image_url"),
         "source": {
-            "name": publisher.get("name", "")
-            if isinstance(publisher, dict)
-            else str(publisher),
-            "logo_url": publisher.get("logo_url")
-            if isinstance(publisher, dict)
-            else None,
-            "homepage_url": publisher.get("homepage_url")
-            if isinstance(publisher, dict)
-            else None,
-            "favicon_url": publisher.get("favicon_url")
-            if isinstance(publisher, dict)
-            else None,
+            "name": publisher.get("name", ""),
+            "logo_url": publisher.get("logo_url"),
+            "homepage_url": publisher.get("homepage_url"),
+            "favicon_url": publisher.get("favicon_url"),
         },
         "tickers": raw.get("tickers") or [],
         "keywords": raw.get("keywords") or [],

@@ -261,7 +261,3 @@ class MarketIntelSource(Protocol):
         self, direction: str = "gainers", user_id: str | None = None
     ) -> list[MoverRow]: ...
     async def close(self) -> None: ...
-
-
-# Backward-compatible alias
-PriceDataProvider = MarketDataSource
