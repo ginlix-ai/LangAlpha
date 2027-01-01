@@ -13,6 +13,10 @@ patchedDependencies:
   # check in retime.mjs that kept a transform on the old start time. Drop it once
   # a release starts animations from their first painted frame.
   motion-dom@15.0.3: patches/motion-dom@15.0.3.patch
+  # Cutting a highlighted file into lines spliced into the list it was walking,
+  # so its time grew with the square of the file's length. Same lines, without
+  # the splice. Drop it once a release does the same.
+  react-syntax-highlighter@16.1.2: patches/react-syntax-highlighter@16.1.2.patch
 
 allowBuilds:
   core-js: false

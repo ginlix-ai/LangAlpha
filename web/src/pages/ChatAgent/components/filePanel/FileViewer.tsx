@@ -255,7 +255,8 @@ export function FileViewer(props: FileViewerProps): React.ReactElement {
           onAnchorLink={props.onAnchorLink}
         />
       ) : (viewer === 'code' || viewer === 'html') && body?.content != null ? (
-        <CodeFile content={body.content} language={EXT_TO_LANG[ext] || 'text'} lineRange={lineRange} comments={comments} />
+        // Another file is drawn in steps again, not all at once as an edit is.
+        <CodeFile key={path} content={body.content} language={EXT_TO_LANG[ext] || 'text'} lineRange={lineRange} comments={comments} />
       ) : (
         <p className="text-sm" style={{ color: 'var(--color-text-tertiary)' }}>{t('filePanel:emptyFile')}</p>
       )}

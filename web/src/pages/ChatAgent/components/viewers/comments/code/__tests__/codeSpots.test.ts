@@ -46,3 +46,63 @@ describe('codeSpots finds selected words again', () => {
     expect(lineOfFound(spots.find({ kind: 'text', quote: 'renamed', lines: '1' }))).toBe('1');
   });
 });
+
+describe('codeSpots across the blocks a long file is drawn in', () => {
+  /** The same lines, `size` to a block. */
+  function inBlocks(lines: string[], size: number): HTMLElement {
+    const root = drawn(lines);
+    const all = [...root.children];
+    for (let at = 0; at < all.length; at += size) {
+      const block = document.createElement('span');
+      block.append(...all.slice(at, at + size));
+      root.appendChild(block);
+    }
+    return root;
+  }
+  const CODE = ['def total():', '    a = 1', '    b = 2', '    return a + b'];
+
+  it('names a line by a scope that opens in an earlier block', () => {
+    const root = inBlocks(CODE, 1);
+    expect(codeSpots(root).spots!.labelOf!(root.querySelector('[data-line="4"]')!)).toBe('def total():');
+  });
+
+  it('ends words that stop at the start of a block on the line above', () => {
+    const root = inBlocks(CODE, 2);
+    const range = document.createRange();
+    range.setStart(root.querySelector('[data-line="2"]')!, 1);
+    range.setEnd(root.querySelector('[data-line="3"]')!, 1);
+    expect(codeSpots(root).words!(range)).toMatchObject({ quote: 'a = 1', lines: '2' });
+  });
+
+  it('starts words picked up at the end of a block on the line below', () => {
+    const root = inBlocks(CODE, 2);
+    const range = document.createRange();
+    const line = root.querySelector('[data-line="2"]')!;
+    range.setStart(line, line.childNodes.length);
+    range.setEnd(root.querySelector('[data-line="4"]')!, 2);
+    expect(codeSpots(root).words!(range)).toMatchObject({ lines: '3-4' });
+    range.setEnd(root.querySelector('[data-line="3"]')!, 2);
+    expect(codeSpots(root).words!(range)).toMatchObject({ lines: '3' });
+  });
+
+  it('takes an end at the edge of a block to the line on the far side of it', () => {
+    const root = inBlocks(CODE, 2);
+    const [first, second] = root.children;
+    const range = document.createRange();
+    range.setStart(root.querySelector('[data-line="1"]')!, 1);
+    range.setEnd(second, 0);
+    expect(codeSpots(root).words!(range)).toMatchObject({ lines: '1-2' });
+    range.setEnd(root.querySelector('[data-line="4"]')!, 2);
+    range.setStart(first, 2);
+    expect(codeSpots(root).words!(range)).toMatchObject({ lines: '3-4' });
+  });
+
+  it('reads a selection that ends between blocks, or takes the whole file', () => {
+    const root = inBlocks(CODE, 2);
+    const range = document.createRange();
+    range.selectNodeContents(root);
+    expect(codeSpots(root).words!(range)).toMatchObject({ lines: '1-4' });
+    range.setEnd(root, 1);
+    expect(codeSpots(root).words!(range)).toMatchObject({ lines: '1-2' });
+  });
+});
