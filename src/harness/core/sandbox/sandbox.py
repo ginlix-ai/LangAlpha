@@ -1373,9 +1373,6 @@ class Sandbox:
     async def _write_unified_manifest(self, manifest: dict[str, Any]) -> None:
         return await _assets._write_unified_manifest(self, manifest)
 
-    async def _cleanup_legacy_manifests(self) -> None:
-        return await _assets._cleanup_legacy_manifests(self)
-
     async def _upload_mcp_server_files_impl(self) -> set[str]:
         return await _assets._upload_mcp_server_files_impl(self)
 

@@ -460,26 +460,6 @@ async def _write_unified_manifest(
     )
 
 
-async def _cleanup_legacy_manifests(sandbox: "Sandbox") -> None:
-    """Remove old per-module manifest files after migration to unified manifest."""
-    layout = SandboxLayout(sandbox._work_dir)
-    legacy_paths = [
-        layout.mcp_manifest,
-        # Pre-v2 layout: skills lived at the root before .agents/ existed.
-        f"{layout.root}/skills/.skills_manifest.json",
-        layout.skills_manifest,
-    ]
-    assert sandbox.runtime is not None
-    try:
-        rm_cmd = "rm -f " + " ".join(shlex.quote(p) for p in legacy_paths)
-        await sandbox._exec_call(
-            rm_cmd,
-            retry_policy=RetryPolicy.SAFE,
-        )
-    except Exception:
-        pass  # Best-effort cleanup
-
-
 def _mcp_server_sources(sandbox: "Sandbox") -> dict[str, Path]:
     """Use the same flat set of trusted entry points for hashing and shipping."""
     config_dir = getattr(sandbox.config, "config_file_dir", None)
@@ -969,11 +949,7 @@ async def sync_sandbox_assets(
         # as done: the next sync retries it.
         skill_delivery.stamp_undelivered(local_manifest, skill_collisions)
 
-        # Steps 5+6: independent — parallelize
-        await asyncio.gather(
-            sandbox._write_unified_manifest(local_manifest),
-            sandbox._cleanup_legacy_manifests(),
-        )
+        await sandbox._write_unified_manifest(local_manifest)
         _mark_sync("finalize")
         if ledger_error:
             # The skills are delivered. Leave the workspace sync owed so

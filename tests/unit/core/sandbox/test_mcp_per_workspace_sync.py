@@ -549,7 +549,6 @@ class TestWarmSandboxOAuthBinding:
         sandbox._install_tool_modules = AsyncMock(side_effect=installing)
         sandbox._start_internal_mcp_servers = AsyncMock()
         sandbox._write_unified_manifest = AsyncMock()
-        sandbox._cleanup_legacy_manifests = AsyncMock()
         sandbox._upload_mcp_server_files_impl = AsyncMock()
         sandbox._upload_internal_packages = AsyncMock()
 
@@ -743,7 +742,6 @@ class TestInternalPackagesUpload:
         sandbox._install_tool_modules = AsyncMock()
         sandbox._start_internal_mcp_servers = AsyncMock()
         sandbox._write_unified_manifest = AsyncMock()
-        sandbox._cleanup_legacy_manifests = AsyncMock()
         with (
             patch("harness.core.sandbox.assets.run_layout_migrations", AsyncMock()),
             pytest.raises(RuntimeError, match="upload refused"),
@@ -803,7 +801,6 @@ class TestWorkspaceOverlayGate:
         sandbox._install_tool_modules = AsyncMock()
         sandbox._start_internal_mcp_servers = AsyncMock()
         sandbox._write_unified_manifest = AsyncMock()
-        sandbox._cleanup_legacy_manifests = AsyncMock()
         sandbox._upload_mcp_server_files_impl = AsyncMock(return_value=set())
         sandbox._upload_internal_packages = AsyncMock(
             return_value=kwargs.pop("packages_replaced", False)

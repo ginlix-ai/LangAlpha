@@ -999,7 +999,6 @@ async def test_full_sync_recovers_legacy_inventory_after_manifest_write(
     machine._compute_sandbox_manifest = compute
     machine._upload_internal_packages = upload
     machine._start_internal_mcp_servers = AsyncMock()
-    machine._cleanup_legacy_manifests = AsyncMock()
     machine._write_unified_manifest = assets._write_unified_manifest.__get__(machine)
     monkeypatch.setattr(
         assets, "run_layout_migrations", AsyncMock(return_value=assets.CURRENT_LAYOUT_VERSION)

@@ -145,11 +145,9 @@ class SandboxLayout:
     UNION_LOCK_FILE: ClassVar[str] = "_internal/tools/.union.lock"
 
     MCP_SERVERS_DIR: ClassVar[str] = "mcp_servers"
-    MCP_MANIFEST_FILE: ClassVar[str] = "mcp_servers/.mcp_manifest.json"
 
     AGENTS_DIR: ClassVar[str] = ".agents"
     SKILLS_DIR: ClassVar[str] = ".agents/skills"
-    SKILLS_MANIFEST_FILE: ClassVar[str] = ".agents/skills/.skills_manifest.json"
     USER_DIR: ClassVar[str] = ".agents/user"
     MEMORY_USER_DIR: ClassVar[str] = ".agents/user/memory"
     USER_PROFILE_DIR: ClassVar[str] = ".agents/user/profile"
@@ -261,20 +259,12 @@ class SandboxLayout:
         return self.join(self.MCP_SERVERS_DIR)
 
     @property
-    def mcp_manifest(self) -> str:
-        return self.join(self.MCP_MANIFEST_FILE)
-
-    @property
     def agents(self) -> str:
         return self.join(self.AGENTS_DIR)
 
     @property
     def skills(self) -> str:
         return self.join(self.SKILLS_DIR)
-
-    @property
-    def skills_manifest(self) -> str:
-        return self.join(self.SKILLS_MANIFEST_FILE)
 
     @property
     def user(self) -> str:

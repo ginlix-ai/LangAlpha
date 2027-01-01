@@ -58,7 +58,6 @@ def _make_sandbox(order: list[str]):
     )
     sandbox._start_internal_mcp_servers = AsyncMock()
     sandbox._write_unified_manifest = AsyncMock()
-    sandbox._cleanup_legacy_manifests = AsyncMock()
     sandbox._upload_mcp_server_files_impl = AsyncMock()
     sandbox._upload_internal_packages = AsyncMock()
     sandbox._download_skills_lock = AsyncMock(return_value=None)
