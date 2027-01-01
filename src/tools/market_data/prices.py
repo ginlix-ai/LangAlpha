@@ -1,7 +1,7 @@
 # pyright: ignore
 """Daily OHLCV price history: fetch_daily_prices and its table/summary formatting."""
 
-from typing import Optional, Dict, Any, List, Tuple
+from typing import Optional, Dict, Any, Iterable, List, Tuple
 from datetime import datetime, timedelta, timezone
 import contextlib
 import logging
@@ -134,6 +134,15 @@ def _format_price_data_as_table(
     lines.append(f"**Total Volume:** {total_vol_str}")
 
     return "\n".join(lines)
+
+
+def chart_bars(bars: Iterable[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """The artifact's chart series from *bars*, oldest first; a bar with no date is left out."""
+    return [
+        {key: b.get(key) for key in ("date", "open", "high", "low", "close", "volume")}
+        for b in bars
+        if b.get("date")
+    ]
 
 
 def _calculate_price_statistics(data: List[Dict[str, Any]]) -> Dict[str, Any]:
@@ -494,29 +503,19 @@ async def fetch_daily_prices(
             raw_bars = daily[0]
             results = _normalize_market_bars(raw_bars, symbol)
         else:
-            if limit:
-                end = datetime.now().date()
-                # ~252 trading days a year plus a 50% weekend buffer; the flat two
-                # weeks keep a small limit clear of a closure like Golden Week.
-                days_back = int(limit * 1.5) + 14
-                start = end - timedelta(days=days_back)
+            end = datetime.now().date()
+            # ~252 trading days a year plus a 50% weekend buffer; the flat two
+            # weeks keep a small limit clear of a closure like Golden Week.
+            days_back = int(limit * 1.5) + 14
+            start = end - timedelta(days=days_back)
 
-                daily = await provider.get_daily_with_source(
-                    symbol, from_date=start.isoformat(), to_date=end.isoformat(),
-                    is_index=is_index, user_id=user_id,
-                )
-                raw_bars = daily[0]
-                results = _normalize_market_bars(raw_bars, symbol)
-
-                # Apply limit after fetching (results are newest-first)
-                if results and len(results) > limit:
-                    results = results[:limit]
-            else:
-                daily = await provider.get_daily_with_source(
-                    symbol, is_index=is_index, user_id=user_id
-                )
-                raw_bars = daily[0]
-                results = _normalize_market_bars(raw_bars, symbol)
+            daily = await provider.get_daily_with_source(
+                symbol, from_date=start.isoformat(), to_date=end.isoformat(),
+                is_index=is_index, user_id=user_id,
+            )
+            raw_bars = daily[0]
+            # Newest first, so this keeps the last ``limit`` days.
+            results = _normalize_market_bars(raw_bars, symbol)[:limit]
 
         # Credit who published the series, where a source carries several.
         daily_source = credited_to(daily)
@@ -571,21 +570,7 @@ No price data available for the specified period."""
 """
 
         # Build OHLCV artifact data (sorted oldest first for charting)
-        sorted_for_chart = sorted(
-            results, key=lambda x: x.get("date", ""), reverse=False
-        )
-        ohlcv = [
-            {
-                "date": d.get("date"),
-                "open": d.get("open"),
-                "high": d.get("high"),
-                "low": d.get("low"),
-                "close": d.get("close"),
-                "volume": d.get("volume"),
-            }
-            for d in sorted_for_chart
-            if d.get("date")
-        ]
+        ohlcv = chart_bars(sorted(results, key=lambda x: x.get("date", "")))
 
         stats = _calculate_price_statistics(results)
 
@@ -634,23 +619,7 @@ No price data available for the specified period."""
                     intraday_norm = _normalize_market_bars(
                         intraday_bars, symbol, datetime_format=True
                     )
-                    intraday_sorted = sorted(
-                        intraday_norm,
-                        key=lambda x: x.get("date", ""),
-                        reverse=False,
-                    )
-                    chart_ohlcv = [
-                        {
-                            "date": d.get("date"),
-                            "open": d.get("open"),
-                            "high": d.get("high"),
-                            "low": d.get("low"),
-                            "close": d.get("close"),
-                            "volume": d.get("volume"),
-                        }
-                        for d in intraday_sorted
-                        if d.get("date")
-                    ]
+                    chart_ohlcv = chart_bars(sorted(intraday_norm, key=lambda x: x.get("date", "")))
                     chart_interval = intraday_interval
                     chart_source = intraday_source
                     chart_tier = series_lineage(intraday_source, ref, stated_of(intraday))[1]

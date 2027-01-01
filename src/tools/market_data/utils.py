@@ -44,10 +44,10 @@ def finite_or_none(value) -> Optional[float]:
 
 def format_percentage(value: Optional[float]) -> str:
     """
-    Format decimal as percentage with sign.
+    Format a percentage with its sign.
 
     Args:
-        value: Decimal value (e.g., 0.0523 for 5.23%)
+        value: Value in percent (e.g., 5.23 for 5.23%)
 
     Returns:
         Formatted percentage string (e.g., "+5.23%", "-2.15%")
@@ -58,31 +58,3 @@ def format_percentage(value: Optional[float]) -> str:
         # Non-finite (NaN/Inf) renders as "+nan%" otherwise — treat as missing.
         return f"{value:+.2f}%" if math.isfinite(value) else "N/A"
     return str(value)
-
-
-def get_rating_label(score: int) -> str:
-    """
-    Convert numeric score to letter grade.
-
-    Args:
-        score: Numeric score (typically 0-5)
-
-    Returns:
-        Letter grade (A+, A, A-, B+, B, B-, C, D)
-    """
-    if score >= 4.5:
-        return "A+"
-    elif score >= 4:
-        return "A"
-    elif score >= 3.5:
-        return "A-"
-    elif score >= 3:
-        return "B+"
-    elif score >= 2.5:
-        return "B"
-    elif score >= 2:
-        return "B-"
-    elif score >= 1.5:
-        return "C"
-    else:
-        return "D"
