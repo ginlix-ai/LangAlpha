@@ -79,7 +79,6 @@ def _get_provider_info_map() -> dict[str, dict]:
             "display_name": info.get("display_name", p.title()),
             "access_type": info.get("access_type", "api_key"),
             "brand_key": info.get("parent_provider", p),
-            "env_key": info.get("env_key"),
             "base_url": info.get("base_url"),
         }
     return info_map

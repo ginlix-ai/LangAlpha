@@ -239,10 +239,7 @@ async def get_watchlist_item(
     resolved_id = await _resolve_watchlist_id(watchlist_id, user_id)
     item = await db_get_watchlist_item(item_id, user_id)
 
-    if not item:
-        raise_not_found("Watchlist item")
-
-    if str(item["watchlist_id"]) != resolved_id:
+    if not item or str(item["watchlist_id"]) != resolved_id:
         raise_not_found("Watchlist item")
 
     return WatchlistItemResponse.model_validate(item)

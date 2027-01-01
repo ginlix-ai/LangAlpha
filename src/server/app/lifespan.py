@@ -130,11 +130,11 @@ def load_server_parts() -> tuple[tuple[ServerPart, ...], tuple[ServerPart, ...]]
 async def _close_db_pools() -> None:
     """Close the writer-guard, checkpointer and database pools.
 
-    Shutdown calls it after BTM shutdown; a startup refused after the pools
-    opened calls it too, since their workers keep the process from exiting.
+    Shutdown calls it after the run executor's; a startup refused after the
+    pools opened calls it too, since their workers keep the process from exiting.
     """
-    # 6c. Close the writer-guard pool AFTER BTM shutdown: the final
-    # finalizes run on pinned guard sessions checked out of this pool.
+    # 6c. Close the writer-guard pool AFTER the run executor's shutdown: the
+    # final finalizes run on pinned guard sessions checked out of this pool.
     try:
         from src.server.services.writer_guard import close_writer_pool
 
@@ -142,8 +142,8 @@ async def _close_db_pools() -> None:
     except Exception as e:
         logger.warning(f"Error closing writer-guard pool: {e}")
 
-    # 6d. Close the checkpointer pool AFTER BTM shutdown, for the same reason
-    # as 6b/6c: cancelling a live run flushes its checkpoint on the way out.
+    # 6d. Close the checkpointer pool AFTER the run executor's shutdown, for the
+    # same reason as 6b/6c: cancelling a live run flushes its checkpoint on the way out.
     # Closing first left that flush — and the history projection behind it —
     # retrying against a dead pool and falling back to a slow listing, which
     # dragged graceful shutdown past the deploy's grace period.
@@ -439,26 +439,14 @@ async def _lifespan(
         import re
 
         match = re.search(r"@([^:]+):(\d+)/([^?]+)", conninfo)
-        if match:
-            db_host, db_port, db_name = match.groups()
-            await conv_pool.open()
-            # Validate pool is ready with a simple health check
-            async with conv_pool.connection() as conn:
-                await conn.execute("SELECT 1")
-            logger.info(f"Conversation DB: Connected to {db_host}:{db_port}/{db_name}")
-        else:
-            await conv_pool.open()
-            # Validate pool is ready with a simple health check
-            async with conv_pool.connection() as conn:
-                await conn.execute("SELECT 1")
-            logger.info("Conversation DB: Connected successfully")
+        where = " to {}:{}/{}".format(*match.groups()) if match else ""
+        await conv_pool.open()
+        # Validate pool is ready with a simple health check
+        async with conv_pool.connection() as conn:
+            await conn.execute("SELECT 1")
+        logger.info(f"Conversation DB: Connected{where or ' successfully'}")
     except Exception as e:
-        if match:
-            logger.error(
-                f"Conversation DB: Failed to connect to {db_host}:{db_port}/{db_name} - {e}"
-            )
-        else:
-            logger.error(f"Conversation DB: Failed to connect - {e}")
+        logger.error(f"Conversation DB: Failed to connect{where} - {e}")
         raise
 
     # A database behind this build's base chain, or a pack on disk behind
@@ -1211,9 +1199,9 @@ async def _lifespan(
     except Exception as e:
         logger.warning(f"Error stopping this computer: {e}")
 
-    # 6b. Stop the hook-outbox drainer AFTER BTM shutdown so jobs enqueued by
-    # those final finalizes still execute; anything unclaimed survives
-    # durably for the next startup's reclaim.
+    # 6b. Stop the hook-outbox drainer AFTER the run executor's shutdown so jobs
+    # enqueued by those final finalizes still execute; anything unclaimed
+    # survives durably for the next startup's reclaim.
     try:
         from src.server.services.hook_outbox import HookOutboxDrainer
 
@@ -1239,8 +1227,8 @@ async def _lifespan(
     except Exception as e:
         logger.warning(f"Error draining activity writes: {e}")
 
-    # 6c-7. The writer-guard, checkpointer and database pools, AFTER BTM
-    # shutdown (see _close_db_pools).
+    # 6c-7. The writer-guard, checkpointer and database pools, AFTER the run
+    # executor's shutdown (see _close_db_pools).
     await _close_db_pools()
 
     # 8. Close the Redis pools. All three, unconditionally — the status pubsub

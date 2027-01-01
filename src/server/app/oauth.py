@@ -43,9 +43,6 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1/oauth", tags=["OAuth"])
 
 
-_fail = OAuthRefusal
-
-
 _SAVE_DEADLINE_S = 10
 
 
@@ -69,7 +66,7 @@ async def _save(cache, key: str, raw, user_id: str, provider: str, tokens: Token
             await store_tokens(user_id, provider, tokens, conn=conn)
     except Exception:
         logger.exception(f"[oauth] Saving {provider} tokens failed for user_id={user_id}")
-        raise _fail(500, "save_failed", "The account could not be saved. Start again.", retryable=False)
+        raise OAuthRefusal(500, "save_failed", "The account could not be saved. Start again.", retryable=False)
     await connection_changed(user_id)
     activity.record(
         user_id, Action.MODEL_SIGN_IN_CONNECTED, resource=("model_provider", provider),
@@ -145,7 +142,7 @@ async def _device_initiate(flow: DeviceFlow, user_id: str) -> dict:
     cache = require_cache()
     if not await throttle(f"oauth_device_init:{flow.provider}:{user_id}", _INITIATES_PER_MINUTE, 60):
         # Worded as the provider being busy, which asking again shortly fixes.
-        raise _fail(
+        raise OAuthRefusal(
             429, "upstream_unavailable", "Too many sign-in attempts. Try again in a minute.",
             retryable=True,
         )
@@ -153,13 +150,13 @@ async def _device_initiate(flow: DeviceFlow, user_id: str) -> dict:
         async with asyncio.timeout(_INITIATE_DEADLINE_S):
             device = await flow.request()
     except DeviceFlowUnavailable:
-        raise _fail(
+        raise OAuthRefusal(
             502, "device_flow_unavailable", f"{flow.upstream} is not offering device sign-in right now.",
             retryable=False,
         )
     except Exception as e:
         logger.error(f"[oauth] {flow.provider} device code request failed: {type(e).__name__}")
-        raise _fail(
+        raise OAuthRefusal(
             502, "upstream_unavailable", f"Could not get a sign-in code from {flow.upstream}. Try again.",
             retryable=True,
         )
@@ -193,7 +190,7 @@ async def _device_poll(flow: DeviceFlow, user_id: str) -> dict:
     if acquired is None:
         # Redis failed to answer: without the lock two polls could both spend
         # the approval, so this one waits for the next.
-        raise _fail(
+        raise OAuthRefusal(
             503, "redis_unavailable",
             "Connecting an account is unavailable right now. Try again shortly.",
             retryable=True,
@@ -234,14 +231,14 @@ async def _poll_once(cache, flow: DeviceFlow, user_id: str) -> dict:
         logger.warning(
             f"[oauth] {flow.provider} device poll unavailable for user_id={user_id}: {type(e).__name__} {e}"
         )
-        raise _fail(
+        raise OAuthRefusal(
             502, "upstream_unavailable", f"{flow.upstream} could not be reached. Still waiting.",
             retryable=True,
         )
     except DevicePollFailed as e:
         logger.error(f"[oauth] {flow.provider} device poll refused for user_id={user_id}: {e}")
         await cache.claim(key, raw)
-        raise _fail(
+        raise OAuthRefusal(
             502, "device_poll_failed", f"{flow.upstream} ended this sign-in. Start again.",
             retryable=False, upstream_code=e.code,
         )
@@ -301,7 +298,7 @@ async def oauth_usage(key: str, user_id: CurrentUserId) -> SubscriptionUsage | N
     try:
         return await subscription_usage(user_id, flow.provider)
     except UsageUnavailable:
-        raise _fail(
+        raise OAuthRefusal(
             502, "usage_unavailable", f"{flow.upstream} did not say how much of the plan is used. Try again shortly.",
             retryable=True,
         )

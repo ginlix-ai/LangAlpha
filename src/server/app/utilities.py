@@ -1,14 +1,5 @@
 """
-Utility endpoints for TTS, podcast, RAG, config, health checks, and WebSocket.
-
-This module handles miscellaneous endpoints:
-- Text-to-speech conversion
-- Podcast generation
-- RAG configuration and resources
-- Server configuration
-- WebSocket chat
-- Health checks
-- Custom metrics
+The health check endpoint.
 """
 
 import logging
@@ -20,7 +11,6 @@ from fastapi.responses import JSONResponse
 from src.utils.refusals import refused
 
 logger = logging.getLogger(__name__)
-INTERNAL_SERVER_ERROR_DETAIL = "Internal Server Error"
 
 # Create router (health checks are unversioned at /health)
 health_router = APIRouter(tags=["Health"])
