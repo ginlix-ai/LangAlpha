@@ -551,18 +551,8 @@ class SSHCreatePlan:
         """
         await check_ssh_capacity(user_id, self.settings)
         await _unshared_root_dir(user_id, self.spec, self.root_dir)
-        if self.spec.tunnel_id is not None:
-            # For the computer this create makes, which has no row yet.
-            renewed = await renew_tunnel(user_id, self.spec.tunnel_id, paired_for=None)
-            if renewed is not True:
-                raise SSHConnectError(
-                    "not_connected",
-                    "That machine's tunnel no longer exists. Run the command on "
-                    "the machine again."
-                    if renewed is None
-                    else "That machine's tunnel is being taken off it. Run the "
-                    "command on the machine again in a minute.",
-                )
+        # For the computer this create makes, which has no row yet.
+        await renew_pairing_tunnel(user_id, self.spec.tunnel_id, computer_id=None)
         if self.spec.take_over is not None:
             if self.spec.tunnel_id is None:
                 await spend_dials(user_id, 1, settings=self.settings)
@@ -595,6 +585,32 @@ class SSHCreatePlan:
             "root_dir": self.root_dir,
             "default_name": self.default_name,
         }
+
+
+async def renew_pairing_tunnel(
+    user_id: str, tunnel_id: Optional[str], *, computer_id: Optional[str]
+) -> None:
+    """Renew the tunnel a create or a reconnect names, before the row names
+    it, so the sweep cannot take it off the machine meanwhile. Renewed for
+    ``computer_id`` (None for one with no row yet), so that computer's removal
+    later still releases the tunnel.
+
+    Raises:
+        SSHConnectError: ``not_connected``, the tunnel is gone or being
+            taken off its machine.
+    """
+    if tunnel_id is None:
+        return
+    renewed = await renew_tunnel(user_id, tunnel_id, paired_for=computer_id)
+    if renewed is not True:
+        raise SSHConnectError(
+            "not_connected",
+            "That machine's tunnel no longer exists. Run the command on the "
+            "machine again."
+            if renewed is None
+            else "That machine's tunnel is being taken off it. Run the command "
+            "on the machine again in a minute.",
+        )
 
 
 async def plan_create(

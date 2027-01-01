@@ -753,7 +753,7 @@ async def test_a_reconnect_of_a_running_machine_repoints_it_only_once_stopped(
         "plan_reconnect",
         AsyncMock(return_value=repair.ReconnectPlan(provider_config={"host": "new"}, tunnel_id=None)),
     )
-    monkeypatch.setattr(manager_repair, "renew_reconnect_tunnel", AsyncMock())
+    monkeypatch.setattr(manager_repair, "renew_pairing_tunnel", AsyncMock())
     seen = []
 
     async def repoint(computer_id, **kwargs):
@@ -940,7 +940,7 @@ async def test_a_reconnect_saves_the_target_then_takes_the_folder_over(
         ),
     )
     renew = AsyncMock()
-    monkeypatch.setattr(manager_repair, "renew_reconnect_tunnel", renew)
+    monkeypatch.setattr(manager_repair, "renew_pairing_tunnel", renew)
     saved = _computer(provider_config=config)
     repoint = AsyncMock(return_value=saved)
     monkeypatch.setattr(manager_repair, "repoint_computer_machine", repoint)
@@ -985,7 +985,7 @@ async def test_a_reconnect_moved_onto_a_taken_folder_forgets_its_restores(
             )
         ),
     )
-    monkeypatch.setattr(manager_repair, "renew_reconnect_tunnel", AsyncMock())
+    monkeypatch.setattr(manager_repair, "renew_pairing_tunnel", AsyncMock())
     saved = _computer(provider_config=config)
     monkeypatch.setattr(
         manager_repair, "repoint_computer_machine", AsyncMock(return_value=saved)
@@ -1010,7 +1010,7 @@ async def test_a_reconnect_answers_the_rows_before_and_after(rows, monkeypatch):
         "plan_reconnect",
         AsyncMock(return_value=repair.ReconnectPlan(provider_config=config, tunnel_id=NEW_TUNNEL)),
     )
-    monkeypatch.setattr(manager_repair, "renew_reconnect_tunnel", AsyncMock())
+    monkeypatch.setattr(manager_repair, "renew_pairing_tunnel", AsyncMock())
     saved = _computer(provider_config=config)
     monkeypatch.setattr(manager_repair, "repoint_computer_machine", AsyncMock(return_value=saved))
     take_back = AsyncMock()
@@ -1034,7 +1034,7 @@ async def test_a_tunnel_gone_since_the_probe_saves_nothing(rows, monkeypatch):
     )
     monkeypatch.setattr(
         manager_repair,
-        "renew_reconnect_tunnel",
+        "renew_pairing_tunnel",
         AsyncMock(side_effect=SSHConnectError("not_connected", "gone")),
     )
     repoint = AsyncMock()
