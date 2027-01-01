@@ -150,7 +150,6 @@ def test_a_send_with_file_comments_is_quoted_by_its_note_else_its_first_comment(
     text = '<file-comments>\n<comment file="a.md">a margin</comment>\n</file-comments>'
     message = own_chat.user_message("steer:j-1", "steer", text, shown=shown)
     assert message.text == words
-    assert "<file-comments" not in message.text
 
 
 # -- numbering what a turn reads ---------------------------------------------------

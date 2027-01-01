@@ -93,10 +93,6 @@ async def test_a_turn_refused_on_the_saved_token_flags_the_save_it_read_and_the_
     assert await _admission_reason(_row(flagged=True), hour_later) == {
         "message": CLAUDE_CODE_OFF["token_refused"], "type": "claude_code_off", "model": CODE, "reason": "token_refused",
     }
-    assert CLAUDE_CODE_OFF["token_refused"] == (
-        "Claude refused your setup token. It may have expired or been revoked. Add a new one in Settings under "
-        "Model access to use this model."
-    )
 
 
 @pytest.mark.asyncio

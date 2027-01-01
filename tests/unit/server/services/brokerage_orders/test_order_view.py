@@ -3,6 +3,7 @@
 
 import pytest
 
+from src.server.services.brokerage_orders import adapter_for
 from src.server.services.brokerage_orders.models import BrokerOrder
 from src.server.services.brokerage_orders.view import order_view
 
@@ -37,7 +38,6 @@ def equity_limit(**over) -> BrokerOrder:
 def test_the_summary_names_side_quantity_symbol_price_and_broker():
     view = order_view(attempt(equity_limit()))
     assert view.summary == "buy 100 NVDA, limit $200.00, at moomoo"
-    assert "NVDA" in view.summary
 
 
 def test_an_order_sized_by_money_says_how_much():
@@ -135,3 +135,9 @@ def test_a_malformed_attempt_gives_none_rather_than_failing_the_line(order_json)
         order_view({"vendor": "moomoo", "mode": "live", "order_json": order_json})
         is None
     )
+
+
+@pytest.mark.parametrize("vendor", ["ibkr", "moomoo", "robinhood", "webull"])
+def test_an_adapter_names_its_own_vendor(vendor):
+    """The notices that tell the agent how an edit shows read the name here."""
+    assert adapter_for(vendor).vendor == vendor

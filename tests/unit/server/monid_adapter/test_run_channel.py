@@ -754,7 +754,6 @@ async def test_failure_after_the_submit_is_unknown_and_logged(
     def broken(*args: Any, **kwargs: Any) -> Any:
         raise RuntimeError("projection bug")
 
-    runner.find = {"reddit.search": CARD}.get
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr("src.server.monid_adapter.runner._settle", broken)
         result = await runner.run("reddit.search", {"query": "NVDA"}, BEARER)

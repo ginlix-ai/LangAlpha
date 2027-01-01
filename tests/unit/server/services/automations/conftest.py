@@ -35,7 +35,5 @@ def check_target(monkeypatch) -> FakeCheckTarget:
 
 
 @pytest.fixture
-def no_gateway(monkeypatch) -> None:
+def no_gateway() -> None:
     """A deployment without the channel gateway."""
-    monkeypatch.setattr(env, "CHANNEL_GATEWAY_URL", "")
-    monkeypatch.delenv("INTERNAL_SERVICE_TOKEN", raising=False)

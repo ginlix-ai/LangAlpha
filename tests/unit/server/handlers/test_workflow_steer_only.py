@@ -75,12 +75,17 @@ async def _drain(gen) -> list[str]:
 
 
 # ---------------------------------------------------------------------------
-# Foreground: steer_only forwarded, steering permitted
+# The entrypoint forwards steer_only; only a foreground turn can steer
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
-async def test_foreground_turn_forwards_steer_only_and_can_steer():
+@pytest.mark.parametrize(
+    "dispatched, can_steer",
+    [(False, True), (True, False)],
+    ids=["foreground_can_steer", "dispatched_cannot"],
+)
+async def test_the_entrypoint_forwards_steer_only_and_can_steer(dispatched, can_steer):
     from src.server.handlers.chat.agent_run import astream_agent_workflow
 
     wm = MagicMock()
@@ -110,59 +115,14 @@ async def test_foreground_turn_forwards_steer_only_and_can_steer():
                 user_id="u-1",
                 route=TurnRoute("ws-1", "analyst", "u-1"),
                 identity=TurnIdentity("u-1", "u-1", "u-1"),
+                dispatched=dispatched,
             )
         )
 
     mock_wos.assert_awaited_once()
     kwargs = mock_wos.await_args.kwargs
     assert kwargs["steer_only"] is True
-    assert kwargs["can_steer"] is True
-
-
-# ---------------------------------------------------------------------------
-# Dispatched: steering disabled
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.asyncio
-async def test_dispatched_turn_forwards_can_steer_false():
-    from src.server.handlers.chat.agent_run import astream_agent_workflow
-
-    wm = MagicMock()
-    wm.has_ready_session = MagicMock(return_value=True)
-
-    with (
-        patch(f"{AGENT_RUN}.runtime") as mock_setup,
-        patch(f"{AGENT_RUN}.LocalRunExecutor") as mock_btm_cls,
-        patch(f"{AGENT_RUN}.WorkspaceManager") as mock_wm_cls,
-        patch(RELEASE, new_callable=AsyncMock),
-        patch(
-            f"{AGENT_RUN}.wait_or_steer",
-            new_callable=AsyncMock,
-            return_value=(False, None),
-        ) as mock_wos,
-    ):
-        mock_setup.agent_config = MagicMock()
-        mock_btm_cls.get_instance.return_value = _make_manager("fresh")
-        mock_wm_cls.get_instance.return_value = wm
-
-        await _drain(
-            astream_agent_workflow(
-                request=_make_request(steer_only=True),
-                thread_id="t-1",
-                run_id="r-1",
-                user_input="hi",
-                user_id="u-1",
-                route=TurnRoute("ws-1", "analyst", "u-1"),
-                identity=TurnIdentity("u-1", "u-1", "u-1"),
-                dispatched=True,
-            )
-        )
-
-    mock_wos.assert_awaited_once()
-    kwargs = mock_wos.await_args.kwargs
-    assert kwargs["steer_only"] is True
-    assert kwargs["can_steer"] is False
+    assert kwargs["can_steer"] is can_steer
 
 
 @pytest.mark.parametrize(

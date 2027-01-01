@@ -54,13 +54,6 @@ CID = "0b9e6a7c-3f0e-4c47-9a53-2f4b1d1c8e21"
 MAC = {"computer_id": CID, "name": "Studio", "kind": "ssh", "status": "running", "user_id": "user-1"}
 
 
-@pytest.fixture(autouse=True)
-def no_stored_task_runs():
-    """No subagent run on the stored token unless a test says otherwise."""
-    with patch(f"{HOSTED}.live_stored_task_runs", AsyncMock(return_value=[])) as runs:
-        yield runs
-
-
 # -- The own computer that runs it (machine.pick_cli_computer) --
 
 
@@ -351,7 +344,7 @@ def still_picked():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("saved", ["stored_token", None])
+@pytest.mark.parametrize("saved", ["stored_token", "saved_token", None])
 @pytest.mark.usefixtures("still_picked")
 async def test_a_turn_admitted_on_an_own_computer_runs_its_cli_there_from_its_root_dialed_once(saved):
     """Its tools stay on the cloud sandbox; only the CLI goes to the machine,
@@ -407,8 +400,10 @@ async def test_an_own_computer_that_drops_after_the_first_dial_ends_the_turn_nam
 @pytest.mark.parametrize(("computer", "name"), [(MAC, "Studio"), (None, CID)])
 @pytest.mark.usefixtures("still_picked")
 async def test_an_own_computer_gone_out_of_reach_since_admission_ends_the_turn_naming_it(computer, name):
+    """One never reached counts as no activity, so the idle sweep may stop it."""
     with (
         patch("src.server.database.computer.get_computer", AsyncMock(return_value=computer)),
+        patch("src.server.database.computer.update_computer_activity", AsyncMock()) as active,
         patch(f"{MACHINES}.machine_of", AsyncMock(side_effect=SandboxTransientError("no route to host"))),
         pytest.raises(ClaudeTurnFailed) as failed,
     ):
@@ -421,7 +416,7 @@ async def test_an_own_computer_gone_out_of_reach_since_admission_ends_the_turn_n
         "message": CLAUDE_CODE_OFF["cli_computer_offline"].format(name=name), "type": "claude_code_off",
         "model": CODE, "reason": "cli_computer_offline", "name": name,
     }
-
+    active.assert_not_awaited()
 
 
 WAKE = "src.server.services.workspace_manager.WorkspaceManager.get_instance"

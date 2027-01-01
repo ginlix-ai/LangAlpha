@@ -374,7 +374,6 @@ def test_only_text_the_other_reader_read_answers_for_this_one(kind, status, retr
 async def test_extractions_on_a_worker_run_two_at_a_time_and_wait_holding_nothing(
     monkeypatch, tmp_path
 ):
-    import asyncio
     import time as clock
     from contextlib import asynccontextmanager
     from types import SimpleNamespace

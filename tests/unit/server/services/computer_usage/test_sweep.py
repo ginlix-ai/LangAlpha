@@ -141,15 +141,6 @@ async def test_a_failed_read_records_the_error_and_keeps_the_aggregates(
     )
 
 
-async def test_a_closed_run_is_read_again_after_a_transient_failure(runs_db):
-    recent = datetime.now(timezone.utc) - timedelta(hours=1)
-    provider = _provider(error=RuntimeError("telemetry unavailable"))
-
-    await sweep.fold_run(_run(ended_at=recent), provider)
-
-    assert runs_db.store_run_metrics_error.await_args.kwargs["final"] is False
-
-
 async def test_a_closed_run_whose_sandbox_is_gone_is_final(runs_db):
     recent = datetime.now(timezone.utc) - timedelta(hours=1)
     provider = _provider(

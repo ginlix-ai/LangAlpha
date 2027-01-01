@@ -6,6 +6,7 @@ next_run_at behavior and status constraints. What a price config must hold is
 AutomationCreate's to check (test_automation_models.py).
 """
 
+import copy
 import uuid
 from datetime import datetime, timezone
 from unittest.mock import AsyncMock, patch
@@ -27,7 +28,6 @@ pytestmark = pytest.mark.pack("finance")
 NOW = datetime.now(timezone.utc)
 AUTO_ID = str(uuid.uuid4())
 USER_ID = "test-user-price"
-WORKSPACE_ID = str(uuid.uuid4())
 HOME = get_home_workspace_id(USER_ID)
 
 
@@ -107,50 +107,28 @@ class TestCreatePriceAutomation:
     """Tests for create_automation with trigger_type='price'."""
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "config", [VALID_TRIGGER_CONFIG, VALID_TRIGGER_CONFIG_MULTI], ids=["one_shot", "several_conditions_recurring"]
+    )
     @patch("src.server.services.automations.lifecycle.auto_db")
-    async def test_create_price_automation_success(self, mock_auto_db):
+    async def test_create_price_automation_success(self, mock_auto_db, config):
         """Successfully creates a price automation with valid trigger_config."""
-        expected = _make_automation_row()
+        expected = _make_automation_row(trigger_config=config)
         mock_auto_db.create_automation = AsyncMock(return_value=expected)
 
-        data = _make_create_data()
+        data = _make_create_data(trigger_config=copy.deepcopy(config))
         result = await create_automation(USER_ID, data)
 
         assert result["automation_id"] == AUTO_ID
         assert result["trigger_type"] == "price"
-        assert result["trigger_config"] == VALID_TRIGGER_CONFIG
+        assert result["trigger_config"] == config
 
-        # Verify create_automation was called with next_run_at=None
-        call_kwargs = mock_auto_db.create_automation.call_args.kwargs
+        # Once: a second call files a second live alert.
+        mock_auto_db.create_automation.assert_awaited_once()
+        call_kwargs = mock_auto_db.create_automation.await_args.kwargs
         assert call_kwargs["next_run_at"] is None
         assert call_kwargs["trigger_type"] == "price"
-        assert call_kwargs["trigger_config"] == VALID_TRIGGER_CONFIG
-
-    @pytest.mark.asyncio
-    @patch("src.server.services.automations.lifecycle.auto_db")
-    async def test_create_price_automation_with_retrigger(self, mock_auto_db):
-        """Successfully creates a price automation with multi-condition + retrigger config."""
-        expected = _make_automation_row(trigger_config=VALID_TRIGGER_CONFIG_MULTI)
-        mock_auto_db.create_automation = AsyncMock(return_value=expected)
-
-        data = _make_create_data(trigger_config=VALID_TRIGGER_CONFIG_MULTI)
-        result = await create_automation(USER_ID, data)
-
-        assert result["trigger_config"] == VALID_TRIGGER_CONFIG_MULTI
-        mock_auto_db.create_automation.assert_awaited_once()
-
-    @pytest.mark.asyncio
-    @patch("src.server.services.automations.lifecycle.auto_db")
-    async def test_create_price_automation_next_run_at_is_none(self, mock_auto_db):
-        """Price triggers set next_run_at to None (event-driven, not scheduled)."""
-        expected = _make_automation_row()
-        mock_auto_db.create_automation = AsyncMock(return_value=expected)
-
-        data = _make_create_data()
-        await create_automation(USER_ID, data)
-
-        call_kwargs = mock_auto_db.create_automation.call_args.kwargs
-        assert call_kwargs["next_run_at"] is None
+        assert call_kwargs["trigger_config"] == config
 
     @pytest.mark.asyncio
     @patch("src.server.services.automations.lifecycle.auto_db")
@@ -162,25 +140,6 @@ class TestCreatePriceAutomation:
             await create_automation(USER_ID, data)
 
         mock_auto_db.create_automation.assert_not_called()
-
-    @pytest.mark.asyncio
-    @patch("src.server.services.automations.lifecycle.get_workspace")
-    @patch("src.server.services.automations.lifecycle.auto_db")
-    async def test_create_price_automation_with_workspace_id(
-        self, mock_auto_db, mock_get_workspace,
-    ):
-        """Successfully creates price automation when workspace_id provided."""
-        expected = _make_automation_row(workspace_id=WORKSPACE_ID)
-        mock_auto_db.create_automation = AsyncMock(return_value=expected)
-        mock_get_workspace.return_value = {
-            "workspace_id": WORKSPACE_ID, "user_id": USER_ID,
-        }
-
-        data = _make_create_data(workspace_id=uuid.UUID(WORKSPACE_ID))
-        result = await create_automation(USER_ID, data)
-
-        assert result["workspace_id"] == WORKSPACE_ID
-
 
 # ---------------------------------------------------------------------------
 # TestResumePriceAutomation

@@ -399,10 +399,7 @@ async def test_a_thread_a_fork_borrows_from_is_held_as_shared_as_it_was_read(the
     assert e.value.code == "changed" and "earlier turns" in e.value.message
 
 
-def _rows(publisher=USER, unpublished=False):
-    """``publications.versions``, which finds no unpublished entry."""
-    if unpublished:
-        return []
+def _rows(publisher=USER):
     return [
         {
             "root_entry_id": "dddddddd-dddd-4ddd-8ddd-dddddddddddd", "seq": 1,
@@ -432,9 +429,7 @@ async def test_an_update_or_unpublish_by_someone_else_is_forbidden(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_an_unpublished_entry_is_not_found(monkeypatch):
-    monkeypatch.setattr(
-        knowledge.publications, "versions", AsyncMock(return_value=_rows(unpublished=True))
-    )
+    monkeypatch.setattr(knowledge.publications, "versions", AsyncMock(return_value=[]))
     with pytest.raises(DriveError) as gone:
         await knowledge.to_change(KB_ALPHA, USER, "dddddddd-dddd-4ddd-8ddd-dddddddddddd", "unpublishes")
     assert gone.value.code == "not_found"

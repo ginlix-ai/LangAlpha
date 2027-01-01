@@ -28,10 +28,6 @@ from src.server.services.forks.start import borrowed_files
 CAP = 1_000_000
 
 
-def _file(path: str, data: bytes) -> tuple[str, bytes]:
-    return path, data
-
-
 def _jsonl(*events: dict) -> bytes:
     return "".join(json.dumps(e) + "\n" for e in events).encode()
 
@@ -53,9 +49,9 @@ def thread_reads(monkeypatch):
         },
         files={
             "t1": [
-                _file("manifest.json", b"{}"),
-                _file("turn-0002.jsonl", _jsonl({"type": "user", "text": "second"})),
-                _file("turn-0001.jsonl", _jsonl({"type": "user", "text": "first"})),
+                ("manifest.json", b"{}"),
+                ("turn-0002.jsonl", _jsonl({"type": "user", "text": "second"})),
+                ("turn-0001.jsonl", _jsonl({"type": "user", "text": "first"})),
             ]
         },
         fingerprint="fp",
@@ -220,12 +216,12 @@ def _forked(reads) -> None:
     reads.ancestors = (_segment("t0", 0, 0, 1),)
     reads.files = {
         "t1": [
-            _file("manifest.json", b"{}"),
-            _file("turn-0002.jsonl", _jsonl({"type": "user", "text": "after the fork"})),
+            ("manifest.json", b"{}"),
+            ("turn-0002.jsonl", _jsonl({"type": "user", "text": "after the fork"})),
         ],
         "t0": [
-            _file("turn-0001.jsonl", _jsonl({"type": "user", "text": "before the fork"})),
-            _file("turn-0002.jsonl", _jsonl({"type": "user", "text": "the source's own later turn"})),
+            ("turn-0001.jsonl", _jsonl({"type": "user", "text": "before the fork"})),
+            ("turn-0002.jsonl", _jsonl({"type": "user", "text": "the source's own later turn"})),
         ],
     }
 
@@ -260,11 +256,11 @@ async def test_a_source_edited_since_the_fork_shows_only_the_turns_it_still_hold
     thread_reads.ancestors = (_segment("t0", 0, 2, 3),)
     thread_reads.states = {"t0": SegmentState("changed", 0)}
     thread_reads.files = {
-        "t1": [_file("turn-0004.jsonl", _jsonl({"type": "user", "text": "after the fork"}))],
+        "t1": [("turn-0004.jsonl", _jsonl({"type": "user", "text": "after the fork"}))],
         "t0": [
-            _file("turn-0001.jsonl", _jsonl({"type": "user", "text": "kept turn"})),
-            _file("turn-0002.jsonl", _jsonl({"type": "user", "text": "edited question"})),
-            _file("turn-0003.jsonl", _jsonl({"type": "assistant", "text": "regenerated answer"})),
+            ("turn-0001.jsonl", _jsonl({"type": "user", "text": "kept turn"})),
+            ("turn-0002.jsonl", _jsonl({"type": "user", "text": "edited question"})),
+            ("turn-0003.jsonl", _jsonl({"type": "assistant", "text": "regenerated answer"})),
         ],
     }
     _, markdown, threads = await thread_page.thread_markdown("t1", "u1", max_bytes=CAP)
@@ -299,10 +295,10 @@ async def test_a_changed_source_whose_files_do_not_number_its_turns_is_left_out(
     thread_reads.ancestors = (_segment("t0", 0, 2, 2),)
     thread_reads.states = {"t0": SegmentState("changed", 0)}
     thread_reads.files = {
-        "t1": [_file("turn-0003.jsonl", _jsonl({"type": "user", "text": "after the fork"}))],
+        "t1": [("turn-0003.jsonl", _jsonl({"type": "user", "text": "after the fork"}))],
         "t0": [
-            _file("turn-0001.jsonl", _jsonl({"type": "user", "text": "kept turn"})),
-            _file("turn-0002.jsonl", _jsonl({"type": "user", "text": "edited question"})),
+            ("turn-0001.jsonl", _jsonl({"type": "user", "text": "kept turn"})),
+            ("turn-0002.jsonl", _jsonl({"type": "user", "text": "edited question"})),
         ],
     }
     _, markdown, threads = await thread_page.thread_markdown("t1", "u1", max_bytes=CAP)
@@ -338,7 +334,7 @@ async def test_a_transcript_heavier_than_the_page_publishes_when_its_page_fits(t
     # Tool output the page leaves out: the files weigh far more than the page.
     result = {"type": "tool_result", "content": "x" * 3_000}
     thread_reads.files["t1"].append(
-        _file("turn-0003.jsonl", _jsonl({"type": "user", "text": "third"}, result))
+        ("turn-0003.jsonl", _jsonl({"type": "user", "text": "third"}, result))
     )
     _, markdown, _ = await thread_page.thread_markdown("t1", "u1", max_bytes=2_000)
     assert "third" in markdown and "x" * 100 not in markdown
@@ -380,7 +376,7 @@ async def test_the_weighed_transcript_is_held_in_the_workers_budget_while_it_is_
 @pytest.mark.asyncio
 async def test_a_page_past_the_cap_is_refused_once_rendered(thread_reads):
     thread_reads.files["t1"].append(
-        _file("turn-0003.jsonl", _jsonl({"type": "user", "text": "y" * 300}))
+        ("turn-0003.jsonl", _jsonl({"type": "user", "text": "y" * 300}))
     )
     with pytest.raises(DriveError) as refused:
         await thread_page.thread_markdown("t1", "u1", max_bytes=200)
@@ -643,8 +639,8 @@ async def test_an_owner_with_no_name_is_not_shown_by_their_email(thread_reads, m
 async def test_turn_files_past_9999_are_read_in_turn_order(thread_reads):
     thread_reads.files = {
         "t1": [
-            _file("turn-10000.jsonl", _jsonl({"type": "user", "text": "tenth"})),
-            _file("turn-9999.jsonl", _jsonl({"type": "user", "text": "ninth"})),
+            ("turn-10000.jsonl", _jsonl({"type": "user", "text": "tenth"})),
+            ("turn-9999.jsonl", _jsonl({"type": "user", "text": "ninth"})),
         ]
     }
     _, markdown, _ = await thread_page.thread_markdown("t1", "u1", max_bytes=CAP)
@@ -657,13 +653,13 @@ async def test_a_forks_borrowed_files_are_picked_by_number_across_9999(thread_re
     thread_reads.ancestors = (_segment("t0", 0, 0, 9998), _segment("t9", 1, 1, 10000))
     thread_reads.states = {"t0": "shown", "t9": "shown"}
     thread_reads.files = {
-        "t1": [_file("turn-10001.jsonl", _jsonl({"type": "user", "text": "after the fork"}))],
-        "t0": [_file("turn-0001.jsonl", _jsonl({"type": "user", "text": "zeroth"}))],
+        "t1": [("turn-10001.jsonl", _jsonl({"type": "user", "text": "after the fork"}))],
+        "t0": [("turn-0001.jsonl", _jsonl({"type": "user", "text": "zeroth"}))],
         "t9": [
-            _file("turn-9998.jsonl", _jsonl({"type": "user", "text": "eighth"})),
-            _file("turn-9999.jsonl", _jsonl({"type": "user", "text": "ninth"})),
-            _file("turn-10000.jsonl", _jsonl({"type": "user", "text": "tenth"})),
-            _file("turn-10001.jsonl", _jsonl({"type": "user", "text": "beyond"})),
+            ("turn-9998.jsonl", _jsonl({"type": "user", "text": "eighth"})),
+            ("turn-9999.jsonl", _jsonl({"type": "user", "text": "ninth"})),
+            ("turn-10000.jsonl", _jsonl({"type": "user", "text": "tenth"})),
+            ("turn-10001.jsonl", _jsonl({"type": "user", "text": "beyond"})),
         ],
     }
     _, markdown, _ = await thread_page.thread_markdown("t1", "u1", max_bytes=CAP)

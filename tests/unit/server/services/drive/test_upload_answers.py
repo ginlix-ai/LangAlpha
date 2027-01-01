@@ -226,8 +226,6 @@ async def test_the_heartbeat_outlives_a_failed_renewal(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_a_lease_it_cannot_prove_it_holds_is_lost(monkeypatch):
-    from datetime import timedelta
-
     monkeypatch.setattr(uploads, "_HEARTBEAT_S", 0.01)
     monkeypatch.setattr(uploads, "VERIFY_LEASE", timedelta(seconds=0.05))
     monkeypatch.setattr(uploads.rows, "renew", AsyncMock(side_effect=RuntimeError("database")))
