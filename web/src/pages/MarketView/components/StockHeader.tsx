@@ -8,7 +8,7 @@ import { ExtendedHoursPair } from './ExtendedHoursPair';
 import './StockHeader.css';
 import type { StockSearchHit } from '@/lib/marketUtils';
 import { DASH, compactNumberFixed2, createDateFormatter, signedFixed2 } from '@/lib/format';
-import { priceOrDash, type StockQuoteModel } from '../hooks/useStockQuoteModel';
+import { priceOrDash, toneOf, type StockQuoteModel } from '../hooks/useStockQuoteModel';
 import { fixedUpTo, venueLabelForSymbol } from '@/lib/bars';
 import { useTranslation } from 'react-i18next';
 import { useLocale } from '@/hooks/useLocale';
@@ -206,7 +206,7 @@ const StockHeader = ({ symbol, quote: live, onToggleOverview, onOpenWatchlist, w
           </div>
           <div className="metric-item">
             <span className="metric-label">{ext ? t('marketView:header.changePctExt') : t('marketView:header.changePct')}</span>
-            <span className={`metric-value ${(changePercent ?? 0) < 0 ? 'negative' : 'positive'}`}>
+            <span className={`metric-value ${toneOf(changePercent)}`}>
               {changePercent != null ? `${signedFixed2(changePercent, locale)}%` : DASH}
             </span>
           </div>

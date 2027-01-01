@@ -97,7 +97,7 @@ export interface StockQuoteModel {
   ext: SessionQuote['ext'];
 }
 
-function toneOf(n: number | null | undefined): ChangeTone {
+export function toneOf(n: number | null | undefined): ChangeTone {
   if (n == null || n === 0) return '';
   return n > 0 ? 'positive' : 'negative';
 }

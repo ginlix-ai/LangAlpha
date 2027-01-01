@@ -276,6 +276,8 @@
   color: var(--color-text-primary);
   font-weight: 500;
 }
+.metric-value.positive { color: var(--color-profit); }
+.metric-value.negative { color: var(--color-loss); }
 
 /* The open card styles set the stats as the data cards do: labels in the
    words' face, figures in mono. The labels keep their capitals: the copy
