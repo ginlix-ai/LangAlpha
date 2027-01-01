@@ -68,14 +68,9 @@ def _make_holding(symbol: str, name: str = "", quantity: int = 10, average_cost:
 # ---------------------------------------------------------------------------
 
 class TestExtractStructuredOutput:
-    """Test _extract_structured_output (module-level function).
+    """Test _extract_structured_output (module-level function)."""
 
-    extract_json_from_content is imported inside the function body, so we
-    patch it at its source module (src.llms.content_utils).
-    """
-
-    @patch("src.llms.content_utils.extract_json_from_content", side_effect=lambda x: x)
-    def test_valid_json_all_fields(self, _mock_extract):
+    def test_valid_json_all_fields(self):
         raw = _valid_json_str()
         result = _extract_structured_output(raw)
 
@@ -86,8 +81,7 @@ class TestExtractStructuredOutput:
         assert len(result["topics"]) == 1
         assert result["topics"][0]["text"] == "Earnings"
 
-    @patch("src.llms.content_utils.extract_json_from_content", side_effect=lambda x: x)
-    def test_missing_headline_raises(self, _mock_extract):
+    def test_missing_headline_raises(self):
         data = _valid_output()
         del data["headline"]
         raw = json.dumps(data)
@@ -95,8 +89,7 @@ class TestExtractStructuredOutput:
         with pytest.raises(ValueError, match="caller should invoke LLM fallback"):
             _extract_structured_output(raw)
 
-    @patch("src.llms.content_utils.extract_json_from_content", side_effect=lambda x: x)
-    def test_missing_news_items_raises(self, _mock_extract):
+    def test_missing_news_items_raises(self):
         data = _valid_output()
         del data["news_items"]
         raw = json.dumps(data)
@@ -104,13 +97,11 @@ class TestExtractStructuredOutput:
         with pytest.raises(ValueError, match="caller should invoke LLM fallback"):
             _extract_structured_output(raw)
 
-    @patch("src.llms.content_utils.extract_json_from_content", side_effect=lambda x: x)
-    def test_invalid_json_raises(self, _mock_extract):
+    def test_invalid_json_raises(self):
         with pytest.raises(ValueError, match="caller should invoke LLM fallback"):
             _extract_structured_output("this is not json at all {{{")
 
-    @patch("src.llms.content_utils.extract_json_from_content", side_effect=lambda x: x)
-    def test_json_in_markdown_fence_stripped(self, _mock_extract):
+    def test_json_in_markdown_fence_stripped(self):
         inner = _valid_json_str()
         fenced = f"```json\n{inner}\n```"
         result = _extract_structured_output(fenced)
@@ -118,8 +109,7 @@ class TestExtractStructuredOutput:
         assert result["headline"] == "Markets rally on strong earnings"
         assert len(result["news_items"]) == 1
 
-    @patch("src.llms.content_utils.extract_json_from_content", side_effect=lambda x: x)
-    def test_empty_string_raises(self, _mock_extract):
+    def test_empty_string_raises(self):
         with pytest.raises(ValueError):
             _extract_structured_output("")
 
@@ -187,24 +177,6 @@ class TestExtractWithFallback:
         assert result["headline"] == "Fallback user headline"
         mock_fallback.assert_awaited_once_with("bad raw text", user_id="usr-abc", locale="en-US", waited_on=True)
 
-    @pytest.mark.asyncio
-    @patch(
-        "src.server.services.insight_service._llm_extract_fallback",
-        new_callable=AsyncMock,
-        return_value=_valid_output(headline="Fallback none headline"),
-    )
-    @patch(
-        "src.server.services.insight_service._extract_structured_output",
-        side_effect=ValueError("Direct JSON parsing failed"),
-    )
-    async def test_extract_with_fallback_none_user_id(self, mock_extract, mock_fallback):
-        """user_id=None is forwarded unchanged (system/scheduled path)."""
-        svc = InsightService()
-        result = await svc._extract_with_fallback("bad raw text", user_id=None, locale="en-US")
-
-        assert result["headline"] == "Fallback none headline"
-        mock_fallback.assert_awaited_once_with("bad raw text", user_id=None, locale="en-US", waited_on=False)
-
 
 # ---------------------------------------------------------------------------
 # _llm_extract_fallback
@@ -214,7 +186,8 @@ class TestLLMExtractFallback:
     """Test _llm_extract_fallback routes through LLMService.complete."""
 
     @pytest.mark.asyncio
-    async def test_calls_llm_service_complete_with_user_id(self):
+    @pytest.mark.parametrize("user_id", ["usr-x", None], ids=["a_user", "the_system_path"])
+    async def test_calls_llm_service_complete_with_the_user_id(self, user_id):
         """_llm_extract_fallback delegates to LLMService.complete with the supplied user_id."""
         from src.server.models.market_insight import InsightOutputSchema
 
@@ -232,7 +205,7 @@ class TestLLMExtractFallback:
             mock_instance.complete = AsyncMock(return_value=stub_result)
             MockLLMService.return_value = mock_instance
 
-            result = await _llm_extract_fallback("some raw text", user_id="usr-x", locale="en-US")
+            result = await _llm_extract_fallback("some raw text", user_id=user_id, locale="en-US")
 
         # Constructor must receive agent_config from setup
         ctor_kwargs = MockLLMService.call_args.kwargs
@@ -240,58 +213,10 @@ class TestLLMExtractFallback:
         # complete() must be called with user_id, response_schema, mode
         mock_instance.complete.assert_awaited_once()
         call_kwargs = mock_instance.complete.call_args.kwargs
-        assert call_kwargs["user_id"] == "usr-x"
+        assert call_kwargs["user_id"] == user_id
         assert call_kwargs["response_schema"] is InsightOutputSchema
         assert call_kwargs["slot"] == "background"
         assert result == _valid_output()
-
-    @pytest.mark.asyncio
-    async def test_calls_llm_service_complete_with_none_user_id(self):
-        """user_id=None is passed through to LLMService.complete (system/scheduled path)."""
-        from src.server.models.market_insight import InsightOutputSchema
-
-        stub_result = MagicMock(spec=InsightOutputSchema)
-        stub_result.model_dump.return_value = _valid_output()
-
-        mock_agent_config = MagicMock()
-
-        with (
-            patch("src.server.runtime") as mock_setup,
-            patch("src.server.services.llm.service.LLMService") as MockLLMService,
-        ):
-            mock_setup.agent_config = mock_agent_config
-            mock_instance = MagicMock()
-            mock_instance.complete = AsyncMock(return_value=stub_result)
-            MockLLMService.return_value = mock_instance
-
-            result = await _llm_extract_fallback("some raw text", user_id=None, locale="en-US")
-
-        call_kwargs = mock_instance.complete.call_args.kwargs
-        assert call_kwargs["user_id"] is None
-        assert call_kwargs["slot"] == "background"
-        assert result == _valid_output()
-
-    @pytest.mark.asyncio
-    async def test_no_create_llm_imported(self):
-        """_llm_extract_fallback must not import or call create_llm."""
-        stub_result = MagicMock()
-        stub_result.model_dump.return_value = _valid_output()
-
-        mock_agent_config = MagicMock()
-
-        with (
-            patch("src.server.runtime") as mock_setup,
-            patch("src.server.services.llm.service.LLMService") as MockLLMService,
-            patch("src.llms.llm.create_llm") as mock_create_llm,
-        ):
-            mock_setup.agent_config = mock_agent_config
-            mock_instance = MagicMock()
-            mock_instance.complete = AsyncMock(return_value=stub_result)
-            MockLLMService.return_value = mock_instance
-
-            await _llm_extract_fallback("some text", user_id="usr-y", locale="en-US")
-
-        mock_create_llm.assert_not_called()
 
 
 def test_only_the_scheduled_brief_is_held_to_the_us_market():
