@@ -13,7 +13,6 @@ import {
   STEP_UP_HOLD_MS,
   STEP_UP_SLACK,
   stepTray,
-  trayLayouts,
   type TrayDensity,
   type TrayDensityState,
   type TrayLayout,
@@ -103,10 +102,12 @@ describe('chooseTrayLayout', () => {
   });
 
   it('never moves the plan, the subagents, the Analysts or the Status button, even when nothing fits', () => {
-    const layout = chooseTrayLayout(widths(THREAD, 10), FULL_LAYOUT);
-    expect(layout).toEqual({ density: 'tight', moved: ['wakeups', 'watch'] });
-    expect(trayLayouts(widths(THREAD, 10)).flatMap(({ layout: l }) => l.moved))
-      .not.toEqual(expect.arrayContaining(['plan', 'tasks', 'analysts', 'status']));
+    const rows: Record<TrayDensity, Row> = {
+      full: { ...THREAD.full, analysts: 110 },
+      compact: { ...THREAD.compact, analysts: 110 },
+      tight: { ...THREAD.tight, analysts: 50 },
+    };
+    expect(chooseTrayLayout(widths(rows, 10), FULL_LAYOUT)).toEqual({ density: 'tight', moved: ['wakeups', 'watch'] });
   });
 
   it('counts what the "+N" adds to the Status button', () => {

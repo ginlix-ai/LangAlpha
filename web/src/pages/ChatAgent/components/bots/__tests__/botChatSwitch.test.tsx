@@ -5,7 +5,7 @@
  */
 import React from 'react';
 import { describe, expect, it, vi } from 'vitest';
-import { render, renderHook, screen } from '@testing-library/react';
+import { act, render, renderHook, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { queryKeys } from '@/lib/queryKeys';
@@ -75,7 +75,7 @@ describe('useBotChat', () => {
     expect(hook(botsClient({ bots: [makeBot()] }), 't-other').current).toBeNull();
   });
 
-  it('is unsettled until the bots list or the record answers, so the sidebar can wait', () => {
+  it('is unsettled until the bots list or the record answers, so the sidebar can wait', async () => {
     const client = botsClient();
     const wrapper = ({ children }: { children: React.ReactNode }) => (
       <QueryClientProvider client={client}>{children}</QueryClientProvider>
@@ -83,8 +83,8 @@ describe('useBotChat', () => {
     const { result } = renderHook(() => useBotChatLookup('t-unknown'), { wrapper });
     expect(result.current).toEqual({ chat: null, settled: false });
     // An ordinary thread's record settles it as no bot's.
-    client.setQueryData(queryKeys.threads.detail('t-unknown'), { thread_id: 't-unknown', title: 'Plain' });
-    expect(hook(client, 't-unknown').current).toBeNull();
+    act(() => { client.setQueryData(queryKeys.threads.detail('t-unknown'), { thread_id: 't-unknown', title: 'Plain' }); });
+    await waitFor(() => expect(result.current).toEqual({ chat: null, settled: true }));
   });
 
   it('is settled at once for no thread and while the feature is off', () => {
