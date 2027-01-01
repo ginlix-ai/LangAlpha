@@ -9,41 +9,19 @@ Architecture:
 - Emits single "completed" event with full file content for frontend display
 - Avoids state pollution - events go directly to stream, not agent context
 - Works around limitation that tool Command updates don't reach stream_mode="updates"
-
-Event Structure (ordered fields):
-1. agent - Agent name
-2. operation - "Write" or "Edit"
-3. file_path - Full path to the file
-4. tool_call_id - Tool call identifier
-5. timestamp - ISO format timestamp
-6. status - "completed" or "failed"
-7. line_count - Number of lines in content
-8. content - Full file content (Write only)
-9. old_string - Original content (Edit only)
-10. new_string - Replacement content (Edit only)
 """
 
 import logging
 from datetime import datetime, timezone
 from typing import Any, Awaitable, Callable
 
-from langchain.agents.middleware import AgentMiddleware, AgentState
-from typing_extensions import NotRequired
+from langchain.agents.middleware import AgentMiddleware
 from langgraph.config import get_stream_writer
 
 from harness.agent.tools.computer_reach import ran_elsewhere
 from harness.core.paths import DEFAULT_SANDBOX_ROOT, workspace_relative_path
 
 logger = logging.getLogger(__name__)
-
-
-class FileOperationState(AgentState):
-    """State schema for file operation middleware.
-
-    Declares current_agent field so it propagates to request.state
-    during tool execution, enabling agent name extraction in middleware.
-    """
-    current_agent: NotRequired[str] = "unknown"
 
 
 class FileOperationMiddleware(AgentMiddleware):
@@ -54,9 +32,6 @@ class FileOperationMiddleware(AgentMiddleware):
     for Write and Edit operations, enabling frontend to display
     file changes without polluting agent context.
     """
-
-    # State schema declaration - makes current_agent accessible in request.state
-    state_schema = FileOperationState
 
     # Tools to monitor for file operations
     # Tool names match @tool("Write") and @tool("Edit") decorators in file_ops.py
@@ -77,8 +52,7 @@ class FileOperationMiddleware(AgentMiddleware):
         """Who wrote agent.md, from the background-subagent identity ContextVar.
 
         The ContextVar is the only signal that distinguishes a subagent from the
-        main agent here: both stacks share this middleware instance and the
-        ``current_agent`` state key is set once for the whole run.
+        main agent here: both stacks share this middleware instance.
         """
         from harness.agent.middleware.background_subagent.context import (
             current_background_agent_id,

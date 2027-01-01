@@ -311,9 +311,6 @@ def summary_prompt(kind: SummaryKind, keeps: bool, notes: bool = False, *, carri
     return prompt
 
 
-DEFAULT_SUMMARY_PROMPT = summary_prompt("transcript", True)
-
-
 # A tag with "summary" in its name, as a model may name its own wrapper
 # (`<session_summary>`); a closing one may sit in the backticks the prompt
 # shows ours in. An opening tag counts only at the start of a line, since one

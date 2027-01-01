@@ -979,7 +979,7 @@ def protected_entry(entry):
 
 
 def merge_authoritative(auth, delivered):
-    """merge_lock_files, but against a fresh read under the caller's flock.
+    """Write the authoritative entries over a fresh read under the caller's flock.
 
     The asset-sync path computes its authoritative (platform + managed)
     entries from a lock snapshot taken before a multi-second prune/upload;

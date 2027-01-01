@@ -1,14 +1,11 @@
-"""The sandbox-side authoritative merge must match lock.py's merge_lock_files.
+"""The sandbox-side merge of the server's skills into the lock file.
 
-The asset-sync path used to compute merge_lock_files on the host from a stale
-lock snapshot and blind-upload the result; the ``install`` script mode
-re-reads under the reconciler's flock instead. Its merge logic is a
-deliberate inline copy of the lock.py predicates, so this test binds the two:
-for any lock state, script merge == host merge — plus the one divergence the
-script adds on purpose (a racing agent/linked claim on an authoritative name
-keeps the claim and reports it, rather than being overwritten). Nothing is
-staged here, so the install is the merge alone; the command the host builds
-runs for real in a subprocess.
+The ``install`` script mode re-reads the lock under the reconciler's flock, so
+a host snapshot taken seconds earlier never overwrites what was committed
+since. It keeps every agent-installed and linked entry, and a claim one of
+them made on an authoritative name is kept and reported rather than
+overwritten. Nothing is staged here, so the install is the merge alone; the
+command the host builds runs for real in a subprocess.
 """
 
 from __future__ import annotations
@@ -22,10 +19,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from harness.agent.middleware.skills.lock import (
-    LOCK_FILE_VERSION,
-    merge_lock_files,
-)
+from harness.agent.middleware.skills.lock import LOCK_FILE_VERSION
 from harness.core.sandbox import skill_sync
 from tests.unit.restored_overlay import archive, python3_on_path
 from tests.unit.sandbox_call_fakes import FakeSandboxCalls
@@ -91,33 +85,31 @@ _PLATFORM_NEW = {"owner": "platform", "sourceType": "langalpha", "v": 2}
 _MANAGED = {"owner": "user", "sourceType": "langalpha-user"}
 
 
-def test_script_merge_matches_host_merge(tmp_path):
+def test_the_merge_keeps_protected_entries_and_purges_stale_ones(tmp_path):
     entries = {
         "agent-skill": _AGENT,
         "linked-skill": _LINKED,
         "stale-platform": _PLATFORM_OLD,
         "managed-old": _MANAGED,
+        "managed-gone": _MANAGED,
     }
     auth = {"fresh-platform": _PLATFORM_NEW, "managed-old": _MANAGED}
 
     payload, on_disk = _run_merge(tmp_path, entries, auth)
-    host = merge_lock_files(auth, entries)
 
-    assert payload["skills"] == host["skills"]
-    assert on_disk == {"version": LOCK_FILE_VERSION, "skills": host["skills"]}
-    assert payload["skipped"] == []
     # Stale platform + managed entries purged, protected owners preserved.
-    assert set(payload["skills"]) == {
-        "agent-skill",
-        "linked-skill",
-        "fresh-platform",
-        "managed-old",
+    assert payload["skills"] == {
+        "agent-skill": _AGENT,
+        "linked-skill": _LINKED,
+        "fresh-platform": _PLATFORM_NEW,
+        "managed-old": _MANAGED,
     }
+    assert on_disk == {"version": LOCK_FILE_VERSION, "skills": payload["skills"]}
+    assert payload["skipped"] == []
 
 
 def test_racing_protected_claim_keeps_the_claim_and_reports_it(tmp_path):
-    # The one deliberate divergence from merge_lock_files: an agent/linked
-    # entry that appeared under an authoritative name since the caller's
+    # An agent/linked entry that appeared under an authoritative name since the caller's
     # snapshot wins the lock entry; the reconciler arbitrates the bytes.
     entries = {"contested": _AGENT}
     auth = {"contested": _PLATFORM_NEW, "other": _PLATFORM_NEW}

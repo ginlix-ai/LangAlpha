@@ -4,7 +4,6 @@ This module provides middleware for LangChain/LangGraph agents:
 
 - background/: Background subagent orchestration
 - tool/: Tool argument parsing, error handling, result normalization
-- caching/: Tool result caching with SSE events
 - file_operations/: File operation SSE event emission and vision middleware
 - compaction/: SSE-enabled context window compaction
 """
@@ -44,7 +43,6 @@ from .tool import (
 # File operations middleware (includes the multimodal write/read halves)
 from .file_operations import (
     FileOperationMiddleware,
-    FileOperationState,
     MultimodalMiddleware,
     MultimodalStripMiddleware,
 )
@@ -57,7 +55,6 @@ from .provenance import (
 # Compaction middleware
 from .compaction import (
     CompactionMiddleware,
-    DEFAULT_SUMMARY_PROMPT,
     count_tokens_tiktoken,
     resolve_compaction_client,
 )
@@ -137,12 +134,10 @@ __all__ = [
     "simplify_tool_error",
     # File operations
     "FileOperationMiddleware",
-    "FileOperationState",
     # Provenance
     "ProvenanceMiddleware",
     # Compaction
     "CompactionMiddleware",
-    "DEFAULT_SUMMARY_PROMPT",
     "count_tokens_tiktoken",
     "resolve_compaction_client",
     # Skills
