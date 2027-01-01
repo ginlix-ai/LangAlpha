@@ -4,18 +4,6 @@ Workspace Management API Router.
 Provides CRUD endpoints for managing workspaces. A workspace is a project; the
 machine it runs on is a ``computers`` row, so the lifecycle routes here are
 aliases that run the same transition through the project-addressed manager.
-
-Endpoints:
-- POST /api/v1/workspaces - Create workspace
-- GET /api/v1/workspaces - List workspaces
-- POST /api/v1/workspaces/home - Get or create the user's Home
-- GET /api/v1/workspaces/{workspace_id} - Get workspace details
-- PUT /api/v1/workspaces/{workspace_id} - Update workspace
-- POST /api/v1/workspaces/{workspace_id}/start - Start stopped workspace
-- POST /api/v1/workspaces/{workspace_id}/move - Move to another computer
-- GET /api/v1/workspaces/{workspace_id}/move - Latest move and its outcome
-- POST /api/v1/workspaces/{workspace_id}/move/cancel - Cancel a move
-- DELETE /api/v1/workspaces/{workspace_id} - Delete workspace
 """
 
 import asyncio
@@ -178,13 +166,9 @@ async def _workspace_action_errors(action: str, workspace_id: str):
 # Lifecycle aliases: workspace in, computer out
 # ---------------------------------------------------------------------------
 #
-# The lifecycle routes below are aliases for the ones under
-# ``/api/v1/computers``. They stay for a full release because the only caller of
-# stop/start/archive is an interpolated template in the sandbox settings panel,
-# invisible to a grep, so removing them would break the UI silently. Each alias
-# calls the project-addressed manager method, which resolves the machine and
-# runs the same transition the computer route runs, so there is one
-# implementation while both paths are live rather than two that can drift.
+# The web app calls ``start`` here and the ``la`` CLI ``archive``. Each goes
+# through the project-addressed manager method, which resolves the machine and
+# runs the same transition as the route under ``/api/v1/computers``.
 
 
 def workspace_response(workspace: dict, *, owner: bool = True) -> WorkspaceResponse:
@@ -412,24 +396,6 @@ async def workspace_status_events(workspace_id: str, x_user_id: ReadUserId):
         str(workspace["computer_id"]) if workspace.get("computer_id") else None
     )
 
-    def _frame(
-        status: str,
-        sandbox_state: str | None = None,
-        error: str | None = None,
-        stage: str | None = None,
-        start_failure: dict | None = None,
-        runtime_progress: dict | None = None,
-    ) -> str:
-        return sse_status_event(
-            {"workspace_id": workspace_id, "computer_id": computer_id},
-            status,
-            sandbox_state,
-            error,
-            stage,
-            start_failure,
-            runtime_progress,
-        )
-
     async def _read_status() -> str | None:
         nonlocal computer_id
         ws = await db_get_workspace(workspace_id)
@@ -447,7 +413,10 @@ async def workspace_status_events(workspace_id: str, x_user_id: ReadUserId):
             subscribe=lambda: subscribe_to_status(
                 workspace_id, computer_id=computer_id
             ),
-            frame=_frame,
+            # A lambda, as ``_read_status`` may have rebound ``computer_id``.
+            frame=lambda *args, **kwargs: sse_status_event(
+                {"workspace_id": workspace_id, "computer_id": computer_id}, *args, **kwargs
+            ),
             subscription_key=lambda: computer_id or workspace_id,
         ),
         media_type="text/event-stream",
