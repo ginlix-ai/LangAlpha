@@ -33,6 +33,22 @@ def strip_pg_nul_str(value: str | None) -> str | None:
     return value.replace("\x00", "")
 
 
+def utf8_encodable(*texts: str | None) -> bool:
+    """Whether every text given can be stored and served; None passes.
+
+    JSON and file names carry lone surrogates, which Python holds and no UTF-8
+    encoder takes, so keeping one means a row that fails on write or a response
+    that raises.
+    """
+    try:
+        for text in texts:
+            if text is not None:
+                text.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
 def normalize_uuid(value: object) -> str | None:
     """Canonical UUID string for binding to a Postgres ``uuid`` column, or None.
 
