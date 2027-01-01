@@ -24,7 +24,7 @@ export {
   WS_STALE_WINDOW_MS,
 } from '@/lib/bars/chartConstants';
 export type { IntervalConfig } from '@/lib/bars/chartConstants';
-export { FOREIGN_EXCHANGES, isUSEquity } from '@/lib/bars/exchanges';
+export { isUSEquity } from '@/lib/bars/exchanges';
 import { createThemeResolver, useThemeTokens } from '@/lib/themeTokens';
 import { getExtendedHoursType, usTradeDateOfChartSec } from '@/lib/bars/marketSession';
 import type { ExtendedHoursType } from '@/lib/bars/marketSession';

@@ -47,12 +47,6 @@ export function typedHandle(raw: string): string {
     .slice(0, BOT_HANDLE_MAX);
 }
 
-/** The letter on a bot's round avatar. */
-export function botInitial(name: string): string {
-  const first = Array.from(name.trim())[0];
-  return first ? first.toLocaleUpperCase() : '?';
-}
-
 /**
  * The bot whose own conversation a thread is, by its id; undefined for any
  * other thread, work a bot handed off among them. A bot's conversation is its

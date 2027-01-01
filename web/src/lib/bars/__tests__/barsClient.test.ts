@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const apiMock = vi.hoisted(() => ({ get: vi.fn() }));
 vi.mock('@/api/client', () => ({ api: apiMock }));
 
-import { BarsNotAvailableError, fetchBarsSeries, headerToMeta, toChartBars } from '../barsClient';
+import { BarsNotAvailableError, fetchBarsSeries, headerToMeta, rowsToChartBars } from '../barsClient';
 
 const sampleResponse = {
   series: {
@@ -83,11 +83,11 @@ describe('fetchBarsSeries', () => {
   });
 });
 
-describe('toChartBars', () => {
+describe('rowsToChartBars', () => {
   const ET = 'America/New_York';
 
   it('maps records to chart bars, sorts and dedupes by time (first wins)', () => {
-    const bars = toChartBars([
+    const bars = rowsToChartBars([
       { time: Date.UTC(2025, 0, 2, 15, 31), open: 2, high: 3, low: 1, close: 2.5, volume: 10 },
       { time: Date.UTC(2025, 0, 2, 15, 30), open: 1, high: 2, low: 0.5, close: 1.5, volume: 5 },
       { time: Date.UTC(2025, 0, 2, 15, 30), open: 9, high: 9, low: 9, close: 9, volume: 1 },
@@ -98,12 +98,12 @@ describe('toChartBars', () => {
   });
 
   it('returns [] for nullish input', () => {
-    expect(toChartBars(undefined, ET)).toEqual([]);
-    expect(toChartBars(null, ET)).toEqual([]);
+    expect(rowsToChartBars(undefined, ET)).toEqual([]);
+    expect(rowsToChartBars(null, ET)).toEqual([]);
   });
 
   it('falls back to ts_event when time is absent', () => {
-    const bars = toChartBars([
+    const bars = rowsToChartBars([
       { ts_event: Date.UTC(2025, 0, 2, 15, 30), open: 1, high: 1, low: 1, close: 1, volume: 1 },
     ], ET);
     expect(bars).toHaveLength(1);
@@ -113,7 +113,7 @@ describe('toChartBars', () => {
   it('encodes bar times in the venue wall clock, not ET', () => {
     // 01:30 UTC = 09:30 HKT — the HK session open.
     const hkOpenUtc = Date.UTC(2025, 0, 2, 1, 30);
-    const [bar] = toChartBars(
+    const [bar] = rowsToChartBars(
       [{ time: hkOpenUtc, open: 1, high: 1, low: 1, close: 1, volume: 1 }],
       'Asia/Hong_Kong',
     );
@@ -125,7 +125,7 @@ describe('toChartBars', () => {
     // The off-by-one regression pin: a daily bar stamped midnight-venue-local
     // (16:00 UTC the previous day for HKT) must chart under its trading date.
     const hkMidnightUtc = Date.UTC(2025, 6, 2, 16, 0); // = 2025-07-03 00:00 HKT
-    const [bar] = toChartBars(
+    const [bar] = rowsToChartBars(
       [{ time: hkMidnightUtc, open: 1, high: 1, low: 1, close: 1, volume: 1 }],
       'Asia/Hong_Kong',
     );
@@ -140,28 +140,28 @@ describe('toChartBars', () => {
     const days = (bars: { time: number }[]) => bars.map((b) => new Date(b.time * 1000).toISOString().slice(0, 10));
 
     it('places a bar stamped 21:00 the evening before and one stamped at midnight on the same trade date', () => {
-      const [a] = toChartBars([row(evening('2026-12-09'), 1)], ET, { usTradeDate: true });
-      const [b] = toChartBars([row(midnight('2026-12-10'), 1)], ET, { usTradeDate: true });
+      const [a] = rowsToChartBars([row(evening('2026-12-09'), 1)], ET, { usTradeDate: true });
+      const [b] = rowsToChartBars([row(midnight('2026-12-10'), 1)], ET, { usTradeDate: true });
       expect(a.time).toBe(b.time);
       expect(days([a])).toEqual(['2026-12-10']);
     });
 
     it('keeps consecutive days apart when their stamps are mixed', () => {
       // Wednesday at midnight, Thursday at Wednesday 21:00: two bars, two days.
-      const bars = toChartBars([row(midnight('2026-12-09'), 1), row(evening('2026-12-09'), 2)], ET, { usTradeDate: true });
+      const bars = rowsToChartBars([row(midnight('2026-12-09'), 1), row(evening('2026-12-09'), 2)], ET, { usTradeDate: true });
       expect(days(bars)).toEqual(['2026-12-09', '2026-12-10']);
       expect(bars.map((b) => b.close)).toEqual([1, 2]);
     });
 
     it('never dates a bar on a Sunday', () => {
       // Monday's bar stamped Sunday 21:00, beside Friday's at midnight.
-      const bars = toChartBars([row(midnight('2026-12-04'), 1), row(evening('2026-12-06'), 2)], ET, { usTradeDate: true });
+      const bars = rowsToChartBars([row(midnight('2026-12-04'), 1), row(evening('2026-12-06'), 2)], ET, { usTradeDate: true });
       expect(days(bars)).toEqual(['2026-12-04', '2026-12-07']);
       expect(bars.every((b) => new Date(b.time * 1000).getUTCDay() !== 0)).toBe(true);
     });
 
     it('leaves intraday bars at their own time', () => {
-      const [bar] = toChartBars([row(evening('2026-12-09'), 1)], ET);
+      const [bar] = rowsToChartBars([row(evening('2026-12-09'), 1)], ET);
       expect(new Date(bar.time * 1000).toISOString()).toBe('2026-12-09T21:00:00.000Z');
     });
   });

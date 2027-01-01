@@ -6,7 +6,6 @@ import { quotePlaces } from '../currencyDisplay';
 import {
   CODE_CURRENCY,
   COMMODITY_CODES,
-  FOREIGN_EXCHANGES,
   US_MARKET_TZ,
   currencyForSymbol,
   displaySpelling,
@@ -100,9 +99,9 @@ describe('exchange suffix table', () => {
     expect(isUSEquity('ASML.AS')).toBe(false);
   });
 
-  it('FOREIGN_EXCHANGES is derived from the table (union of both old lists)', () => {
+  it('reads every foreign suffix as non-US', () => {
     for (const suffix of ['HK', 'SS', 'SH', 'SZ', 'BJ', 'L', 'T', 'TO', 'AX', 'DE', 'PA', 'MC', 'AS']) {
-      expect(FOREIGN_EXCHANGES.has(suffix)).toBe(true);
+      expect(isUSEquity(`X.${suffix}`), suffix).toBe(false);
     }
   });
 

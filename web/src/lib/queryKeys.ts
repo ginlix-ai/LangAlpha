@@ -343,7 +343,6 @@ export const queryKeys = {
     // Base for every recent-list variant — invalidation targets this prefix.
     recentAll:   () => [...queryKeys.threads.all, 'recent'],
     recent:      (limit: number) => [...queryKeys.threads.recentAll(), limit],
-    status:      (threadId: string) => [...queryKeys.threads.all, 'status', threadId],
     sideDrafts:  (threadId: string) => [...queryKeys.threads.all, 'side-drafts', threadId],
     sideChats:   (threadId: string) => [...queryKeys.threads.all, 'side-chats', threadId],
     // How many forks borrow the thread's history, read when its delete dialog opens.
@@ -546,13 +545,9 @@ export const queryKeys = {
   plugins: {
     all:    ['plugins'],
     list:   () => [...queryKeys.plugins.all, 'list'],
-    detail: (name: string) => [...queryKeys.plugins.all, 'detail', name],
     // Under `all` so an install anywhere refreshes each entry's `installed`.
     marketplace: () => [...queryKeys.plugins.all, 'marketplace'],
   },
-  // The user's order attempts. The list is paged by the server on a keyset
-  // cursor, so a filter set is its own list rather than a client-side view of
-  // one: the key carries the filters, and changing one starts a new page 1.
   // The organization catalog. A change to one item moves the list's
   // waiting strip and badges too, so every read sits under `all`. A version
   // never changes once written, so its files and a diff between two are kept
@@ -670,6 +665,9 @@ export const queryKeys = {
     places:  () => [...queryKeys.threadPostFiles.all, 'place'],
     place:   (fileId: string) => [...queryKeys.threadPostFiles.places(), fileId],
   },
+  // The user's order attempts. The list is paged by the server on a keyset
+  // cursor, so a filter set is its own list rather than a client-side view of
+  // one: the key carries the filters, and changing one starts a new page 1.
   orders: {
     all:    ['orders'],
     lists:  () => [...queryKeys.orders.all, 'list'],

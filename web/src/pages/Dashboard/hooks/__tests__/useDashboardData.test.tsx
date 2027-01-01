@@ -17,14 +17,7 @@ vi.mock('../../utils/indices', () => ({ getIndex: vi.fn() }));
 
 // Index quotes flow through the shared quote layer's batcher, which hits the
 // snapshot primitives in lib/quotes — mock those to feed useQuotes.
-vi.mock('@/lib/quotes/snapshotApi', () => {
-  const getSnapshotStocks = vi.fn();
-  const getSnapshotIndexes = vi.fn();
-  // The batcher reads the throwing primitive; route it to the two mocks.
-  const fetchSnapshotBatch = (kind: 'stocks' | 'indexes', symbols: string[]) =>
-    (kind === 'stocks' ? getSnapshotStocks : getSnapshotIndexes)(symbols);
-  return { getSnapshotStocks, getSnapshotIndexes, fetchSnapshotBatch };
-});
+vi.mock('@/lib/quotes/snapshotApi', () => ({ fetchSnapshotBatch: vi.fn() }));
 
 // Partial mock so the real normalizeIndexKey (used by the batcher + snapshotApi)
 // survives; only fetchMarketStatus is stubbed.
@@ -37,11 +30,11 @@ vi.mock('@/lib/marketUtils', async (importOriginal) => {
 
 import { getNews } from '../../utils/api';
 import { getIndex } from '../../utils/indices';
-import { getSnapshotIndexes } from '@/lib/quotes/snapshotApi';
+import { fetchSnapshotBatch } from '@/lib/quotes/snapshotApi';
 import { fetchMarketStatus } from '@/lib/marketUtils';
 
 const mockFetchMarketStatus = fetchMarketStatus as Mock;
-const mockGetSnapshotIndexes = getSnapshotIndexes as Mock;
+const mockFetchSnapshotBatch = fetchSnapshotBatch as Mock;
 const mockGetIndex = getIndex as Mock;
 const mockGetNews = getNews as Mock;
 
@@ -49,7 +42,7 @@ describe('useDashboardData', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockFetchMarketStatus.mockResolvedValue({ market: 'open', afterHours: false, earlyHours: false });
-    mockGetSnapshotIndexes.mockResolvedValue({
+    mockFetchSnapshotBatch.mockResolvedValue({
       snapshots: [
         { symbol: 'GSPC', name: 'S&P 500', price: 5000, change: 50, change_percent: 1.0 },
       ],
@@ -64,7 +57,7 @@ describe('useDashboardData', () => {
     await waitFor(() => expect(result.current).not.toBeNull());
     expect(result.current!.market).toBe('open');
     expect(mockGetIndex).not.toHaveBeenCalled();
-    expect(mockGetSnapshotIndexes).not.toHaveBeenCalled();
+    expect(mockFetchSnapshotBatch).not.toHaveBeenCalled();
     expect(mockGetNews).not.toHaveBeenCalled();
   });
 

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { RefObject } from 'react';
-import { formatPrice, resolveDisplayCurrency } from './currencyDisplay';
+import { resolveDisplayCurrency } from './currencyDisplay';
 
 export interface DisplayCurrency {
   /** ISO code, or null for an index level, which prints with no symbol. */
@@ -23,8 +23,6 @@ export interface UseCurrencyDisplay {
    * axis follows the currency without re-creating the series.
    */
   priceFormatRef: RefObject<DisplayCurrency>;
-  /** Format a price in the current currency. Reads the ref; referentially stable. */
-  formatPrice: (value: number) => string;
   /**
    * Upgrade the currency from protocol metadata (initial load or delta poll).
    * Designed to plug straight into `useLiveBars`' `onMeta`.
@@ -65,10 +63,5 @@ export function useCurrencyDisplay(symbol: string): UseCurrencyDisplay {
     setDisplayCurrency(resolveDisplayCurrency(symbolRef.current, meta));
   }, []);
 
-  const format = useCallback(
-    (value: number) => formatPrice(value, priceFormatRef.current.code, priceFormatRef.current.decimals),
-    [],
-  );
-
-  return { displayCurrency, priceFormatRef, formatPrice: format, onCurrencyMeta };
+  return { displayCurrency, priceFormatRef, onCurrencyMeta };
 }

@@ -7,17 +7,10 @@ import i18n from '@/i18n';
 import type { Profile } from '@/packs/finance/appBridge/protocol';
 import { INDEX_SYMBOLS as US_INDEX_SYMBOLS } from '@/lib/indices';
 import { normalizeIndexKey } from '@/lib/marketUtils';
-import { getSnapshotIndexes } from '@/lib/quotes/snapshotApi';
-import type { SnapshotEntry, SnapshotResponse } from '@/lib/quotes/snapshotApi';
-import type { IndexData, SparklinePoint } from '@/types/market';
+import type { IndexData, SnapshotData, SparklinePoint } from '@/types/market';
 import * as portfolioApi from './portfolio';
 import * as watchlistApi from './watchlist';
 import * as watchlistItemsApi from './watchlistItems';
-
-// Snapshot batch primitives moved to lib/quotes (breaking the lib→page cycle);
-// re-exported here for back-compat with existing Dashboard callers/tests.
-export { getSnapshotIndexes };
-export type { SnapshotEntry, SnapshotResponse };
 
 // --- Interfaces ---
 
@@ -75,7 +68,7 @@ function fallbackIndex(norm: string): IndexData {
  */
 export function buildIndexData(
   norm: string,
-  snap: SnapshotEntry | undefined,
+  snap: SnapshotData | undefined,
   sparklineData: SparklinePoint[] = [],
   asOfDate?: string,
 ): IndexData {

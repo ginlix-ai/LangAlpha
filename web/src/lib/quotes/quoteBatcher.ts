@@ -48,12 +48,9 @@ export function stockKey(symbol: string): string {
   return String(symbol ?? '').trim().toUpperCase();
 }
 
-/** Cache-key spelling for an index: trimmed, leading '^' stripped, uppercased. */
-export const indexKey = normalizeIndexKey;
-
 /** Normalize a symbol to its ['quote', KEY] cache-key spelling. */
 export function quoteKey(symbol: string, isIndex = false): string {
-  return isIndex ? indexKey(symbol) : stockKey(symbol);
+  return isIndex ? normalizeIndexKey(symbol) : stockKey(symbol);
 }
 
 /** Prefixed, so a stock and an index sharing a spelling (a ticker equal to an index alias) never collide. */

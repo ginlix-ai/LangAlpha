@@ -17,7 +17,6 @@ import type {
   LoaderMeta,
   SchemaId,
   SeriesHeader,
-  SeriesRecord,
 } from './marketProtocol';
 
 /** Thrown when the protocol endpoint is unreachable (404 / network) — the
@@ -39,11 +38,6 @@ export class BarsNotAvailableError extends Error {
 export interface FetchBarsOptions {
   /** Epoch-ms high-water mark — returns only records newer than this (delta poll). */
   after?: number;
-  /**
-   * Opaque pagination cursor for older pages. No caller sets it yet — staged for
-   * scroll-back pagination (paging older history), not dead.
-   */
-  before?: string;
   /** e.g. `'index'` — routes indices to the correct provider. */
   assetClass?: string;
   signal?: AbortSignal;
@@ -58,10 +52,9 @@ export async function fetchBarsSeries(
   schema: SchemaId | string,
   opts: FetchBarsOptions = {},
 ): Promise<BarsResponse> {
-  const { after, before, assetClass, signal } = opts;
+  const { after, assetClass, signal } = opts;
   const params: Record<string, string> = { schema: String(schema) };
   if (after != null) params.after = String(after);
-  if (before != null) params.before = before;
   if (assetClass) params.asset_class = assetClass;
 
   try {
@@ -116,8 +109,8 @@ export function coerceWatermark(raw: unknown): number | null {
  * Map raw OHLCV rows → the chart's native bar shape: epoch-ms → market-local
  * chart seconds (venue wall clock encoded as fake UTC), coerce numerics
  * (missing OHLC → 0, absent volume → null), drop zero-time rows, sort + dedupe by time. Shared by the
- * protocol loader ({@link toChartBars}) and the legacy REST loader so both
- * pipelines normalize identically. OHLC are `Number(x) || 0` so they are never
+ * protocol loader and the legacy REST loader so both pipelines normalize
+ * identically. OHLC are `Number(x) || 0` so they are never
  * NaN — only the `time > 0` guard filters.
  *
  * `tz` is deliberately required: every conversion for a symbol must use the
@@ -161,10 +154,6 @@ export function rowsToChartBars(
 export function dailyCalendar(symbol: string, timezone?: string) {
   const utcTradeDate = timezone === 'UTC' || onUTCTradeCalendar(symbol);
   return { usTradeDate: !utcTradeDate && onUSTradeCalendar(symbol), utcTradeDate };
-}
-
-export function toChartBars(records: SeriesRecord[] | undefined | null, tz: string, opts?: Parameters<typeof rowsToChartBars>[2]): ChartBar[] {
-  return rowsToChartBars(records, tz, opts);
 }
 
 /** Normalize a series header (+ cache block) into the shared {@link LoaderMeta}. */

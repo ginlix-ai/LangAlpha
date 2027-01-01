@@ -45,26 +45,19 @@ describe('useCurrencyDisplay', () => {
     expect(result.current.displayCurrency).toEqual({ code: 'GBP', decimals: 2 });
   });
 
-  it('labels an index axis bare, and stays bare after the protocol meta lands', () => {
+  it('gives an index axis no currency, and keeps none after the protocol meta lands', () => {
     const { result } = render('^GSPC');
-    expect(result.current.formatPrice(5000)).toBe('5000.00');
+    expect(result.current.priceFormatRef.current).toEqual({ code: null, decimals: 2 });
     act(() => result.current.onCurrencyMeta({ currency: 'USD', displayDecimals: 2 }));
     expect(result.current.displayCurrency.code).toBeNull();
-    expect(result.current.formatPrice(5000)).toBe('5000.00');
+    expect(result.current.priceFormatRef.current).toEqual({ code: null, decimals: 2 });
   });
 
   it('drops the currency when switching from a stock to an index', () => {
     const { result, rerender } = render('600519.SH');
-    expect(result.current.formatPrice(1500)).toBe('CN¥1500.00');
+    expect(result.current.priceFormatRef.current).toEqual({ code: 'CNY', decimals: 2 });
     rerender({ s: '000300.SH' });
     expect(result.current.displayCurrency.code).toBeNull();
-    expect(result.current.formatPrice(4000)).toBe('4000.00');
-  });
-
-  it('formatPrice tracks the live currency and decimals', () => {
-    const { result } = render('AAPL');
-    expect(result.current.formatPrice(12.3)).toBe('$12.30');
-    act(() => result.current.onCurrencyMeta({ currency: 'GBP', displayDecimals: 3 }));
-    expect(result.current.formatPrice(12.3)).toBe('£12.300');
+    expect(result.current.priceFormatRef.current).toEqual({ code: null, decimals: 2 });
   });
 });

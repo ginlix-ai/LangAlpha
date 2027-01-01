@@ -7,7 +7,6 @@ import {
   effectivePhase,
   getExtendedHoursType,
   isOvernightPrint,
-  isSettledDailyHead,
   isSettledDailyHeadTime,
   symbolTradeDate,
   symbolTradeDateOfChartSec,
@@ -328,24 +327,24 @@ describe('usTradeDateOfChartSec', () => {
   });
 });
 
-describe('isSettledDailyHead', () => {
+describe('isSettledDailyHeadTime', () => {
   const ET = 'America/New_York';
   // Daily chart times encode the venue-local date as fake UTC midnight.
-  const dayBar = (isoDate: string) => ({ time: Date.parse(`${isoDate}T00:00:00Z`) / 1000 });
+  const dayBar = (isoDate: string) => Date.parse(`${isoDate}T00:00:00Z`) / 1000;
 
   it('true during pre-market: head bar is still yesterday on the venue clock', () => {
     const preMarket = new Date('2024-03-12T11:50:00Z'); // 07:50 ET Tuesday
-    expect(isSettledDailyHead([dayBar('2024-03-11')], ET, preMarket)).toBe(true);
+    expect(isSettledDailyHeadTime(dayBar('2024-03-11'), ET, preMarket)).toBe(true);
   });
 
   it('false during the session: head bar is the venue-today forming bar', () => {
     const midSession = new Date('2024-03-12T15:00:00Z'); // 11:00 ET Tuesday
-    expect(isSettledDailyHead([dayBar('2024-03-12')], ET, midSession)).toBe(false);
+    expect(isSettledDailyHeadTime(dayBar('2024-03-12'), ET, midSession)).toBe(false);
   });
 
   it('true on weekends: head bar is Friday, now is Saturday', () => {
     const saturday = new Date('2024-03-16T16:00:00Z');
-    expect(isSettledDailyHead([dayBar('2024-03-15')], ET, saturday)).toBe(true);
+    expect(isSettledDailyHeadTime(dayBar('2024-03-15'), ET, saturday)).toBe(true);
   });
 
   it('uses the venue clock, not the viewer clock', () => {
@@ -354,20 +353,8 @@ describe('isSettledDailyHead', () => {
     // already (its overnight session opened at 21:00), so Tuesday's bar has
     // settled.
     const usEvening = new Date('2024-03-13T01:30:00Z');
-    expect(isSettledDailyHead([dayBar('2024-03-13')], 'Asia/Hong_Kong', usEvening)).toBe(false);
-    expect(isSettledDailyHead([dayBar('2024-03-12')], ET, usEvening)).toBe(true);
-  });
-
-  it('only the head bar matters', () => {
-    const midSession = new Date('2024-03-12T15:00:00Z');
-    const bars = [dayBar('2024-03-08'), dayBar('2024-03-11'), dayBar('2024-03-12')];
-    expect(isSettledDailyHead(bars, ET, midSession)).toBe(false);
-  });
-
-  it('false for an empty or missing series', () => {
-    expect(isSettledDailyHead([], ET)).toBe(false);
-    expect(isSettledDailyHead(null, ET)).toBe(false);
-    expect(isSettledDailyHead(undefined, ET)).toBe(false);
+    expect(isSettledDailyHeadTime(dayBar('2024-03-13'), 'Asia/Hong_Kong', usEvening)).toBe(false);
+    expect(isSettledDailyHeadTime(dayBar('2024-03-12'), ET, usEvening)).toBe(true);
   });
 });
 
@@ -424,7 +411,7 @@ describe('daily head bar by trade date', () => {
       expect(session.priceMark).toBeNull();
       expect(session.foldDailyQuote).toBe(true);
     }
-    expect(isSettledDailyHead([{ time: thursdayBar }], 'America/New_York', thursdayMidday)).toBe(false);
+    expect(isSettledDailyHeadTime(thursdayBar, 'America/New_York', thursdayMidday)).toBe(false);
   });
 
   it('keeps the calendar date for a pair whose clock only falls back to New York: its day does not turn at 20:00', () => {

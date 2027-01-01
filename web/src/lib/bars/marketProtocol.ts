@@ -21,21 +21,10 @@ export type SchemaId =
   | 'ohlcv-4h'
   | 'ohlcv-1d';
 
-export const SCHEMA_IDS: readonly SchemaId[] = [
-  'ohlcv-1s',
-  'ohlcv-1m',
-  'ohlcv-5m',
-  'ohlcv-15m',
-  'ohlcv-30m',
-  'ohlcv-1h',
-  'ohlcv-4h',
-  'ohlcv-1d',
-];
-
 /**
  * Legacy interval strings ("1min", "1hour", ...) → protocol schema ids. The
  * mapping is 1:1 with the vocabulary the chart toolbar already emits.
- * (`ohlcv-1s` stays in {@link SCHEMA_IDS} — it's still on the wire as the WS
+ * (`ohlcv-1s` stays in {@link SchemaId} — it's still on the wire as the WS
  * forming-bar record schema — but no chart interval maps to it.)
  */
 export const INTERVAL_TO_SCHEMA: Record<string, SchemaId> = {

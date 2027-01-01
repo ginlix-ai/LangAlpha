@@ -170,39 +170,27 @@ function isTerminalish(status: PublicRunStatus): boolean {
 }
 
 /**
- * The seq-newest observation across layers. With both seqs known it's a pure
- * compare (equal seq / same run → terminal beats live). A local observation
- * has no seq (the chat stream doesn't carry run_seq): it's trusted for its
- * own runId until a seq-bearing layer speaks for that same run, and a local
- * LIVE claim for a run the feed hasn't seen yet (feed lag on run_started)
- * keeps the spinner rather than letting an older feed settle extinguish it.
+ * The observation that stands across layers. A local one has no seq (the chat
+ * stream doesn't carry run_seq): it's trusted for its own runId until the feed
+ * speaks for that same run, and a local LIVE claim for a run the feed hasn't
+ * seen yet (feed lag on run_started) keeps the spinner rather than letting an
+ * older feed settle extinguish it.
  */
 function effective(entry: ThreadEntry): LifecycleObservation | undefined {
   const { local, feed } = entry;
   if (!local) return feed;
   if (!feed) return local;
-  if (typeof local.runSeq === 'number' && typeof feed.runSeq === 'number') {
-    if (local.runSeq !== feed.runSeq) {
-      return local.runSeq > feed.runSeq ? local : feed;
-    }
+  if (local.runId && feed.runId && local.runId === feed.runId) {
+    // Same run: the seq-bearing feed observation is authoritative
+    // (terminal beats live at equal identity — a wedged local stream
+    // can't hold a spinner over a crash-recovered settle).
     return isTerminalish(feed.status) ? feed : local;
   }
-  if (typeof local.runSeq !== 'number') {
-    if (local.runId && feed.runId && local.runId === feed.runId) {
-      // Same run: the seq-bearing feed observation is authoritative
-      // (terminal beats live at equal identity — a wedged local stream
-      // can't hold a spinner over a crash-recovered settle).
-      return isTerminalish(feed.status) ? feed : local;
-    }
-    // Unmatched runs. A local LIVE claim wins even with no runId yet (the id
-    // latches only at response headers — a stale terminal feed obs must not
-    // kill the just-sent spinner); a local TERMINAL claim defers to the
-    // seq-bearing feed (a newer run may have started from another tab).
-    return isTerminalish(local.status) ? feed : local;
-  }
-  // Local has a seq but feed doesn't (feed observations always carry seq in
-  // practice) — trust the seq-bearing layer.
-  return local;
+  // Unmatched runs. A local LIVE claim wins even with no runId yet (the id
+  // latches only at response headers — a stale terminal feed obs must not
+  // kill the just-sent spinner); a local TERMINAL claim defers to the
+  // seq-bearing feed (a newer run may have started from another tab).
+  return isTerminalish(local.status) ? feed : local;
 }
 
 function setsEqual(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
@@ -555,25 +543,14 @@ export function getThreadAttention(): ThreadAttention {
 // Subscriptions
 // ---------------------------------------------------------------------------
 
-function subscribe(fn: () => void): () => void {
+/** Called after every change to what the store derives; for code outside React. */
+export function subscribeThreadLifecycle(fn: () => void): () => void {
   return state.emitter.subscribe(fn);
 }
 
-/** Called after every change to what the store derives; for code outside React. */
-export function subscribeThreadLifecycle(fn: () => void): () => void {
-  return subscribe(fn);
-}
-
-/** Per-thread lifecycle flags as primitives. Rows must subscribe here — never
- * to a whole set — so a run event re-renders only the row it belongs to, not
- * every row in every mounted list. */
-export function useThreadRunning(threadId: string): boolean {
-  return useSyncExternalStore(subscribe, () => state.running.has(threadId));
-}
-
-/** The same `running` set useThreadRunning subscribes to, read imperatively —
- * for event handlers that must branch on liveness at click time, where a
- * subscription can't be taken conditionally. Never call this during render. */
+/** The `isRunning` of `useThreadFlags`, read imperatively, for event handlers
+ * that must branch on liveness at click time, where a subscription can't be
+ * taken conditionally. Never call this during render. */
 export function isThreadRunning(threadId: string): boolean {
   return state.running.has(threadId);
 }
@@ -581,7 +558,7 @@ export function isThreadRunning(threadId: string): boolean {
 /** The newest run the user feed has reported for the thread, this tab's own
  *  stream aside: how a view learns that a run started somewhere else. */
 export function useThreadFeedRunId(threadId: string): string | null {
-  return useSyncExternalStore(subscribe, () => threadFeedObservation(threadId)?.runId ?? null);
+  return useSyncExternalStore(subscribeThreadLifecycle, () => threadFeedObservation(threadId)?.runId ?? null);
 }
 
 /** What the user feed last reported for the thread, this tab's own stream aside. */
@@ -589,29 +566,16 @@ export function threadFeedObservation(threadId: string): LifecycleObservation | 
   return state.threads.get(threadId)?.feed;
 }
 
-/** True while the thread's latest run is interrupted (waiting for input). */
-export function useThreadNeedsInput(threadId: string): boolean {
-  return useSyncExternalStore(subscribe, () => state.needsInput.has(threadId));
-}
-
 /** True when the thread finished off-screen and hasn't been viewed yet. */
 export function useThreadUnseen(threadId: string): boolean {
-  return useSyncExternalStore(subscribe, () => state.unseen.has(threadId));
+  return useSyncExternalStore(subscribeThreadLifecycle, () => state.unseen.has(threadId));
 }
 
-/** The thread's effective public status ('idle' when nothing is known). */
-export function useThreadRunStatus(threadId: string): PublicRunStatus {
-  return useSyncExternalStore(
-    subscribe,
-    () => state.effStatus.get(threadId) ?? 'idle',
-  );
-}
-
-/** `useThreadRunStatus` for several threads from ONE subscription, in the
- *  order asked. The snapshot is a string, so an emit about any other thread
- *  re-renders nothing. */
+/** Several threads' effective public statuses ('idle' when nothing is known)
+ *  from ONE subscription, in the order asked. The snapshot is a string, so an
+ *  emit about any other thread re-renders nothing. */
 export function useThreadRunStatuses(threadIds: readonly string[]): readonly PublicRunStatus[] {
-  const joined = useSyncExternalStore(subscribe, () => threadIds.map((id) => state.effStatus.get(id) ?? 'idle').join('|'));
+  const joined = useSyncExternalStore(subscribeThreadLifecycle, () => threadIds.map((id) => state.effStatus.get(id) ?? 'idle').join('|'));
   return useMemo(() => (joined ? (joined.split('|') as PublicRunStatus[]) : []), [joined]);
 }
 
@@ -644,7 +608,7 @@ function runStateKey(threadId: string): string {
  * other thread re-renders nothing.
  */
 export function useThreadRunStates(threadIds: readonly string[]): ThreadRunStates {
-  const revision = useSyncExternalStore(subscribe, () => threadIds.map(runStateKey).join('|'));
+  const revision = useSyncExternalStore(subscribeThreadLifecycle, () => threadIds.map(runStateKey).join('|'));
   return useMemo(() => {
     const keys = threadIds.length ? revision.split('|') : [];
     const status = new Map<string, PublicRunStatus>();
@@ -689,7 +653,7 @@ function packThreadFlags(threadId: string): number {
  * makes that one. Still per-thread — never subscribe a row to a whole set.
  */
 export function useThreadFlags(threadId: string): ThreadFlags {
-  const packed = useSyncExternalStore(subscribe, () => packThreadFlags(threadId));
+  const packed = useSyncExternalStore(subscribeThreadLifecycle, () => packThreadFlags(threadId));
   return useMemo(
     () => ({
       isRunning: (packed & 1) !== 0,
