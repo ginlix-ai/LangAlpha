@@ -9,9 +9,6 @@ const WORKSPACE = '5b0f6c9e-2d1a-4f3b-9c8e-7a6d5e4f3b2a';
 const THREAD = '8c1e2f3a-4b5c-4d6e-8f7a-9b0c1d2e3f4a';
 
 async function openOnStaleBuild(page) {
-  await page.addInitScript(() => {
-    localStorage.setItem('langalpha-onboarding-ignored-at', String(Date.now()));
-  });
   await mockAPI(page);
   // The tab's own build id is its entry's file name (/src/main.tsx on a dev
   // server, index-<hash>.js in a build), so this one is always newer.

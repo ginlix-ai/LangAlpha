@@ -29,7 +29,6 @@ export function installProbe(options) {
   const nativeRaf = (window.__raf && window.__raf.native) || window.requestAnimationFrame.bind(window);
   const ids = new WeakMap(); let nid = 0;
   const idOf = (el) => { if (!ids.has(el)) ids.set(el, ++nid); return ids.get(el); };
-  P.idOf = idOf;
 
   if (opts.scrollLog) try {
     const caller = () => String(new Error().stack).split('\n').slice(2, 12).map((l) => l.trim().slice(-48));
@@ -45,7 +44,7 @@ export function installProbe(options) {
       P.scrolls.push({ t: performance.now(), el: idOf(this), top: o && typeof o === 'object' ? o.top : a[1], beh: o && typeof o === 'object' ? o.behavior : 'auto', via: 'scrollTo', st: caller() });
       return orig.apply(this, a);
     };
-  } catch { /* entry type unsupported in this browser */ }
+  } catch { /* scrolling cannot be patched in this browser, so nothing is logged */ }
 
   let scroller = null;
   function findScroller() {

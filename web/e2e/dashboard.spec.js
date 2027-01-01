@@ -7,7 +7,6 @@ import {
   expect,
   mockAPI,
   resetMockServer,
-  configureSSE,
 } from './fixtures.js';
 import {
   defaultResponses,
@@ -29,16 +28,6 @@ const allIndexSnapshots = [
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
-
-/** Suppress the onboarding dialog via localStorage before page load. */
-async function suppressOnboarding(page) {
-  await page.addInitScript(() => {
-    localStorage.setItem(
-      'langalpha-onboarding-ignored-at',
-      String(Date.now()),
-    );
-  });
-}
 
 /** Additional routes beyond defaultResponses that the dashboard needs. */
 function dashboardOverrides(extra = {}) {
@@ -71,26 +60,8 @@ function dashboardOverrides(extra = {}) {
         body: JSON.stringify({ query: q, results, count: results.length }),
       });
     },
-    // stock names endpoint (POST)
-    'POST /market-data/stocks/names': { names: {} },
     ...extra,
   };
-}
-
-/**
- * Configure the mock SSE server for intraday index endpoints.
- * The app calls GET /api/v1/market-data/intraday/indexes/:symbol for each
- * index. These go to the mock server directly (not intercepted by page.route).
- */
-async function configureIntradayDefaults() {
-  const symbols = ['GSPC', 'IXIC', 'DJI', 'RUT', 'VIX'];
-  for (const sym of symbols) {
-    await configureSSE({
-      method: 'GET',
-      path: `/api/v1/market-data/intraday/indexes/${sym}`,
-      json: { data: [] },
-    });
-  }
 }
 
 /** The dashboard widget of the given registry type (`data-widget-type` on its frame). */
@@ -156,10 +127,8 @@ async function gridSettled(page) {
 // Test setup
 // ---------------------------------------------------------------------------
 
-test.beforeEach(async ({ page }) => {
+test.beforeEach(async () => {
   await resetMockServer();
-  await configureIntradayDefaults();
-  await suppressOnboarding(page);
 });
 
 test('a holdings-only dashboard can delete a watchlist item without fetching indexes or news', async ({ page }) => {
@@ -931,12 +900,6 @@ test.describe('Portfolio CRUD', () => {
 
 test.describe('Personalization', () => {
   test('the welcome banner appears until an investing profile is saved', async ({ page }) => {
-    // Do NOT suppress personalization for this test -- override beforeEach
-    await page.addInitScript(() => {
-      localStorage.removeItem('langalpha-onboarding-ignored-at');
-      localStorage.removeItem('langalpha-personalization-snoozed-at');
-    });
-
     await mockAPI(page, dashboardOverrides({
       'GET /users/me': {
         user_id: 'local-dev-user',

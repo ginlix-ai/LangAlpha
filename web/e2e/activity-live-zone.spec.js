@@ -492,8 +492,6 @@ test.describe('activity live zone', () => {
       await expect(page.getByText('Advanced Micro Devices', { exact: true }).first()).toBeVisible();
       await expect(spinner).toHaveCSS('padding-top', '12px');
       await expect(spinner).toHaveCSS('opacity', '1');
-      await page.waitForTimeout(250);
-      await page.screenshot({ path: `../output/playwright/live-spinner-after-${width}.png` });
       const fetches = page.locator('.titem.running').filter({ hasText: 'Web Fetch' });
       await expect(fetches).toHaveCount(3);
       await page.waitForTimeout(900);
@@ -510,7 +508,6 @@ test.describe('activity live zone', () => {
       // Subpixel layout: the same tolerance every other geometry check here uses.
       expect(Math.abs(gaps.before - 12)).toBeLessThan(0.5);
       expect(Math.abs(gaps.after - 12)).toBeLessThan(0.5);
-      await page.screenshot({ path: `../output/playwright/live-batch-after-${width}.png` });
     });
 
   }

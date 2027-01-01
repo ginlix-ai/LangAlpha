@@ -155,7 +155,6 @@ test.describe('SharedChat page', () => {
     // Verify the send button is disabled
     const sendButton = page.locator('button[disabled]').last();
     await expect(sendButton).toBeVisible();
-    await expect(sendButton).toBeDisabled();
   });
 
   test('invalid token shows error page', async ({ page }) => {

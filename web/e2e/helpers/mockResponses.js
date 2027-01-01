@@ -276,18 +276,6 @@ export const sseEvents = {
     },
   }),
 
-  artifact: (type, payload) => ({
-    event: 'artifact',
-    data: {
-      artifact_type: type,
-      artifact_id: `art-${Date.now()}`,
-      agent: 'main',
-      timestamp: new Date().toISOString(),
-      status: 'completed',
-      payload,
-    },
-  }),
-
   /** Backlog/live boundary on a reconnect stream. */
   caughtUp: () => ({ event: 'caught_up', data: {} }),
 
@@ -296,28 +284,9 @@ export const sseEvents = {
     data: { thread_id: threadId },
   }),
 
-  error: (message) => ({
-    event: 'error',
-    data: { error: message },
-  }),
-
   workspaceStatus: (status) => ({
     event: 'workspace_status',
     data: { status },
-  }),
-
-  contextWindow: (inputTokens = 1000, outputTokens = 100) => ({
-    event: 'context_window',
-    data: {
-      thread_id: 'b0000001-0000-4000-8000-000000000001',
-      agent: 'model:test',
-      action: 'token_usage',
-      signal: 'complete',
-      input_tokens: inputTokens,
-      output_tokens: outputTokens,
-      total_tokens: inputTokens + outputTokens,
-      threshold: 120000,
-    },
   }),
 
   keepalive: () => ({
@@ -336,60 +305,6 @@ export const sseEvents = {
       },
       total_credits: totalCredits,
       timestamp: new Date().toISOString(),
-    },
-  }),
-
-  createWorkspaceInterrupt: (interruptId, name, description) => ({
-    event: 'interrupt',
-    data: {
-      thread_id: 'b0000001-0000-4000-8000-000000000001',
-      interrupt_id: interruptId,
-      finish_reason: 'interrupt',
-      action_requests: [{
-        type: 'create_workspace',
-        workspace_name: name,
-        workspace_description: description,
-      }],
-    },
-  }),
-
-  startQuestionInterrupt: (interruptId, workspaceId, question) => ({
-    event: 'interrupt',
-    data: {
-      thread_id: 'b0000001-0000-4000-8000-000000000001',
-      interrupt_id: interruptId,
-      finish_reason: 'interrupt',
-      action_requests: [{
-        type: 'start_question',
-        workspace_id: workspaceId,
-        question: question,
-      }],
-    },
-  }),
-
-  navigateToWorkspaceResult: (toolCallId, workspaceId, question) => ({
-    event: 'tool_call_result',
-    data: {
-      thread_id: 'b0000001-0000-4000-8000-000000000001',
-      agent: 'tools',
-      id: `result-${toolCallId}`,
-      role: 'assistant',
-      content: JSON.stringify({ success: true, workspace_id: workspaceId, question, action: 'navigate_to_workspace' }),
-      content_type: 'text',
-      tool_call_id: toolCallId,
-    },
-  }),
-
-  createWorkspaceResult: (toolCallId, workspaceId, workspaceName) => ({
-    event: 'tool_call_result',
-    data: {
-      thread_id: 'b0000001-0000-4000-8000-000000000001',
-      agent: 'tools',
-      id: `result-${toolCallId}`,
-      role: 'assistant',
-      content: JSON.stringify({ success: true, workspace_id: workspaceId, workspace_name: workspaceName }),
-      content_type: 'text',
-      tool_call_id: toolCallId,
     },
   }),
 

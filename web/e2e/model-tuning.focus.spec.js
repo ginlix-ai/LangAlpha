@@ -23,7 +23,7 @@
  * are a segmented control under the list, arrowed through the same way.
  */
 import { test, expect, mockAPI } from './fixtures.js';
-import { defaultResponses, sampleThread } from './helpers/mockResponses.js';
+import { sampleThread } from './helpers/mockResponses.js';
 import { chatViewOverrides, replayNothing, TH } from './helpers/chatScenario.js';
 import { unpainted } from './helpers/focusPaint.js';
 
@@ -107,7 +107,6 @@ async function tabInto(page, within) {
 test.beforeEach(async ({ page }) => {
   await mockAPI(page, {
     ...threadRoutes(),
-    'GET /users/me/preferences': defaultResponses['GET /users/me/preferences'],
     ...overrides,
   });
   await replayNothing();
