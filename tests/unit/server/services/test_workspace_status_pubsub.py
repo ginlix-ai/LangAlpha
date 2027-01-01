@@ -22,7 +22,6 @@ from src.server.ports.workspace_status_pubsub import (
     subscribe_to_channel,
     subscribe_to_computer_status,
     subscribe_to_status,
-    wait_for_status_change,
     workspace_status_channel,
 )
 
@@ -405,22 +404,3 @@ async def test_subscribe_to_channel_is_the_shared_primitive(monkeypatch):
     assert pubsub.subscribed == ["user:events:u-1"]
     assert pubsub.unsubscribed == ["user:events:u-1"]
     assert pubsub.closed is True
-
-
-@pytest.mark.asyncio
-async def test_wait_for_status_change_returns_payload(monkeypatch):
-    payload = json.dumps({"workspace_id": "ws-1", "status": "running"})
-    pubsub = _FakePubsub([{"type": "message", "data": payload.encode()}])
-    _install_cache(
-        monkeypatch,
-        _FakeCache(enabled=True, client=_FakeRedisClient(pubsub_obj=pubsub)),
-    )
-
-    result = await wait_for_status_change("ws-1", timeout=0.1)
-    assert result == {"workspace_id": "ws-1", "status": "running"}
-
-
-@pytest.mark.asyncio
-async def test_wait_for_status_change_returns_none_when_disabled(monkeypatch):
-    _install_cache(monkeypatch, _FakeCache(enabled=False, client=None))
-    assert await wait_for_status_change("ws-1", timeout=0.05) is None

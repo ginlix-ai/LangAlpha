@@ -10,19 +10,14 @@ import pytest
 from pydantic import ValidationError
 
 from src.server.models.conversation import (
-    ConversationMessage,
     FeedbackRequest,
     FeedbackResponse,
-    MessageQuery,
-    MessageResponse,
-    ResponseFullDetail,
     SharePermissions,
     ThreadDeleteResponse,
     ThreadExternalIdRequest,
     ThreadShareRequest,
     ThreadShareResponse,
     ThreadUpdateRequest,
-    WorkspaceMessagesResponse,
     WorkspaceThreadListItem,
     WorkspaceThreadsListResponse,
 )
@@ -148,72 +143,6 @@ class TestFeedbackRequest:
     def test_invalid_rating(self):
         with pytest.raises(ValidationError):
             FeedbackRequest(turn_index=0, rating="neutral")
-
-
-# ---------------------------------------------------------------------------
-# ConversationMessage
-# ---------------------------------------------------------------------------
-
-
-class TestConversationMessage:
-    """ConversationMessage with query and optional response."""
-
-    def test_with_response(self):
-        query = MessageQuery(
-            query_id="q-1",
-            content="Hello",
-            type="initial",
-            created_at=NOW,
-        )
-        response = MessageResponse(
-            response_id="r-1",
-            status="completed",
-            created_at=NOW,
-        )
-        msg = ConversationMessage(
-            turn_index=0,
-            thread_id="t-1",
-            thread_index=0,
-            query=query,
-            response=response,
-        )
-        assert msg.response.status == "completed"
-
-    def test_without_response(self):
-        query = MessageQuery(
-            query_id="q-1",
-            content="Hello",
-            type="initial",
-            created_at=NOW,
-        )
-        msg = ConversationMessage(
-            turn_index=0,
-            thread_id="t-1",
-            thread_index=0,
-            query=query,
-        )
-        assert msg.response is None
-
-
-# ---------------------------------------------------------------------------
-# WorkspaceMessagesResponse
-# ---------------------------------------------------------------------------
-
-
-class TestWorkspaceMessagesResponse:
-    """WorkspaceMessagesResponse defaults."""
-
-    def test_defaults(self):
-        resp = WorkspaceMessagesResponse(
-            workspace_id="ws-1",
-            user_id="u-1",
-            created_at=NOW,
-            updated_at=NOW,
-        )
-        assert resp.messages == []
-        assert resp.total_messages == 0
-        assert resp.has_more is False
-        assert resp.name is None
 
 
 # ---------------------------------------------------------------------------

@@ -88,14 +88,6 @@ class _InstrumentRow(BaseModel):
 # =============================================================================
 
 
-KNOWN_INSTRUMENT_TYPES: frozenset[str] = frozenset(
-    {"stock", "etf", "index", "crypto", "future", "commodity", "currency"}
-)
-"""Canonical instrument types. Extra values are accepted (the agent may classify
-holdings outside this set, e.g. 'cash_management') so the column is treated as
-an open vocabulary; this set documents the conventional values."""
-
-
 def normalize_instrument_type(v: Any) -> Any:
     if isinstance(v, str):
         return v.strip().lower()
@@ -286,14 +278,6 @@ class UserBase(UserProfileFields):
     email: Optional[str] = Field(None, max_length=255, description="User email")
 
 
-class UserCreate(UserBase):
-    """Request model for creating a new user."""
-
-    user_id: str = Field(
-        ..., max_length=255, description="External auth ID (e.g., Clerk, Auth0)"
-    )
-
-
 # Where a user chose to work, asked once by the desktop app's first run and
 # read only while they have no computer Home can live on: ``own_machine``
 # keeps a cloud computer from being built for them. None is a user never
@@ -464,12 +448,6 @@ class UserPreferencesBase(BaseModel):
     model_preference: Optional[ModelPreference] = Field(
         default_factory=ModelPreference, description="Model catalog, routing and tuning settings"
     )
-
-
-class UserPreferencesCreate(UserPreferencesBase):
-    """Request model for creating user preferences."""
-
-    pass
 
 
 class UserPreferencesUpdate(UserPreferencesBase):

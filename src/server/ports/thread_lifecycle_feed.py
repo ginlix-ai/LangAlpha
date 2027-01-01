@@ -263,13 +263,11 @@ async def publish_user_event(
 # Subscription — the feed endpoint's transport
 # ---------------------------------------------------------------------------
 
-UserEventWaitFn = ChannelWaitFn
-
 
 @asynccontextmanager
 async def subscribe_to_user_events(
     user_id: str,
-) -> AsyncIterator[Optional[UserEventWaitFn]]:
+) -> AsyncIterator[Optional[ChannelWaitFn]]:
     """Subscribe to a user's event channel (see subscribe_to_channel)."""
     async with subscribe_to_channel(user_events_channel(user_id)) as wait:
         yield wait

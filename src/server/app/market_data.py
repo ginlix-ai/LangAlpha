@@ -36,8 +36,7 @@ from src.server.models.market_data import (
     SnapshotData,
     SnapshotResponse,
     MarketStatusResponse,
-    STOCK_INTERVALS,
-    INDEX_INTERVALS,
+    SUPPORTED_INTERVALS,
 )
 from src.server.app.bars import resolve_instrument
 from src.server.services.cache.intraday_cache_service import (
@@ -305,11 +304,11 @@ async def _get_daily(
 
 
 def _check_interval(interval: str, is_index: bool) -> None:
-    allowed, kind = (INDEX_INTERVALS, "indexes") if is_index else (STOCK_INTERVALS, "stocks")
-    if interval not in allowed:
+    if interval not in SUPPORTED_INTERVALS:
+        kind = "indexes" if is_index else "stocks"
         raise HTTPException(
             status_code=422,
-            detail=f"Invalid interval '{interval}' for {kind}. Supported: {', '.join(allowed)}"
+            detail=f"Invalid interval '{interval}' for {kind}. Supported: {', '.join(SUPPORTED_INTERVALS)}"
         )
 
 

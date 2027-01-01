@@ -66,9 +66,6 @@ ChannelWaitFn = Callable[
     [Optional[float]], Awaitable[Tuple[str, Optional[dict]]]
 ]
 
-# Historical alias — subscribe_to_status yields the same tri-state wait fn.
-WaitFn = ChannelWaitFn
-
 
 async def _publish(channel: str, payload: dict, extra: Optional[dict]) -> None:
     """Best-effort publish. Never raises. See ``publish_status_change``."""
@@ -301,22 +298,3 @@ async def subscribe_to_computer_status(
     """Subscribe to a machine's status channel (see subscribe_to_channel)."""
     async with subscribe_to_channel(status_channel(str(computer_id))) as wait:
         yield wait
-
-
-async def wait_for_status_change(
-    workspace_id: str,
-    *,
-    timeout: float,
-    computer_id: Optional[str] = None,
-) -> Optional[dict]:
-    """Subscribe once and wait for a single status-change payload.
-
-    Returns the payload, or ``None`` if Redis is disabled, the subscription
-    breaks, or the timeout elapses without a message. Convenience wrapper
-    used by callers that don't need a long-lived subscription.
-    """
-    async with subscribe_to_status(workspace_id, computer_id=computer_id) as wait:
-        if wait is None:
-            return None
-        _kind, payload = await wait(timeout)
-        return payload

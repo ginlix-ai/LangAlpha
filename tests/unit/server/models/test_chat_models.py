@@ -18,7 +18,6 @@ from src.server.models.chat import (
     HITLDecision,
     HITLResponse,
     SubagentMessageRequest,
-    TTSRequest,
     serialize_hitl_response_map,
     summarize_hitl_response_map,
 )
@@ -403,20 +402,6 @@ class TestChatRequest:
 # ---------------------------------------------------------------------------
 # Utility request models
 # ---------------------------------------------------------------------------
-
-
-class TestTTSRequest:
-    """TTSRequest defaults."""
-
-    def test_defaults(self):
-        req = TTSRequest(text="hello world")
-        assert req.text == "hello world"
-        assert req.speed_ratio == 1.0
-        assert req.encoding == "mp3"
-
-    def test_text_required(self):
-        with pytest.raises(ValidationError):
-            TTSRequest()
 
 
 class TestSubagentMessageRequest:

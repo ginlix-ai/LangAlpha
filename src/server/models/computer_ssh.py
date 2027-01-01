@@ -343,9 +343,6 @@ class ComputerSSHTunnelRequest(_ScriptForm):
     hostname: str = ""
 
 
-ComputerSSHHealthReason = Health
-
-
 # A check's name and failure kind are fixed words; one a helper sends past
 # this is cut, never refused, so its other checks still count.
 _CHECK_WORD_MAX = 64
@@ -403,7 +400,7 @@ class ComputerSSHHealth(BaseModel):
     """What a tunneled machine's helper last said of itself, or that it has
     said nothing for a while, for the sentence its owner is shown."""
 
-    reason: ComputerSSHHealthReason = Field(
+    reason: Health = Field(
         description=(
             "connected (its helper said hello on the live tunnel), asleep, shut_down, "
             "stopped (the helper was stopped, by its owner or a Mac's shutdown), "
