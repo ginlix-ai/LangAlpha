@@ -14,10 +14,12 @@ from src.server.models.computer import ComputerSSHPairingReport
 from src.server.services.ssh_pairing import dial, flow, script, state
 from tests.unit.server.services.ssh_pairing_fakes import (
     _FAKE_CURL,
+    _TUNNEL_FAKES,
+    _fake_bin,
+    _serve,
     _KEY,
     _TUNNEL_NAME,
     _Redis,
-    _pairing,
     _store,
 )
 
@@ -34,27 +36,8 @@ def redis(monkeypatch):
     return fake
 
 
-def _serve(monkeypatch, *, tunnels=False):
-    async def load(token):
-        return _pairing(token=token)
-
-    async def key(user_id):
-        return {"public_key": _OURS}
-
-    monkeypatch.setattr(state, "load", load)
-    monkeypatch.setattr(script, "ensure_client_key", key)
-    monkeypatch.setattr(script, "tunnels_enabled", lambda: tunnels)
-    monkeypatch.setattr(
-        script, "deployment_tunnel_name", AsyncMock(return_value=_TUNNEL_NAME)
-    )
-
-
 def _machine_with(tmp_path, fakes):
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    for name, body in {"uname": "echo Linux", **fakes}.items():
-        (bin_dir / name).write_text(f"#!/bin/sh\n{body}\n")
-        (bin_dir / name).chmod(0o755)
+    bin_dir = _fake_bin(tmp_path, {"uname": "echo Linux", **fakes})
     home = tmp_path / "home"
     (home / ".ssh").mkdir(parents=True)
     return {"HOME": str(home), "PATH": f"{bin_dir}:/usr/bin:/bin"}
@@ -87,7 +70,7 @@ _CONNECTED = {"curl": _FAKE_CURL + 'printf "Connected.\\n200"'}
 async def test_pairing_again_leaves_one_line_for_the_key(tmp_path, monkeypatch, before):
     """sshd takes the first line that matches, so an older broad line left
     above the new one would stay in force."""
-    _serve(monkeypatch)
+    _serve(monkeypatch, tunnels=False)
     env = _machine_with(tmp_path, _CONNECTED)
     with open(f"{env['HOME']}/.ssh/authorized_keys", "w") as f:
         f.write(f"{_OTHERS}\n{before}\n")
@@ -107,7 +90,7 @@ async def test_pairing_again_leaves_one_line_for_the_key(tmp_path, monkeypatch, 
 async def test_a_line_the_owner_changed_is_kept_and_none_broader_added(
     tmp_path, monkeypatch, theirs
 ):
-    _serve(monkeypatch)
+    _serve(monkeypatch, tunnels=False)
     env = _machine_with(tmp_path, _CONNECTED)
     with open(f"{env['HOME']}/.ssh/authorized_keys", "w") as f:
         f.write(f"{theirs}\n")
@@ -123,7 +106,7 @@ async def test_a_line_the_owner_changed_is_kept_and_none_broader_added(
 async def test_a_linked_file_still_gets_the_line(tmp_path, monkeypatch):
     """A file the script does not rewrite in place, as one a dotfile manager
     links there, is added to as before."""
-    _serve(monkeypatch)
+    _serve(monkeypatch, tunnels=False)
     env = _machine_with(tmp_path, _CONNECTED)
     real = tmp_path / "dotfiles-keys"
     real.write_text(f"{_OTHERS}\n")
@@ -141,7 +124,7 @@ async def test_asked_for_the_older_line_the_script_puts_it_in_place_and_reports_
     tmp_path, monkeypatch, login_from
 ):
     """What a Dropbear or an OpenSSH older than 7.2 needs, in one command."""
-    _serve(monkeypatch)
+    _serve(monkeypatch, tunnels=False)
     env = _machine_with(
         tmp_path,
         {
@@ -168,7 +151,7 @@ async def test_asked_for_the_older_line_over_one_changed_by_hand_the_script_stop
 ):
     """The line stays as the owner left it, so reporting again on the older
     line would only be turned away the same way, and told as a generic refusal."""
-    _serve(monkeypatch)
+    _serve(monkeypatch, tunnels=False)
     theirs = f'from="10.0.0.9",no-pty {_OURS}'
     env = _machine_with(
         tmp_path,
@@ -197,6 +180,7 @@ def _tunnel_fakes(second_answer: str) -> dict[str, str]:
     """A Linux machine whose first report is sent off to tunnel, and whose
     report through the tunnel is answered ``second_answer``."""
     return {
+        **_TUNNEL_FAKES,
         "curl": _FAKE_CURL
         + f"""
 case $(cat "$HOME/curl-config") in
@@ -205,17 +189,6 @@ case $(cat "$HOME/curl-config") in
   *) n=$(( $(cat "$HOME/reports" 2>/dev/null || echo 0) + 1 )); echo $n > "$HOME/reports"
     if [ $n = 1 ]; then printf 'tunnel\\nIt connects out.\\n202'; else printf '{second_answer}'; fi ;;
 esac""",
-        "ssh-keyscan": "echo localhost ssh-ed25519 AAAAmachine",
-        "ssh-keygen": """
-y=
-while [ $# -gt 0 ]; do case $1 in -y) y=1 ;; -f) f=$2; shift ;; esac; shift; done
-if [ -n "$y" ]; then echo "ssh-ed25519 AAAA$(cksum < "$f" | cut -d' ' -f1)"
-else echo "key $$" > "$f" && echo "ssh-ed25519 AAAAx" > "$f.pub"; fi""",
-        "ssh": "exit 0",
-        "systemctl": 'echo "$*" >> "$HOME/systemctl.log"',
-        "loginctl": "exit 0",
-        "crontab": "exit 0",
-        "launchctl": "exit 1",
     }
 
 

@@ -4,9 +4,10 @@ and the few Redis commands a pairing uses."""
 import json
 import time
 from datetime import datetime, timedelta, timezone
+from unittest.mock import AsyncMock
 
 from harness.config.core import SSHConfig
-from src.server.services.ssh_pairing import state
+from src.server.services.ssh_pairing import script, state
 
 _KEY = (
     "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl"
@@ -37,6 +38,62 @@ def _pairing(*, token="abc", base="https://example.com", expires_in=15 * 60, **f
         expires_at=datetime.now(timezone.utc) + timedelta(seconds=expires_in),
         **fields,
     )
+
+
+def _serve(monkeypatch, pairing=None, tunnel_name=_TUNNEL_NAME, tunnels=None):
+    """The script's render for *pairing*, its key ours. *tunnels* says whether
+    the deployment offers them, else that is left as it is."""
+
+    async def load(token):
+        return pairing if pairing is not None else _pairing(token=token)
+
+    async def key(user_id):
+        return {"public_key": f"{_KEY} langalpha"}
+
+    monkeypatch.setattr(state, "load", load)
+    monkeypatch.setattr(script, "ensure_client_key", key)
+    monkeypatch.setattr(
+        script, "deployment_tunnel_name", AsyncMock(return_value=tunnel_name)
+    )
+    if tunnels is not None:
+        monkeypatch.setattr(script, "tunnels_enabled", lambda: tunnels)
+
+
+def _fake_bin(tmp_path, fakes):
+    """A PATH folder of sh stand-ins, one per command in *fakes*."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    for name, body in fakes.items():
+        (bin_dir / name).write_text(f"#!/bin/sh\n{body}\n")
+        (bin_dir / name).chmod(0o755)
+    return bin_dir
+
+
+# Stand-ins for what a tunneled run reaches on a Linux machine, the service
+# managers among them, so nothing here starts, stops or reads a real service.
+# The report answers 202 to send the run off to tunnel, and then 200.
+_TUNNEL_FAKES = {
+    "uname": "echo Linux",
+    "curl": _FAKE_CURL
+    + """
+case $(cat "$HOME/curl-config") in
+  *'/tunnel"'*) printf 'tunnel_id=%s\\ngateway_host=gw.example\\ngateway_port=2022\\n' "$TID"
+    printf 'known_hosts=[gw.example]:2022 ssh-ed25519 AAAAgateway\\n200' ;;
+  *) n=$(( $(cat "$HOME/reports" 2>/dev/null || echo 0) + 1 )); echo $n > "$HOME/reports"
+    if [ $((n % 2)) = 1 ]; then printf 'tunnel\\nIt connects out.\\n202'; else printf 'Connected.\\n200'; fi ;;
+esac""",
+    "ssh-keyscan": "echo localhost ssh-ed25519 AAAAmachine",
+    "ssh-keygen": """
+y=
+while [ $# -gt 0 ]; do case $1 in -y) y=1 ;; -f) f=$2; shift ;; esac; shift; done
+if [ -n "$y" ]; then echo "ssh-ed25519 AAAA$(cksum < "$f" | cut -d' ' -f1)"
+else echo "key $$" > "$f" && echo "ssh-ed25519 AAAAx" > "$f.pub"; fi""",
+    "ssh": "exit 0",
+    "systemctl": 'echo "$*" >> "$HOME/systemctl.log"',
+    "loginctl": "exit 0",
+    "crontab": "exit 0",
+    "launchctl": 'echo "$*" >> "$HOME/launchctl.log"; exit 1',
+}
 
 
 class _Redis:
