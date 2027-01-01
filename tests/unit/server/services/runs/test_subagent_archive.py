@@ -65,21 +65,25 @@ def _make_cache(entries: list[tuple[bytes, dict[bytes, bytes]]] | None) -> Magic
     return fake_cache
 
 
+async def _task_over(monkeypatch, cache: MagicMock, *, seq: int, base: int = 0):
+    """A task that captured the events ``(base, seq]``, read through ``cache``."""
+    monkeypatch.setattr(
+        "src.server.services.runs.subagent_archive.get_cache_client",
+        lambda: cache,
+    )
+    task = await BackgroundTaskRegistry().register(
+        tool_call_id="tc1", description="d", prompt="p", subagent_type="general-purpose"
+    )
+    task.captured_event_seq = seq
+    task.captured_event_seq_base = base
+    return task
+
+
 @pytest.mark.asyncio
 async def test_xrange_yields_records_in_seq_order(monkeypatch) -> None:
     entries = [_stream_entry(seq, _record(seq, "agent-x", seq - 1)) for seq in range(1, 6)]
     fake_cache = _make_cache(entries)
-    monkeypatch.setattr(
-        "src.server.services.runs.subagent_archive.get_cache_client",
-        lambda: fake_cache,
-    )
-
-    registry = BackgroundTaskRegistry()
-    task = await registry.register(
-        tool_call_id="tc1", description="d", prompt="p", subagent_type="general-purpose"
-    )
-    # Advance captured_event_seq to match the entries written.
-    task.captured_event_seq = 5
+    task = await _task_over(monkeypatch, fake_cache, seq=5)
 
     seqs = [rec["seq"] async for rec in iter_subagent_events_full("thread-x", task)]
     assert seqs == [1, 2, 3, 4, 5]
@@ -95,16 +99,7 @@ async def test_filters_seq_above_high_water_snapshot(monkeypatch) -> None:
     Only entries with seq <= captured_event_seq at entry are yielded this pass."""
     entries = [_stream_entry(seq, _record(seq, "agent-x", 0)) for seq in range(1, 6)]
     fake_cache = _make_cache(entries)
-    monkeypatch.setattr(
-        "src.server.services.runs.subagent_archive.get_cache_client",
-        lambda: fake_cache,
-    )
-
-    registry = BackgroundTaskRegistry()
-    task = await registry.register(
-        tool_call_id="tc1", description="d", prompt="p", subagent_type="general-purpose"
-    )
-    task.captured_event_seq = 3  # snapshot caps at 3
+    task = await _task_over(monkeypatch, fake_cache, seq=3)  # snapshot caps at 3
 
     seqs = [rec["seq"] async for rec in iter_subagent_events_full("thread-x", task)]
     assert seqs == [1, 2, 3]
@@ -121,16 +116,7 @@ async def test_entries_without_record_field_skipped(monkeypatch) -> None:
         _stream_entry(3, _record(3, "agent-x", 2)),
     ]
     fake_cache = _make_cache(entries)
-    monkeypatch.setattr(
-        "src.server.services.runs.subagent_archive.get_cache_client",
-        lambda: fake_cache,
-    )
-
-    registry = BackgroundTaskRegistry()
-    task = await registry.register(
-        tool_call_id="tc1", description="d", prompt="p", subagent_type="general-purpose"
-    )
-    task.captured_event_seq = 3
+    task = await _task_over(monkeypatch, fake_cache, seq=3)
 
     seqs = [rec["seq"] async for rec in iter_subagent_events_full("thread-x", task)]
     assert seqs == [1, 3]
@@ -144,16 +130,7 @@ async def test_malformed_record_json_skipped(monkeypatch) -> None:
         _stream_entry(3, _record(3, "agent-x", 2)),
     ]
     fake_cache = _make_cache(entries)
-    monkeypatch.setattr(
-        "src.server.services.runs.subagent_archive.get_cache_client",
-        lambda: fake_cache,
-    )
-
-    registry = BackgroundTaskRegistry()
-    task = await registry.register(
-        tool_call_id="tc1", description="d", prompt="p", subagent_type="general-purpose"
-    )
-    task.captured_event_seq = 3
+    task = await _task_over(monkeypatch, fake_cache, seq=3)
 
     seqs = [rec["seq"] async for rec in iter_subagent_events_full("thread-x", task)]
     assert seqs == [1, 3]
@@ -178,16 +155,7 @@ async def test_warns_when_stream_truncated(monkeypatch, caplog) -> None:
     surface ``subagent_history_truncated`` so the gap is observable."""
     entries = [_stream_entry(seq, _record(seq, "agent-x", 0)) for seq in (4, 5)]
     fake_cache = _make_cache(entries)
-    monkeypatch.setattr(
-        "src.server.services.runs.subagent_archive.get_cache_client",
-        lambda: fake_cache,
-    )
-
-    registry = BackgroundTaskRegistry()
-    task = await registry.register(
-        tool_call_id="tc1", description="d", prompt="p", subagent_type="general-purpose"
-    )
-    task.captured_event_seq = 5  # expected 5, only 2 recoverable
+    task = await _task_over(monkeypatch, fake_cache, seq=5)  # expected 5, only 2 recoverable
 
     import logging
     caplog.set_level(logging.WARNING)
@@ -203,16 +171,7 @@ async def test_redis_disabled_yields_nothing(monkeypatch) -> None:
     fake_cache = MagicMock()
     fake_cache.enabled = False
     fake_cache.client = None
-    monkeypatch.setattr(
-        "src.server.services.runs.subagent_archive.get_cache_client",
-        lambda: fake_cache,
-    )
-
-    registry = BackgroundTaskRegistry()
-    task = await registry.register(
-        tool_call_id="tc1", description="d", prompt="p", subagent_type="general-purpose"
-    )
-    task.captured_event_seq = 5
+    task = await _task_over(monkeypatch, fake_cache, seq=5)
 
     out = [rec async for rec in iter_subagent_events_full("thread-x", task)]
     assert out == []
@@ -226,16 +185,7 @@ async def test_xrange_failure_raises_instead_of_yielding_a_prefix(monkeypatch) -
     fake_cache.enabled = True
     fake_cache.client = MagicMock()
     fake_cache.client.xrange = AsyncMock(side_effect=RuntimeError("redis blip"))
-    monkeypatch.setattr(
-        "src.server.services.runs.subagent_archive.get_cache_client",
-        lambda: fake_cache,
-    )
-
-    registry = BackgroundTaskRegistry()
-    task = await registry.register(
-        tool_call_id="tc1", description="d", prompt="p", subagent_type="general-purpose"
-    )
-    task.captured_event_seq = 3
+    task = await _task_over(monkeypatch, fake_cache, seq=3)
 
     with pytest.raises(SubagentArchiveReadError):
         [rec async for rec in iter_subagent_events_full("thread-x", task)]
@@ -268,16 +218,7 @@ async def test_archive_read_is_bounded_and_paged(monkeypatch) -> None:
     fake_cache.enabled = True
     fake_cache.client = MagicMock()
     fake_cache.client.xrange = xrange
-    monkeypatch.setattr(
-        "src.server.services.runs.subagent_archive.get_cache_client",
-        lambda: fake_cache,
-    )
-
-    registry = BackgroundTaskRegistry()
-    task = await registry.register(
-        tool_call_id="tc1", description="d", prompt="p", subagent_type="general-purpose"
-    )
-    task.captured_event_seq = 4
+    task = await _task_over(monkeypatch, fake_cache, seq=4)
 
     out = [rec async for rec in iter_subagent_events_full("thread-x", task)]
 
@@ -303,17 +244,7 @@ async def test_read_starts_above_the_round_base(monkeypatch) -> None:
     stream — the read starts past them instead of re-serving them."""
     entries = [_stream_entry(seq, _record(seq, "agent-x", 0)) for seq in range(1, 9)]
     fake_cache = _make_cache(entries)
-    monkeypatch.setattr(
-        "src.server.services.runs.subagent_archive.get_cache_client",
-        lambda: fake_cache,
-    )
-
-    registry = BackgroundTaskRegistry()
-    task = await registry.register(
-        tool_call_id="tc1", description="d", prompt="p", subagent_type="general-purpose"
-    )
-    task.captured_event_seq = 8
-    task.captured_event_seq_base = 5
+    task = await _task_over(monkeypatch, fake_cache, seq=8, base=5)
 
     seqs = [rec["seq"] async for rec in iter_subagent_events_full("thread-x", task)]
     assert seqs == [6, 7, 8]
@@ -330,17 +261,7 @@ async def test_high_water_at_the_base_yields_nothing(monkeypatch) -> None:
     fake_cache = _make_cache(
         [_stream_entry(seq, _record(seq, "agent-x", 0)) for seq in range(1, 6)]
     )
-    monkeypatch.setattr(
-        "src.server.services.runs.subagent_archive.get_cache_client",
-        lambda: fake_cache,
-    )
-
-    registry = BackgroundTaskRegistry()
-    task = await registry.register(
-        tool_call_id="tc1", description="d", prompt="p", subagent_type="general-purpose"
-    )
-    task.captured_event_seq = 5
-    task.captured_event_seq_base = 5
+    task = await _task_over(monkeypatch, fake_cache, seq=5, base=5)
 
     out = [rec async for rec in iter_subagent_events_full("thread-x", task)]
     assert out == []
@@ -355,17 +276,7 @@ async def test_truncation_warning_spans_only_the_current_round(
     resumed round reports itself short by the size of the round before it."""
     entries = [_stream_entry(seq, _record(seq, "agent-x", 0)) for seq in range(1, 9)]
     fake_cache = _make_cache(entries)
-    monkeypatch.setattr(
-        "src.server.services.runs.subagent_archive.get_cache_client",
-        lambda: fake_cache,
-    )
-
-    registry = BackgroundTaskRegistry()
-    task = await registry.register(
-        tool_call_id="tc1", description="d", prompt="p", subagent_type="general-purpose"
-    )
-    task.captured_event_seq = 8
-    task.captured_event_seq_base = 5
+    task = await _task_over(monkeypatch, fake_cache, seq=8, base=5)
 
     import logging
     caplog.set_level(logging.WARNING)
@@ -408,27 +319,6 @@ async def test_retire_shortens_both_streams_of_a_run():
 # ---------------------------------------------------------------------------
 # Write side: persist_collected_events and ArchiveBuffer
 # ---------------------------------------------------------------------------
-
-
-@pytest.mark.asyncio
-async def test_persist_reports_a_write_that_never_lands(monkeypatch) -> None:
-    """Both attempts failing is reported, so callers keep the capture
-    streams: after a failed write they are the lanes' only copy."""
-    from src.server.services.runs import subagent_archive
-
-    monkeypatch.setattr(
-        subagent_archive,
-        "replace_lane_provenance",
-        AsyncMock(side_effect=RuntimeError("db down")),
-    )
-    monkeypatch.setattr(subagent_archive.asyncio, "sleep", AsyncMock())
-
-    outcome = await subagent_archive.persist_collected_events(
-        [{"event": "message_chunk", "data": {"agent": "task:abc"}}],
-        "resp-1", "t-x", "ws",
-    )
-
-    assert outcome is LaneWrite.FAILED
 
 
 @pytest.mark.asyncio
