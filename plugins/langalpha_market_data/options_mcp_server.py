@@ -45,26 +45,15 @@ from data_client.langalpha_data import (
 )
 from market_protocol import market_of, to_canonical, to_display
 
-try:
-    from _envelope import (
-        CANONICAL_INTERVALS,
-        error_from_exception,
-        error_from_upstream,
-        make_error,
-        make_response,
-        limit_error,
-        resolve_interval,
-    )
-except ModuleNotFoundError:  # imported as a package module (tests)
-    from mcp_servers._envelope import (
-        CANONICAL_INTERVALS,
-        error_from_exception,
-        error_from_upstream,
-        make_error,
-        make_response,
-        limit_error,
-        resolve_interval,
-    )
+from mcp_servers._envelope import (
+    CANONICAL_INTERVALS,
+    error_from_exception,
+    error_from_upstream,
+    make_error,
+    make_response,
+    limit_error,
+    resolve_interval,
+)
 
 from mcp_servers._dates import DateBoundError, daily_days
 
@@ -349,8 +338,6 @@ async def get_options_snapshot(
         last_updated, timeframe}. Times exchange-local "YYYY-MM-DDTHH:MM:SS";
         prices in `currency` major units. On error: {error: <code>, detail}.
     """
-    if isinstance(symbols, str):  # Legacy positional calls
-        symbols = symbols.split(",")
     tickers = [t.strip() for t in symbols if t.strip()]
     if not tickers:
         return make_error("invalid_argument", "Pass at least one OCC contract in symbols.")

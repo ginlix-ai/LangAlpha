@@ -23,10 +23,10 @@ class _CookieCacheWithA3:
 
     yfinance reads the cached cookie's ``A3`` without checking it is there, so
     one saved without it fails every request in every later process with
-    ``KeyError: 'A3'``. Such an entry reads as a miss and is deleted. The cache
-    stays: yfinance refetches the cookie on every request without it. The
-    sandbox servers carry the same guard in ``mcp_servers/_yf_common.py``,
-    since this package is mirrored into sandboxes where that one may not import.
+    ``KeyError: 'A3'``; a sandbox keeps its home, so that is every yfinance
+    tool in the workspace for good. Such an entry reads as a miss and is
+    deleted, which also clears it for code that imports yfinance itself. The
+    cache stays: yfinance refetches the cookie on every request without it.
     """
 
     checks_a3 = True
