@@ -28,6 +28,7 @@ if TYPE_CHECKING:
     from harness.agent.middleware.steering import TaskResume
 
 from src.server.services.report_back._owner import turn_owner
+from src.server.services.report_back.steer_executor import _ours
 
 logger = logging.getLogger(__name__)
 
@@ -440,15 +441,6 @@ async def release_resumes(
 # ---------------------------------------------------------------------------
 # Resume, when no main turn is live (the ``steer`` executor routes here)
 # ---------------------------------------------------------------------------
-
-
-def _ours(row: dict | None, attempts: int) -> bool:
-    return bool(
-        row
-        and row.get("status") == "claimed"
-        and row.get("attempts") == attempts
-        and "outcome" not in (row.get("payload") or {})
-    )
 
 
 async def _computer_full(thread_id: str, task_id: str, user_id: str, workspace_id: str | None) -> bool:

@@ -9,7 +9,6 @@ rule both slices settle on live here.
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 from collections.abc import Iterable
 from dataclasses import dataclass, field
@@ -20,6 +19,7 @@ from src.server.contracts.handoff_keys import (
     RB_DONE_MAX,
     analyst_thread_of,
     decode,
+    json_dict,
     origin_key,
     rb_done_key,
     rb_run_key,
@@ -147,7 +147,7 @@ async def _read_watch(thread_id: str) -> _Watch:
         # reap them best-effort (the Lua re-checks EXISTS per member,
         # so a racing reserve is never touched).
         origins_raw = await cache.client.mget([origin_key(m) for m in members])
-        origins = {m: _json_dict(o) for m, o in zip(members, origins_raw)}
+        origins = {m: json_dict(o) for m, o in zip(members, origins_raw)}
         orphans = [m for m, o in zip(members, origins_raw) if o is None]
         if orphans:
             members = [m for m in members if m not in orphans]
@@ -174,7 +174,7 @@ async def _read_watch(thread_id: str) -> _Watch:
     ptr_raw = await cache.client.mget([rb_run_key(thread_id, analyst) for analyst in members])
     pointers = {
         m: ptr
-        for m, ptr in zip(members, map(_json_dict, ptr_raw))
+        for m, ptr in zip(members, map(json_dict, ptr_raw))
         if ptr and ptr.get("run_id")
     }
     # A later run on an analyst's thread under the same dispatch
@@ -355,14 +355,3 @@ def _settles(ptr: dict | None, origin: dict | None, ended: list[str]) -> bool:
         return False
     gen = ptr.get("dispatch_gen")
     return bool(gen) and gen == (origin or {}).get("dispatch_gen")
-
-
-def _json_dict(raw) -> dict | None:
-    """A raw Redis JSON value as a dict, or None for a missing or malformed one."""
-    if raw is None:
-        return None
-    try:
-        value = json.loads(raw)
-    except (TypeError, ValueError):
-        return None
-    return value if isinstance(value, dict) else None

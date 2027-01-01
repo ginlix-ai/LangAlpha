@@ -30,6 +30,7 @@ from src.server.contracts.handoff_keys import (
     ORIGIN_WORKSPACE_FIELD,
     ORIGIN_TTL,
     decode,
+    json_dict,
     origin_key,
     rb_resolved_key,
     rb_run_key,
@@ -223,19 +224,15 @@ return 1
 """.replace("REQUESTS_FIELD", f"'{RF.KEY}'")
 
 
-def _cap_error_thread() -> str:
-    return (
-        f"too many concurrent analyses on this thread "
-        f"(max {MAX_DISPATCH_PER_THREAD}); this one was not started. You will be "
-        f"notified when one finishes; dispatch it again then"
-    )
-
-
-def _cap_error_user() -> str:
-    return (
-        f"too many concurrent analyses running "
-        f"(max {MAX_DISPATCH_PER_USER}); try again after one finishes"
-    )
+_CAP_ERROR_THREAD = (
+    f"too many concurrent analyses on this thread "
+    f"(max {MAX_DISPATCH_PER_THREAD}); this one was not started. You will be "
+    f"notified when one finishes; dispatch it again then"
+)
+_CAP_ERROR_USER = (
+    f"too many concurrent analyses running "
+    f"(max {MAX_DISPATCH_PER_USER}); try again after one finishes"
+)
 
 
 # Phantom-refusal admission gate + pre-START intent stamp, ONE script: the
@@ -460,19 +457,13 @@ class _DispatchSlot:
     """Typed outcome of ``reserve()``.
 
     ``error`` (an over-cap message or ``"dispatch_failed"``) tells the caller to
-    abort, and ``cap`` names the cap (``"thread"`` or ``"user"``) when one
-    refused it; ``wired`` is True only when watch-set membership is durably in place
+    abort; ``wired`` is True only when watch-set membership is durably in place
     (the completion-time gate can then deliver a report-back). ``commit()`` keeps
     the reservation on the success path; any non-commit exit rolls it back.
     """
 
     def __init__(self) -> None:
         self.error: str | None = None
-        self.cap: Literal["thread", "user"] | None = None
-        #: Why a reservation that asked for a watch has none, without an
-        #: error: another thread's watch holds the analyst's (``cross``), or
-        #: report-backs are off here, with no Redis (``off``).
-        self.unwired: Literal["cross", "off"] | None = None
         self.wired: bool = False
         self.dispatch_gen: str | None = None
         self._committed = False
@@ -578,14 +569,7 @@ class _DispatchSlot:
                 and self._dispatcher_thread_id
             ):
                 ptr_raw = decode(res[1]) if len(res) > 1 else ""
-                run_id = None
-                if ptr_raw:
-                    try:
-                        ptr = json.loads(ptr_raw)
-                        if isinstance(ptr, dict):
-                            run_id = ptr.get("run_id")
-                    except (TypeError, ValueError):
-                        run_id = None
+                run_id = (json_dict(ptr_raw) or {}).get("run_id")
                 if run_id:
                     await pointer.record_drained_run(
                         self._cache, self._dispatcher_thread_id, run_id
@@ -745,7 +729,6 @@ async def reserve(
         return
     cache = get_cache_client()
     if not (cache.enabled and cache.client):
-        slot.unwired = "off"
         yield slot
         return
     slot._cache = cache
@@ -820,17 +803,16 @@ async def reserve(
                 except Exception:
                     break
             if status == "cap_thread":
-                slot.error, slot.cap = _cap_error_thread(), "thread"
+                slot.error = _CAP_ERROR_THREAD
                 yield slot
                 return
             if status == "cap_user":
-                slot.error, slot.cap = _cap_error_user(), "user"
+                slot.error = _CAP_ERROR_USER
                 yield slot
                 return
             if status == "cross":
                 # A different thread already owns this analyst's origin: we
                 # can't wire a second one. Nothing was touched; proceed unwired.
-                slot.unwired = "cross"
                 yield slot
                 return
             slot._added = {"watch": bool(res[1]), "user": bool(res[2])}

@@ -236,18 +236,6 @@ async def test_no_room_for_another_claude_code_turn_asks_again_by_the_clock():
 
 
 @pytest.mark.asyncio
-async def test_the_exhaust_followup_hands_a_task_steer_to_its_refresh():
-    job = {"hook_outbox_id": JOB_ID, "payload": {"target": "task", "task_run_id": "tr-1"}}
-    refresh = AsyncMock()
-    with patch(
-        "src.server.services.report_back.task_steer.refresh_exhausted", refresh
-    ):
-        await steer_executor._on_exhausted(job)
-
-    refresh.assert_awaited_once_with(job)
-
-
-@pytest.mark.asyncio
 async def test_another_agents_steer_waits_for_an_asleep_machine():
     """Its turn is nobody's to watch, so it parks for the user's machine
     rather than fail at its connect."""

@@ -77,21 +77,6 @@ def entries(record: Optional[dict[str, Any]]) -> list[dict[str, Any]]:
     return [e for e in raw if isinstance(e, dict)]
 
 
-def recorded(
-    entry: dict[str, Any] | list[dict[str, Any]],
-    previous: Optional[dict[str, Any]],
-    *,
-    dispatcher_thread_id: str,
-    reported: bool,
-) -> list[dict[str, Any]]:
-    """The requests a dispatch records: those still waiting on a report of
-    this analysis (``waiting``), then its own (``joined``)."""
-    return joined(
-        waiting(previous, dispatcher_thread_id=dispatcher_thread_id, reported=reported),
-        entry,
-    )
-
-
 def waiting(
     previous: Optional[dict[str, Any]], *, dispatcher_thread_id: str, reported: bool
 ) -> list[dict[str, Any]]:

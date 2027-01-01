@@ -84,10 +84,7 @@ class WakeSubscription:
                 self.queue.get_nowait()
             except asyncio.QueueEmpty:
                 break
-        try:
-            self.queue.put_nowait(self.NUDGE)
-        except asyncio.QueueFull:  # pragma: no cover - just emptied it
-            pass
+        self.queue.put_nowait(self.NUDGE)
 
 
 class ThreadWakeListener:

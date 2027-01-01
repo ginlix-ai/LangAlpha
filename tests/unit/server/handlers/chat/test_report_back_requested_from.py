@@ -91,55 +91,44 @@ class TestWhatADispatchRecords:
         assert entry["asked"].startswith("Value NVDA then AMD")
 
 
+def _waiting(previous, *, reported: bool = False) -> list[dict]:
+    return RF.waiting(previous, dispatcher_thread_id=DISPATCHER, reported=reported)
+
+
 class TestTheRecordKeepsTheRequestsStillWaiting:
     def test_a_first_dispatch_records_its_own(self):
-        assert RF.recorded(
-            {"asked": "a"}, None, dispatcher_thread_id=DISPATCHER, reported=False
-        ) == [{"asked": "a"}]
+        assert RF.joined(_waiting(None), {"asked": "a"}) == [{"asked": "a"}]
 
     def test_an_unreported_record_keeps_its_requests_first(self):
         previous = _record({"asked": "a", "surface": "slack"})
-        kept = RF.recorded(
-            {"asked": "b"}, previous, dispatcher_thread_id=DISPATCHER, reported=False
-        )
+        kept = RF.joined(_waiting(previous), {"asked": "b"})
         assert kept == [{"asked": "a", "surface": "slack"}, {"asked": "b"}]
 
     def test_a_reported_record_keeps_nothing(self):
         previous = _record({"asked": "a", "surface": "slack"})
-        kept = RF.recorded(
-            {"asked": "b"}, previous, dispatcher_thread_id=DISPATCHER, reported=True
-        )
+        kept = RF.joined(_waiting(previous, reported=True), {"asked": "b"})
         assert kept == [{"asked": "b"}]
 
     def test_another_threads_record_keeps_nothing(self):
         previous = {**_record({"asked": "a"}), "home_thread_id": "cos-2"}
-        kept = RF.recorded(
-            {"asked": "b"}, previous, dispatcher_thread_id=DISPATCHER, reported=False
-        )
+        kept = RF.joined(_waiting(previous), {"asked": "b"})
         assert kept == [{"asked": "b"}]
 
     def test_the_same_request_from_the_same_place_is_kept_once_at_its_latest(self):
         previous = _record({"asked": "a"}, {"asked": "b"})
-        kept = RF.recorded(
-            {"asked": "a"}, previous, dispatcher_thread_id=DISPATCHER, reported=False
-        )
+        kept = RF.joined(_waiting(previous), {"asked": "a"})
         assert kept == [{"asked": "b"}, {"asked": "a"}]
 
     def test_several_requests_taken_in_at_once_are_each_recorded_once(self):
         previous = _record({"asked": "a"}, {"asked": "b"})
-        kept = RF.recorded(
-            [{"asked": "b"}, {"asked": "c"}, {"asked": "c"}],
-            previous,
-            dispatcher_thread_id=DISPATCHER,
-            reported=False,
+        kept = RF.joined(
+            _waiting(previous), [{"asked": "b"}, {"asked": "c"}, {"asked": "c"}]
         )
         assert kept == [{"asked": "a"}, {"asked": "b"}, {"asked": "c"}]
 
     def test_the_oldest_go_first_past_the_cap(self):
         previous = _record(*({"asked": str(i)} for i in range(RF.MAX_ENTRIES)))
-        kept = RF.recorded(
-            {"asked": "new"}, previous, dispatcher_thread_id=DISPATCHER, reported=False
-        )
+        kept = RF.joined(_waiting(previous), {"asked": "new"})
         assert len(kept) == RF.MAX_ENTRIES
         assert kept[0] == {"asked": "1"} and kept[-1] == {"asked": "new"}
 

@@ -27,6 +27,7 @@ from src.server.contracts.handoff_keys import (
     USER_PENDING_PREFIX,
     WATCH_PREFIX,
     decode,
+    json_dict,
     origin_key,
 )
 
@@ -126,13 +127,8 @@ async def _rewrite_origins(client) -> int:
 
 def renamed_record(value) -> str | None:
     """The origin record under the new names; None when gone or nothing to rename."""
-    if value is None:
-        return None
-    try:
-        record = json.loads(value)
-    except ValueError:
-        return None
-    if not isinstance(record, dict) or not (
+    record = json_dict(value)
+    if record is None or not (
         record.get("origin") == _OLD_KIND or _OLD_FIELDS.keys() & record.keys()
     ):
         return None

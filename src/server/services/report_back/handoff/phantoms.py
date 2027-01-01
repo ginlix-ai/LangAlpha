@@ -13,7 +13,6 @@ the only writes to the reservation keys made outside ``reserve``.
 
 from __future__ import annotations
 
-import json
 import logging
 
 from src.server.contracts.handoff_keys import (
@@ -21,6 +20,7 @@ from src.server.contracts.handoff_keys import (
     RB_DONE_MAX,
     RB_DONE_TTL,
     decode,
+    json_dict,
     origin_key,
     rb_done_key,
     rb_resolved_key,
@@ -167,7 +167,7 @@ async def resolve_orphaned_watch(
     from src.server.database.runs import lifecycle as tl_db
 
     try:
-        admitted = await _admitted(analyst_thread_id, fencer_gen)
+        admitted = await tl_db.thread_has_dispatch_gen(analyst_thread_id, fencer_gen)
         # A live run on the analyst's thread (any lineage) suppresses too: its
         # own hooks settle the pair, and a surrogate resolution could drop
         # a membership that live delivery still needs (round-13 P0, ledger
@@ -233,25 +233,8 @@ async def resolve_orphaned_watch(
         cache, analyst_thread_id, dispatcher_thread_id, user_id, fencer_gen, res
     ):
         return False, None
-    run_id = None
-    ptr_raw = res[1] if len(res) > 1 else None
-    if ptr_raw:
-        try:
-            ptr = json.loads(decode(ptr_raw))
-            if isinstance(ptr, dict):
-                run_id = ptr.get("run_id")
-        except (TypeError, ValueError):
-            run_id = None
-    return True, run_id
-
-
-async def _admitted(analyst_thread_id: str, dispatch_gen: str) -> bool:
-    """Whether ``dispatch_gen`` is admitted on a ledger row of the analyst's
-    thread: at START, or as work steered into a run. Raises on a failed
-    read, which the resolver takes as admitted."""
-    from src.server.database.runs import lifecycle as tl_db
-
-    return await tl_db.thread_has_dispatch_gen(analyst_thread_id, dispatch_gen)
+    ptr = json_dict(res[1] if len(res) > 1 else None) or {}
+    return True, ptr.get("run_id")
 
 
 async def _compensate_if_started(
@@ -272,7 +255,7 @@ async def _compensate_if_started(
     from src.server.database.runs import lifecycle as tl_db
 
     try:
-        admitted_now = await _admitted(analyst_thread_id, fencer_gen)
+        admitted_now = await tl_db.thread_has_dispatch_gen(analyst_thread_id, fencer_gen)
         live_now = (
             True if admitted_now
             else await tl_db.get_active_run(analyst_thread_id) is not None
