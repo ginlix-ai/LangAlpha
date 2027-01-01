@@ -12,6 +12,8 @@ pytest_plugins = [
     "tests.unit.packs.deployment",
     # sample_feature: a feature of the test's own in the catalog.
     "tests.unit.config.catalog",
+    # --shard: one of several parts of a suite.
+    "tests.shards",
 ]
 
 import gc

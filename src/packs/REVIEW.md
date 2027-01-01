@@ -20,7 +20,7 @@ A failure here is CI's to report, so leave these out of your findings:
 | What the SQL of a pack's revision may name, and what its lineage hook may do | `tests/unit/migrations/test_pack_chains.py`, `tests/unit/migrations/test_lineage_hooks.py` |
 | A pack API module holds names only, and a pack speaks under its own name | `tests/unit/packs/test_pack_api_seam.py` |
 | `CONTRACT.txt` matches the code, and a breaking line raises `CONTRACT_VERSION` and has a section in `UPGRADING.md` | `tests/unit/packs/test_contract_catalog.py` |
-| The server and the web app build and pass with no pack, and with the sample pack alone | the `backend-unit-no-packs` job (on main, and on a PR that touches the paths its `packs` filter lists; where it did not run, run `LANGALPHA_TEST_PACKS= uv run pytest tests/unit/` for a base change that behaves differently without a pack), the sample pack's tests in `backend-unit` (on every PR), `pnpm build:no-packs`, `pnpm build:example` |
+| The server and the web app build and pass with no pack, and with the sample pack alone | the `backend-unit-no-packs` job (on main, and on a PR that touches the paths its `packs` filter lists; where it did not run, run `LANGALPHA_TEST_PACKS= uv run pytest tests/unit/` for a base change that behaves differently without a pack), the sample pack's tests in `backend-checks` (on every PR), `pnpm build:no-packs`, `pnpm build:example` |
 
 ## Start from these three outputs
 
