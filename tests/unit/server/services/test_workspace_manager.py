@@ -344,7 +344,7 @@ def _binding(workspace_id, computer=None, **overrides):
 
 
 def _migration_binding(**overrides):
-    """A binding whose recorded root is not the one its sandbox runs in."""
+    """A binding recorded at /new/root unless overridden."""
     fields = {
         "workspace_id": "workspace",
         "computer_id": _STUB_COMPUTER_ID,
@@ -3785,6 +3785,10 @@ class TestSandboxGoneError:
     def test_is_runtime_error(self):
         err = SandboxGoneError("sandbox-123")
         assert isinstance(err, RuntimeError)
+
+    def test_empty_message(self):
+        err = SandboxGoneError("sandbox-123")
+        assert str(err) == "Sandbox sandbox-123 is gone"
 
 
 class TestHasFailed:
