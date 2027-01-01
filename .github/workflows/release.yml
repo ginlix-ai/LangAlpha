@@ -41,6 +41,11 @@ jobs:
               echo "::error::version_override '$TAG' is not a tag name (letters, digits, '.', '_' and '-')"
               exit 1
             fi
+            # Those releases' tags, which the notes of the next app release skip.
+            if [[ "$TAG" =~ ^(cli|desktop)- ]]; then
+              echo "::error::version_override '$TAG' starts like a CLI or desktop release"
+              exit 1
+            fi
           else
             BASE="v$(date -u +%Y.%m.%d)"
             if git tag -l "$BASE" | grep -q .; then
@@ -59,7 +64,8 @@ jobs:
       - name: Find previous release tag
         id: prev
         run: |
-          PREV=$(git tag --sort=-creatordate | head -1)
+          # App releases only: the desktop and CLI releases tag this repo too.
+          PREV=$(git tag --sort=-creatordate | grep -vE '^(cli|desktop)-' | head -1)
           if [ -n "$PREV" ]; then
             echo "range=${PREV}..HEAD" >> "$GITHUB_OUTPUT"
             echo "tag=$PREV" >> "$GITHUB_OUTPUT"

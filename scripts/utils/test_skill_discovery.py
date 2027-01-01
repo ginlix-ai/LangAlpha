@@ -374,7 +374,8 @@ async def main():
         section("Cleanup")
         if sandbox.sandbox_id:
             try:
-                await sandbox.daytona_client.delete(sandbox.sandbox)
+                # Not cleanup(), which logs a failed delete and returns.
+                await sandbox.runtime.delete()
                 ok(f"Sandbox {sandbox.sandbox_id} deleted")
             except Exception as e:
                 info(f"Cleanup failed (non-fatal): {e}")
