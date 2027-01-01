@@ -146,21 +146,11 @@ async def make_api_call(
             client = llm.with_structured_output(response_schema, include_raw=True)
             response_with_raw = await client.ainvoke(messages)
 
-            token_info = {}
-
-            # Extract the parsed response and raw response
-            # Check if response_with_raw is not None before checking if it's a dict
-            if response_with_raw is not None and isinstance(response_with_raw, dict) and 'raw' in response_with_raw:
-                response = response_with_raw.get('parsed')
-                if response is None:
-                    # Parsing failed, fall back to manual parsing
-                    raise Exception("Structured output parsing returned None")
-                raw_response = response_with_raw['raw']
-                token_info = extract_token_usage(raw_response)
-            else:
-                # Fallback to direct response if include_raw didn't work
-                client = llm.with_structured_output(response_schema)
-                response = await client.ainvoke(messages)
+            response = response_with_raw['parsed']
+            if response is None:
+                # Parsing failed, fall back to manual parsing
+                raise Exception("Structured output parsing returned None")
+            token_info = extract_token_usage(response_with_raw['raw'])
 
             if return_token_usage:
                 return response, token_info
@@ -193,27 +183,12 @@ async def make_api_call(
 
                     # Try to extract and parse JSON
                     if isinstance(content, str):
-                        # Look for JSON structure in the content
-                        # Try multiple extraction strategies
-                        json_str = None
-
-                        # Strategy 1: Find complete JSON object
+                        # The outermost braces, whatever prose or code fence surrounds them
                         start_idx = content.find('{')
                         end_idx = content.rfind('}') + 1
                         if start_idx != -1 and end_idx > start_idx:
-                            json_str = content[start_idx:end_idx]
-
-                        # Strategy 2: Look for code blocks with JSON
-                        if not json_str:
-                            json_pattern = r'```(?:json)?\s*(\{.*?\})\s*```'
-                            import re
-                            match = re.search(json_pattern, content, re.DOTALL)
-                            if match:
-                                json_str = match.group(1)
-
-                        if json_str:
                             # Parse JSON and validate with schema
-                            data = json.loads(json_str)
+                            data = json.loads(content[start_idx:end_idx])
                             parsed = response_schema(**data)
 
                             # Add retry metadata to token info
@@ -245,8 +220,6 @@ async def make_api_call(
             error_msg = f"Failed to parse response after {retry_count} attempts. Last error: {last_error}"
             logger.debug(error_msg)  # Changed from error to debug to reduce console noise
 
-            # If return_token_usage is True, we still need to return something
             if return_token_usage:
-                raise ValueError(error_msg + f" | Token usage: {total_token_info}")
-            else:
-                raise ValueError(error_msg)
+                error_msg += f" | Token usage: {total_token_info}"
+            raise ValueError(error_msg)

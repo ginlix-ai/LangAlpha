@@ -220,13 +220,8 @@ def _extract_text_from_summary(summary: Any) -> Optional[str]:
 
     text_parts = []
     for item in summary:
-        if isinstance(item, dict):
-            # Check for summary_text type
-            if item.get("type") == "summary_text" and "text" in item:
-                text_parts.append(item["text"])
-            # Fallback to any text field
-            elif "text" in item:
-                text_parts.append(item["text"])
+        if isinstance(item, dict) and "text" in item:
+            text_parts.append(item["text"])
 
     combined_text = "\n\n".join(text_parts) if text_parts else ""
 
@@ -502,13 +497,7 @@ def extract_json_from_content(content: Union[str, List, None]) -> str:
 
     # Single dict item
     if isinstance(content, dict):
-        # Extract text field if present
-        if "text" in content:
-            return content["text"]
-        # Skip reasoning/thinking-only dicts (all formats)
-        if content.get("type") in ("reasoning", "thinking"):
-            return ""
-        return ""
+        return content.get("text", "")
 
     # List of content items (Response API or content_blocks format)
     if isinstance(content, list):
@@ -521,9 +510,6 @@ def extract_json_from_content(content: Union[str, List, None]) -> str:
                 # Only extract type="text" items, skip type="reasoning" and type="thinking"
                 if item.get("type") == "text":
                     text_parts.append(item.get("text", ""))
-                # Skip reasoning/thinking blocks entirely (all formats)
-                elif item.get("type") in ("reasoning", "thinking"):
-                    continue
         return "".join(text_parts)
 
     # Fallback for unexpected types

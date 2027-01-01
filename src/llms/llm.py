@@ -951,13 +951,13 @@ class LLM:
         elif self.sdk == "dashscope":
             client = self._get_dashscope_llm(cache_key=effective_cache_key)
         elif self.sdk == "deepseek":
-            client = self._get_deepseek_llm()
+            client = self._get_api_base_llm(ChatDeepSeek)
         elif self.sdk == "openrouter":
             client = self._get_openrouter_llm()
         elif self.sdk == "glm":
             client = self._get_glm_llm()
         elif self.sdk == "qwq":
-            client = self._get_qwq_llm()
+            client = self._get_api_base_llm(ChatQwen)
         elif self.sdk == "anthropic":
             client = self._get_anthropic_llm()
         elif self.sdk == "gemini":
@@ -1113,21 +1113,25 @@ class LLM:
             url = url.replace("{HOST_IP}", HOST_IP)
         return {param_name: url}
 
-    def _build_openai_params(self, cache_key: str | None = None) -> dict:
-        """Build the constructor kwargs every OpenAI-SDK chat client shares.
-
-        Split out so a provider that needs its own ChatOpenAI subclass differs
-        by the class alone, not by a second copy of this that drifts.
-        """
-        params = {
+    def _client_params(self, url_param: str) -> dict:
+        """The constructor kwargs every client on the OpenAI SDK starts from."""
+        return {
             "model": self.model,
             "api_key": self._resolve_api_key(),
             "stream_usage": True,
             "max_retries": 5,
             "timeout": 600.0,
             "stream_chunk_timeout": STREAM_CHUNK_TIMEOUT_S,
+            **self._resolve_base_url(url_param),
         }
-        params.update(self._resolve_base_url("base_url"))
+
+    def _build_openai_params(self, cache_key: str | None = None) -> dict:
+        """Build the constructor kwargs every OpenAI-SDK chat client shares.
+
+        Split out so a provider that needs its own ChatOpenAI subclass differs
+        by the class alone, not by a second copy of this that drifts.
+        """
+        params = self._client_params("base_url")
 
         # Handle Response API if configured
         if self.use_response_api:
@@ -1211,17 +1215,9 @@ class LLM:
         )
         return ChatCodexOpenAI(**params)
 
-    def _get_deepseek_llm(self):
-        """Get DeepSeek or DeepSeek-compatible LLM."""
-        params = {
-            "model": self.model,
-            "api_key": self._resolve_api_key(),
-            "stream_usage": True,
-            "max_retries": 5,
-            "timeout": 600.0,
-            "stream_chunk_timeout": STREAM_CHUNK_TIMEOUT_S,
-        }
-        params.update(self._resolve_base_url("api_base"))
+    def _get_api_base_llm(self, client_class: type[ChatDeepSeek] | type[ChatQwen]):
+        """Get a DeepSeek or Qwen client, which both name their URL ``api_base``."""
+        params = self._client_params("api_base")
 
         # Add all parameters from llm_config
         params.update(self.parameters)
@@ -1230,7 +1226,7 @@ class LLM:
             params["extra_body"] = self.extra_body
 
         self._set_connections(params, "openai")
-        return ChatDeepSeek(**params)
+        return client_class(**params)
 
     def _get_openrouter_llm(self):
         """Get an OpenRouter LLM via the official ``ChatOpenRouter``."""
@@ -1266,15 +1262,7 @@ class LLM:
         """Get GLM/bigmodel LLM via vendored langchain-zai ``ChatZai`` (reasoning round-trip)."""
         from src.llms.vendor.langchain_zai import ChatZai
 
-        params = {
-            "model": self.model,
-            "api_key": self._resolve_api_key(),
-            "stream_usage": True,
-            "max_retries": 5,
-            "timeout": 600.0,
-            "stream_chunk_timeout": STREAM_CHUNK_TIMEOUT_S,
-        }
-        params.update(self._resolve_base_url("base_url"))
+        params = self._client_params("base_url")
 
         # Add all parameters from llm_config
         params.update(self.parameters)
@@ -1290,27 +1278,6 @@ class LLM:
 
         self._set_connections(params, "openai")
         return ChatZai(**params)
-
-    def _get_qwq_llm(self):
-        """Get QwQ or QwQ-compatible LLM (for Qwen models with reasoning support)."""
-        params = {
-            "model": self.model,
-            "api_key": self._resolve_api_key(),
-            "stream_usage": True,
-            "max_retries": 5,
-            "timeout": 600.0,
-            "stream_chunk_timeout": STREAM_CHUNK_TIMEOUT_S,
-        }
-        params.update(self._resolve_base_url("api_base"))
-
-        # Add all parameters from llm_config
-        params.update(self.parameters)
-
-        if self.extra_body:
-            params["extra_body"] = self.extra_body
-
-        self._set_connections(params, "openai")
-        return ChatQwen(**params)
 
     def _get_anthropic_llm(self):
         """Get Anthropic LLM."""
@@ -1552,20 +1519,15 @@ def get_configured_llm_models() -> dict[str, list[str]]:
     Returns:
         Dictionary mapping that provider to list of listed model names.
     """
-    try:
-        config = LLM.get_model_config()  # singleton — no disk I/O
-        models: dict[str, list[str]] = {}
+    config = LLM.get_model_config()  # singleton, no disk I/O
+    models: dict[str, list[str]] = {}
 
-        for model_name, model_info in config.listed_models():
-            provider = model_info.get("provider", "unknown")
-            models.setdefault(config.brand_of(provider), []).append(model_name)
+    for model_name, model_info in config.listed_models():
+        provider = model_info.get("provider", "unknown")
+        models.setdefault(config.brand_of(provider), []).append(model_name)
 
-        return models
+    return models
 
-    except Exception as e:
-        # Log error and return empty dict to avoid breaking the application
-        print(f"Warning: Failed to load LLM configuration: {e}")
-        return {}
 
 def get_input_modalities(
     model_name: str,
