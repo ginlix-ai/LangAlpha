@@ -133,20 +133,26 @@ import { ErrorBanner } from '@/components/ui/error-banner';
 import { motion, AnimatePresence, type PanInfo } from '@/lib/framer';
 import { DURATION, EASE_COLLAPSE, SPRING_FOLD, TWEEN } from '@/lib/motion';
 import { MobileBottomSheet } from '@/components/ui/mobile-bottom-sheet';
-import { preloadableLazy } from '@/lib/lazyWithMotion';
+import { importAgain } from '@/lib/importAgain';
+import { lazyView, preloadableLazy, useViewLoaded } from '@/lib/lazyWithMotion';
 
 
 
 // Preloadable: a lazy panel suspends on its first render even with its code
 // in, and its boundary's 300ms reveal throttle left a preloaded panel blank.
-const FilePanel = preloadableLazy(withCopy(() => import('./FilePanel'), ['publish', ...__PACK_COPY_FILE_PANEL__]));
+const FilePanel = preloadableLazy(withCopy(importAgain(() => import('./FilePanel')), ['publish', ...__PACK_COPY_FILE_PANEL__]));
 const loadFilePanel = FilePanel.preload;
+/** The panel once its code is in, and `loading` until then. Hovering its button
+ *  loads it ahead, but an agent that opens it mid-reply comes with no hover. */
+function PanelOnceLoaded({ loading = null, children }: { loading?: React.ReactNode; children: React.ReactNode }): React.ReactNode {
+  return useViewLoaded(FilePanel) ? children : loading;
+}
 // The panel opens on the fold spring, which leaves the chat's edge almost
 // where it was for the first frames, and shuts on the collapse curve, as a
 // fold does, the fade outrunning it.
 const PANEL_OPEN = { width: SPRING_FOLD, opacity: TWEEN.quick };
 const PANEL_EXIT = { width: 0, opacity: 0, transition: { width: { duration: DURATION.fold, ease: EASE_COLLAPSE }, opacity: TWEEN.exit } };
-const DetailPanel = React.lazy(() => import('./DetailPanel'));
+const DetailPanel = lazyView(importAgain(() => import('./DetailPanel')));
 const PreviewViewer = React.lazy(() => import('./viewers/PreviewViewer'));
 
 import type { SendOptions } from '../session/types';
@@ -2403,6 +2409,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
           >
             <div className="shrink-0 h-full" style={{ width: '100%' }}>
               <Suspense fallback={null}>
+                <PanelOnceLoaded>
                 <WorkspaceProvider workspaceId={panelWorkspaceId} downloadFile={null} folders={panelFolders}>
                 <FilePanel
                   workspaceId={panelWorkspaceId}
@@ -2439,6 +2446,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
                   browserView={browserViewFor(panelWorkspaceId)}
                 />
                 </WorkspaceProvider>
+                </PanelOnceLoaded>
               </Suspense>
             </div>
           </motion.div>
@@ -2477,6 +2485,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
               >
                 <Suspense fallback={rightPanelType === 'file' ? <PanelLoadingStrip onClose={() => { setRightPanelType(null); popPanelHistory(); }} /> : null}>
                   {rightPanelType === 'file' ? (
+                    <PanelOnceLoaded loading={<PanelLoadingStrip onClose={() => { setRightPanelType(null); popPanelHistory(); }} />}>
                     <WorkspaceProvider workspaceId={panelWorkspaceId} downloadFile={null} folders={panelFolders}>
                     <FilePanel
                       workspaceId={panelWorkspaceId}
@@ -2516,6 +2525,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
                       browserView={browserViewFor(panelWorkspaceId)}
                     />
                     </WorkspaceProvider>
+                    </PanelOnceLoaded>
                   ) : null}
                 </Suspense>
               </div>

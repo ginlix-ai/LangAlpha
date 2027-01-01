@@ -4,6 +4,8 @@ import { isFeatureEnabled, useFeatures } from '@/hooks/useFeatures';
 import { useServerPacks } from '@/hooks/useServerPacks';
 import { useTranslation } from 'react-i18next';
 import { withCopy } from '@/i18n';
+import { importAgain } from '@/lib/importAgain';
+import { lazyView } from '@/lib/lazyWithMotion';
 import { useWorkspace } from '@/hooks/useWorkspace';
 import { workspaceComputerAction } from '../hooks/computerPanelStore';
 import { useIsMobile } from '@/hooks/useIsMobile';
@@ -26,7 +28,7 @@ import FileHeaderActions from './FileHeaderActions';
 import { useDownloadState, workspaceDownloadKey } from '../utils/downloadNotice';
 import './FilePanel.css';
 
-const SideChatPane = React.lazy(withCopy(() => import('./filePanel/SideChatPane'), ['automation', 'bots', 'mcp', 'models', 'plugins', 'sideChat', ...__PACK_COPY_CHAT__]));
+const SideChatPane = lazyView(withCopy(importAgain(() => import('./filePanel/SideChatPane')), ['automation', 'bots', 'mcp', 'models', 'plugins', 'sideChat', ...__PACK_COPY_CHAT__]));
 const ExportPreviewModal = React.lazy(() => import('./ExportPreviewModal'));
 const SaveToDrive = React.lazy(withCopy(() => import('@/pages/Drive/SaveToDrive'), ['drive']));
 

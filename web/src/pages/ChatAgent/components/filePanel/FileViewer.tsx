@@ -23,13 +23,15 @@ import { MarkdownFile } from '../viewers/comments/markdown/MarkdownFile';
 import { CodeFile } from '../viewers/comments/code/CodeFile';
 import { ImageFile } from '../viewers/comments/region/ImageFile';
 import { withCopy } from '@/i18n';
+import { importAgain } from '@/lib/importAgain';
+import { lazyView } from '@/lib/lazyWithMotion';
 
-const PdfViewer = React.lazy(() => import('../viewers/PdfViewer'));
-const CsvViewer = React.lazy(() => import('../viewers/CsvViewer'));
-const HtmlViewer = React.lazy(withCopy(() => import('../viewers/HtmlViewer'), [...__PACK_COPY_HTML_VIEWER__]));
-const CodeEditor = React.lazy(() => import('../viewers/CodeEditor'));
+const PdfViewer = lazyView(importAgain(() => import('../viewers/PdfViewer')), DocumentLoadingFallback);
+const CsvViewer = lazyView(importAgain(() => import('../viewers/CsvViewer')), DocumentLoadingFallback);
+const HtmlViewer = lazyView(withCopy(importAgain(() => import('../viewers/HtmlViewer')), [...__PACK_COPY_HTML_VIEWER__]), DocumentLoadingFallback);
+const CodeEditor = lazyView(importAgain(() => import('../viewers/CodeEditor')), DocumentLoadingFallback);
 
-const ExcelViewer = React.lazy(() => import('../viewers/ExcelViewer'));
+const ExcelViewer = lazyView(importAgain(() => import('../viewers/ExcelViewer')), DocumentLoadingFallback);
 
 /** Where a reference into the file lands, per viewer. */
 type FileViewerFocus = Pick<ReturnType<typeof useFileFocus>, 'lineRange' | 'focusPage' | 'htmlAnchor' | 'focusCell' | 'seq'>;

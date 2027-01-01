@@ -2,9 +2,11 @@ import React, { Suspense, useCallback } from 'react';
 import type { OpenFileHandler } from '../../utils/fileLocation';
 import type { PanelTarget } from './types';
 import { withCopy } from '@/i18n';
+import { importAgain } from '@/lib/importAgain';
+import { lazyView } from '@/lib/lazyWithMotion';
 
-const MemoryPanel = React.lazy(() => import('../MemoryPanel'));
-const StatusPanel = React.lazy(withCopy(() => import('../StatusPanel'), ['automation']));
+const MemoryPanel = lazyView(importAgain(() => import('../MemoryPanel')));
+const StatusPanel = lazyView(withCopy(importAgain(() => import('../StatusPanel')), ['automation']));
 
 interface StoreTabProps {
   kind: 'memory' | 'status';

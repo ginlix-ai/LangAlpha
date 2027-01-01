@@ -2,6 +2,8 @@ import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } fr
 import { ExternalLink, TextSelect } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { withCopy } from '@/i18n';
+import { importAgain } from '@/lib/importAgain';
+import { preloadableLazy, useViewLoaded } from '@/lib/lazyWithMotion';
 import { ChartComposerContext } from '@/components/chart/chartComposer';
 import { chartParts } from '@/lib/bars/chartId';
 import { ChartToolButton } from '@/pages/MarketView/components/ChartToolButton';
@@ -22,8 +24,9 @@ import './ChartTab.css';
 // The chart stack (lightweight-charts, html2canvas) stays out of the panel's
 // bundle until a chart tab is looked at. Its comments read copy the chat has
 // loaded by then, and a page drawing the tab (`PackTabEmbed`) has not.
-const MarketChartSurface = React.lazy(withCopy(
-  () => import('@/pages/MarketView/components/MarketChartSurface').then((m) => ({ default: m.MarketChartSurface })),
+const loadChartSurface = importAgain(() => import('@/pages/MarketView/components/MarketChartSurface'));
+const MarketChartSurface = preloadableLazy(withCopy(
+  () => loadChartSurface().then((m) => ({ default: m.MarketChartSurface })),
   ['chatView', 'pageViewer'],
 ));
 
@@ -155,6 +158,7 @@ export function ChartTab({ spec, tabId: id, workspaceId, onChange, onRetarget, o
   ), [symbol, onSwitchSymbol, onAddContext, addToContext, capturing, onOpenPage, openInMarketView, t]);
 
   const shownTimeframe = feedInterval ?? timeframe;
+  const chartLoaded = useViewLoaded(MarketChartSurface);
   // One wait for the account and then for the chart's own code, so the pane is never blank.
   const waiting = (
     <div className="file-panel-chart-wait">
@@ -165,7 +169,7 @@ export function ChartTab({ spec, tabId: id, workspaceId, onChange, onRetarget, o
   );
   const pane = (
     <div className="file-panel-chart-pane">
-      {awaitingFeed ? waiting : (
+      {awaitingFeed || !chartLoaded ? waiting : (
         <Suspense fallback={waiting}>
           <MarketChartSurface
             symbol={symbol}

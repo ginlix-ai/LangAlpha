@@ -17,19 +17,21 @@ import { DeferredRunsStatus } from '../chatView/DeferredRunsStatus';
 import { useDeferredRuns } from '../chatView/useDeferredRuns';
 import { useTranscriptRead, type TranscriptReader } from './useTranscript';
 import { withCopy } from '@/i18n';
+import { importAgain } from '@/lib/importAgain';
+import { lazyView } from '@/lib/lazyWithMotion';
 import { isFeatureEnabled, useFeatures } from '@/hooks/useFeatures';
 
 // The gallery also loads the file panel, without the chat message tree.
-const ChatTabBody = React.lazy(withCopy(() => import('./ChatTabBody'), ['automation', 'bots', 'mcp', 'models', 'plugins', ...__PACK_COPY_CHAT__]));
+const ChatTabBody = lazyView(withCopy(importAgain(() => import('./ChatTabBody')), ['automation', 'bots', 'mcp', 'models', 'plugins', ...__PACK_COPY_CHAT__]));
 // Tool results draw market-data cards, and those carry the chart stack, so
 // they load when looked at rather than with the panel.
-const DetailPanel = React.lazy(withCopy(() => import('../DetailPanel'), ['automation', 'mcp']));
-const SourcesPanel = React.lazy(() => import('../SourcesPanel'));
+const DetailPanel = lazyView(withCopy(importAgain(() => import('../DetailPanel')), ['automation', 'mcp']));
+const SourcesPanel = lazyView(importAgain(() => import('../SourcesPanel')));
 // A group chat's message and its files: drawn only where a group chat hosts the panel.
-const PostTabBody = React.lazy(withCopy(() => import('../groupChats/PostTabBody'), ['bots', 'models']));
-const PostFileTabBody = React.lazy(withCopy(() => import('../groupChats/PostFileTabBody'), ['bots']));
+const PostTabBody = lazyView(withCopy(importAgain(() => import('../groupChats/PostTabBody')), ['bots', 'models']));
+const PostFileTabBody = lazyView(withCopy(importAgain(() => import('../groupChats/PostFileTabBody')), ['bots']));
 // The Drive tab is the Drive page's own code, its viewers and editor included.
-const DriveTab = React.lazy(withCopy(() => import('@/pages/Drive/DriveTab'), ['drive', 'mcp', 'pageViewer']));
+const DriveTab = lazyView(withCopy(importAgain(() => import('@/pages/Drive/DriveTab')), ['drive', 'mcp', 'pageViewer']));
 
 interface ActiveTabBodyProps {
   activeTab: FileTab;
