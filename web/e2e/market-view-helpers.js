@@ -16,6 +16,11 @@ export const bars = Array.from({ length: 80 }, (_, i) => ({
   time: Date.UTC(2026, 6, i + 1, 16), open: 100 + i, high: 102 + i, low: 99 + i, close: 101 + i, volume: 1000,
 }));
 
+/** `n` daily bars from the start of 2025, each a dollar above the last. */
+export const dailyBars = n => Array.from({ length: n }, (_, i) => ({
+  time: Date.UTC(2025, 0, i + 1, 16), open: 100 + i, high: 102 + i, low: 99 + i, close: 101 + i, volume: 1000,
+}));
+
 export const hasMagenta = locator => locator.evaluate(el =>
   [...el.querySelectorAll('canvas')].some(canvas => {
     const pixels = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;

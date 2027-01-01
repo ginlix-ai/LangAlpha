@@ -647,47 +647,31 @@ test.describe('Chat View -- SSE Streaming', () => {
   // The panel opens at 55% of the chat column, capped at 850 px, and below
   // 720 px the file tree is a sheet that starts closed. At the default
   // 1280 px viewport the panel is 561 px, so each case sets the width it means.
-  test('file panel opens and lists files', async ({ page }) => {
+  for (const { title, viewport } of [
     // Wide enough for the full 850 px panel, where the tree is a column.
-    await page.setViewportSize({ width: 1920, height: 1080 });
-    await mockAPI(page, {
-      ...chatViewOverrides(),
-      'GET /workspaces/a0000001-0000-4000-8000-000000000001/files': { files: ['report.pdf', 'analysis.py', 'chart.png'] },
+    { title: 'file panel opens and lists files', viewport: { width: 1920, height: 1080 } },
+    { title: 'a narrow file panel opens on the full file tree', viewport: { width: 1280, height: 720 } },
+  ]) {
+    test(title, async ({ page }) => {
+      await page.setViewportSize(viewport);
+      await mockAPI(page, {
+        ...chatViewOverrides(),
+        'GET /workspaces/a0000001-0000-4000-8000-000000000001/files': { files: ['report.pdf', 'analysis.py', 'chart.png'] },
+      });
+      await configureEmptyReplay();
+
+      await page.goto('/chat/t/b0000001-0000-4000-8000-000000000001');
+      await page.waitForSelector('textarea', { timeout: 10000 });
+      await page.locator('button[title="Workspace Files"]').click();
+
+      // An empty tab lays the tree across the whole panel at any width, so
+      // there is no tree toggle to press until a file takes the body.
+      await expect(page.getByText('report.pdf')).toBeVisible({ timeout: 10000 });
+      await expect(page.getByText('analysis.py')).toBeVisible();
+      await expect(page.getByText('chart.png')).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Toggle file tree' })).toHaveCount(0);
     });
-    await configureEmptyReplay();
-
-    await page.goto('/chat/t/b0000001-0000-4000-8000-000000000001');
-    await page.waitForSelector('textarea', { timeout: 10000 });
-
-    // Click the file panel toggle button (title="Workspace Files")
-    await page.locator('button[title="Workspace Files"]').click();
-
-    // File panel should open and list the files
-    await expect(page.getByText('report.pdf')).toBeVisible({ timeout: 10000 });
-    await expect(page.getByText('analysis.py')).toBeVisible();
-    await expect(page.getByText('chart.png')).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Toggle file tree' })).toHaveCount(0);
-  });
-
-  test('a narrow file panel opens on the full file tree', async ({ page }) => {
-    await page.setViewportSize({ width: 1280, height: 720 });
-    await mockAPI(page, {
-      ...chatViewOverrides(),
-      'GET /workspaces/a0000001-0000-4000-8000-000000000001/files': { files: ['report.pdf', 'analysis.py', 'chart.png'] },
-    });
-    await configureEmptyReplay();
-
-    await page.goto('/chat/t/b0000001-0000-4000-8000-000000000001');
-    await page.waitForSelector('textarea', { timeout: 10000 });
-    await page.locator('button[title="Workspace Files"]').click();
-
-    // An empty tab lays the tree across the whole panel at any width, so
-    // there is no tree toggle to press until a file takes the body.
-    await expect(page.getByText('report.pdf')).toBeVisible({ timeout: 10000 });
-    await expect(page.getByText('analysis.py')).toBeVisible();
-    await expect(page.getByText('chart.png')).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Toggle file tree' })).toHaveCount(0);
-  });
+  }
 
   test('a right click on the new tab button picks what the tab opens on', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 720 });
@@ -751,14 +735,7 @@ test.describe('Chat View -- SSE Streaming', () => {
 
   test('workspace starting shows warm-up indicator', async ({ page }) => {
     await mockAPI(page, chatViewOverrides());
-
-    // Replay includes workspace_status starting event before content
-    await configureSSE({
-      method: 'GET',
-      path: '/api/v1/threads/b0000001-0000-4000-8000-000000000001/messages/replay',
-      events: [sseEvents.replayDone()],
-      delay: 10,
-    });
+    await configureEmptyReplay();
 
     // Configure send to show workspace starting status
     await configureSSE({
