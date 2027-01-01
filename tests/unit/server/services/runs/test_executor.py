@@ -71,7 +71,6 @@ def _make_task_info(
         run_id=run_id,
         status=status,
         created_at=datetime.now(),
-        started_at=datetime.now(),
         task=task,
         inner_task=inner_task,
     )

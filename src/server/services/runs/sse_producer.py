@@ -293,8 +293,6 @@ class RunSSEProducer:
         # Event sequence numbering for reconnection support
         self.event_sequence: int = 0
 
-        self.event_counter: Optional[Any] = None
-
         # Track message IDs that have already emitted content via AIMessageChunk streaming.
         # When a streaming model produces chunks, LangGraph also emits a final AIMessage
         # with the full content at node completion. This set prevents re-emitting that
@@ -310,7 +308,7 @@ class RunSSEProducer:
         # instead of message_chunk.
         self._compaction_windows: set[tuple] = set()
         # True while THIS handler holds an open compaction guard in the
-        # LocalRunExecutor (driven off _compaction_windows cardinality:
+        # ThreadMutationRunner (driven off _compaction_windows cardinality:
         # opened when the set goes empty→non-empty, closed when it returns to
         # empty). Lets the outer-finally safety net release the guard exactly
         # once on timeout/error/cancel.
@@ -415,8 +413,6 @@ class RunSSEProducer:
         """The body of ``stream_workflow``: yields built frames, plus a None
         per graph event so a held delta's window is checked even when the
         event emits nothing."""
-        import time
-
         from src.server.services.history.projector import MODEL_FALLBACK_FIELDS
 
         # Track start time for timeout
@@ -1043,7 +1039,6 @@ class RunSSEProducer:
 
         # Log interrupt trigger
         logger.debug(f"[INTERRUPT_TRIGGER] thread_id={self.thread_id} interrupt_id={interrupt_obj.id}")
-        logger.debug(f"[INTERRUPT_VALUE] value={interrupt_obj.value}")
         logger.debug(f"[INTERRUPT_FULL] event_data={event_data}")
 
         # Extract action requests from interrupt value
@@ -1188,8 +1183,15 @@ class RunSSEProducer:
         metadata = message_metadata or {}
         is_tool_node = metadata.get("langgraph_node") == "tools"
 
-        # Check for thinking/reasoning status signals in main content
-        status_info = is_thinking_status_signal(message_chunk.content)
+        # Support both "reasoning_content" and "reasoning" fields
+        reasoning_content_from_kwargs = (
+            message_chunk.additional_kwargs.get("reasoning_content") or
+            message_chunk.additional_kwargs.get("reasoning")
+        )
+        # Check for thinking/reasoning status signals, main content first
+        status_info = is_thinking_status_signal(
+            message_chunk.content
+        ) or is_thinking_status_signal(reasoning_content_from_kwargs)
         if status_info:
             if not is_tool_node:
                 if status_info.get("status") == "completed":
@@ -1199,24 +1201,6 @@ class RunSSEProducer:
                     for frame in self._open_thought(agent_name, message_id, is_compaction):
                         yield frame
             return  # Don't process status signals as regular content
-
-        # Check for thinking status in reasoning_content field as well
-        # Support both "reasoning_content" and "reasoning" fields
-        reasoning_content_from_kwargs = (
-            message_chunk.additional_kwargs.get("reasoning_content") or
-            message_chunk.additional_kwargs.get("reasoning")
-        )
-        if reasoning_content_from_kwargs:
-            reasoning_status = is_thinking_status_signal(reasoning_content_from_kwargs)
-            if reasoning_status:
-                if not is_tool_node:
-                    if reasoning_status.get("status") == "completed":
-                        for frame in self._close_thought(agent_name):
-                            yield frame
-                    else:
-                        for frame in self._open_thought(agent_name, message_id, is_compaction):
-                            yield frame
-                return  # Don't process status signals as regular content
 
         progress = None if is_tool_node else thought_progress(message_chunk.content)
         if progress is not None:
@@ -1666,10 +1650,7 @@ class RunSSEProducer:
             json_data = finite_json_dumps(frame.data, ensure_ascii=False)
 
         # Increment sequence number for this event
-        if self.event_counter is not None:
-            self.event_sequence = self.event_counter.next()
-        else:
-            self.event_sequence += 1
+        self.event_sequence += 1
 
         # Include sequence ID for reconnection support
         # Format: id: sequence_number\nevent: type\ndata: json\n\n

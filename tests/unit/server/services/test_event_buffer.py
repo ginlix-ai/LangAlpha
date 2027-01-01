@@ -47,7 +47,6 @@ def _register_task(
         run_id=run_id,
         status=LocalRunStatus.RUNNING,
         created_at=datetime.now(),
-        started_at=datetime.now(),
     )
     btm.executions[(thread_id, run_id)] = task_info
     return task_info

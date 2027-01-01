@@ -1456,7 +1456,6 @@ class TestActivityGate(_Base):
         manager = _make_manager()
         executor = MagicMock()
         executor.has_active_tasks_for_computer = AsyncMock(return_value=True)
-        executor.has_active_tasks_for_workspace = AsyncMock(return_value=False)
         mock_executor_cls.get_instance.return_value = executor
 
         assert (
@@ -1466,7 +1465,6 @@ class TestActivityGate(_Base):
         executor.has_active_tasks_for_computer.assert_awaited_once_with(
             "comp-1", workspace_id="ws-a"
         )
-        executor.has_active_tasks_for_workspace.assert_not_awaited()
 
     @pytest.mark.asyncio
     @patch(f"{_LIFECYCLE}.LocalRunExecutor")
