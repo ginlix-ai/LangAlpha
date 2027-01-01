@@ -4,6 +4,7 @@ import { act, screen, fireEvent, waitFor, within } from '@testing-library/react'
 import '@testing-library/jest-dom';
 import { renderWithProviders } from '@/test/utils';
 import { ApiError } from '@/api/client';
+import { runAuthResets } from '@/lib/authResets';
 import { LoopbackRequiredError } from '@/pages/ChatAgent/utils/api';
 import type {
   CatalogServer,
@@ -707,6 +708,29 @@ describe('the brokerages tab', () => {
       leave();
       expect(pendingMarkers()).toEqual([{ server: 'ibkr', from: '/plugins' }]);
       expect(toggleBrokerage).not.toHaveBeenCalled();
+    });
+
+    it('keeps nothing of a connect whose account left while it started', async () => {
+      const wanted = vi.fn();
+      let release: () => void = () => {};
+      startPending.mockImplementationOnce(async (request, _returnTo, options) => {
+        await new Promise<void>((resolve) => { release = resolve; });
+        wanted(options?.stillWanted?.());
+        // An answer that got past the start's own check all the same.
+        return answerPending(request);
+      });
+      await renderTab();
+      connectThrough('ibkr');
+      await waitFor(() => expect(startPending).toHaveBeenCalledTimes(1));
+
+      runAuthResets();
+      release();
+      await flush();
+
+      expect(wanted).toHaveBeenCalledWith(false);
+      expect(sessionStorage.getItem('mcp:connect-started')).toBeNull();
+      expect(assign).not.toHaveBeenCalled();
+      expect(toastSpy).not.toHaveBeenCalled();
     });
 
     it('still goes out to the vendor when the answer stands', async () => {

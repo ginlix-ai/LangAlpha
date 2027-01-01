@@ -6,6 +6,7 @@ import { DropdownMenuItem } from '@/components/ui/dropdown-menu';
 import { toast } from '@/components/ui/use-toast';
 import { useAccount } from '@/hooks/useAccount';
 import { useOrgConnectors } from '@/hooks/useMcpServers';
+import { authSessionCheck } from '@/lib/authResets';
 import { queryKeys } from '@/lib/queryKeys';
 import { BrandMark } from '@/pages/ChatAgent/components/mcp/BrandMark';
 import {
@@ -30,11 +31,14 @@ export function OrgConnectorCell({ connector: c }: { connector: OrgConnector }) 
 
   const signIn = async () => {
     setBusy(true);
+    // The sign-in is this account's: an answer after it has gone opens nothing.
+    const stillWanted = authSessionCheck();
     try {
-      const started = await startOrgConnectorSignIn(c.id, `${window.location.pathname}${window.location.search}`);
+      const started = await startOrgConnectorSignIn(c.id, `${window.location.pathname}${window.location.search}`, { stillWanted });
       if (started) window.location.assign(started.authorize_url);
       else setBusy(false);
     } catch (err) {
+      if (!stillWanted()) return;
       setBusy(false);
       toast({ variant: 'destructive', title: t('org:organization.connectors.signInFailed'), description: formatApiErrorDetail(err, t) });
     }

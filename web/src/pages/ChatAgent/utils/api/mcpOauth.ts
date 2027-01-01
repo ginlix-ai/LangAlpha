@@ -256,6 +256,7 @@ export async function startMcpOauth(
 export async function startOrgConnectorSignIn(
   connectorId: string,
   returnTo = '/plugins',
+  arming: Pick<StartMcpOauthOptions, 'stillWanted'> = {},
 ): Promise<McpOauthStart | null> {
   return armedStart(async (redirectUri) => {
     const { data } = await api.post<McpOauthStart>(
@@ -263,7 +264,7 @@ export async function startOrgConnectorSignIn(
       startFields(returnTo, redirectUri, undefined),
     );
     return data;
-  }, {});
+  }, arming);
 }
 
 /** Signs the member out of an organization connector. */

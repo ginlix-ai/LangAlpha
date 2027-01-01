@@ -9,6 +9,7 @@ import {
   useDisconnectMcpOauth,
   useRefreshMcpServerTools,
 } from '@/hooks/useMcpServers';
+import { authSessionCheck } from '@/lib/authResets';
 import { isDesktopShell } from '@/lib/desktop';
 import {
   LoopbackRequiredError,
@@ -438,7 +439,10 @@ export function useMcpOauthActions({
     // of not being ours want opposite things: a run the user took back tells
     // its caller, and a run that was taken over leaves the spinner and the
     // caller to the newer connect.
-    const ours = () => owner.get(name) === token;
+    //
+    // And nothing is ours once the account that started it has gone.
+    const sameSession = authSessionCheck();
+    const ours = () => sameSession() && owner.get(name) === token;
     const superseded = () => owner.has(name) && !ours();
     const standDown = () => {
       if (superseded()) return;
@@ -469,7 +473,7 @@ export function useMcpOauthActions({
           ? startPendingMcpOauth(pending, landTo, arming)
           : startMcpOauth(name, landTo, { ...arming, expectedUrl: url }),
       );
-      if (!started) {
+      if (!started || !sameSession()) {
         standDown();
         return;
       }

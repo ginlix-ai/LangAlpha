@@ -1,8 +1,9 @@
-import React, { type ReactElement } from 'react';
+import React, { useEffect, type ReactElement } from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor, act } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { queryKeys } from '@/lib/queryKeys';
+import { registerAuthReset } from '@/lib/authResets';
 
 // Enable platform auth code path (AuthProvider checks VITE_HOST_MODE)
 // Must be set before the dynamic import below.
@@ -46,7 +47,7 @@ vi.mock('../../lib/supabase', () => ({
 // The shared token cache. AuthContext owns the only onAuthStateChange
 // subscription, so it is the only thing that can keep this current.
 const mockPublishSession = vi.fn();
-const mockAdopt = vi.fn();
+const mockAdopt = vi.fn((_: unknown) => true);
 const mockClearAuthToken = vi.fn();
 const mockGetAccessToken = vi.fn();
 let mockGeneration = 0;
@@ -60,6 +61,20 @@ vi.mock('../../lib/authToken', () => ({
   clearAuthToken: () => mockClearAuthToken(),
   authGeneration: () => mockGeneration,
   getAccessToken: () => mockGetAccessToken(),
+}));
+
+// Whether the page was given up to another account, which the token cache decides.
+let leaving = false;
+let heardLeaving = () => {};
+const mockLoad = vi.fn();
+vi.mock('../../lib/accountSwitch', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../lib/accountSwitch')>()),
+  subscribeLeaving: (listener: () => void) => {
+    heardLeaving = listener;
+    return () => {};
+  },
+  leavingForNextAccount: () => leaving,
+  loadForNextAccount: () => mockLoad(),
 }));
 
 // The platform call a password change makes to sign connected apps out.
@@ -352,6 +367,18 @@ describe('AuthContext', () => {
       expect(mockPublishSession).not.toHaveBeenCalledWith(session);
     });
 
+    it('keeps the account that signed in while the first read was out', async () => {
+      let answer: (v: unknown) => void = () => {};
+      mockGetSession.mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+      mockAdopt.mockReturnValueOnce(false);
+      renderWithQueryClient(<AuthProvider><TestConsumer /></AuthProvider>);
+      const handler = mockOnAuthStateChange.mock.calls[0][0] as (event: string, session: unknown) => void;
+      await act(async () => handler('INITIAL_SESSION', { user: { id: 'b' }, access_token: 'b' }));
+      await act(async () => answer({ data: { session: { user: { id: 'a' }, access_token: 'a' } } }));
+      expect(screen.getByTestId('isInitialized').textContent).toBe('true');
+      expect(screen.getByTestId('userId').textContent).toBe('b');
+    });
+
     it('syncs each account that signs in, and drops an answer for the one that left', async () => {
       const answers: Record<string, (row: object) => void> = {};
       vi.stubGlobal('fetch', vi.fn((_url: string, init: { headers: { Authorization: string } }) => new Promise((resolve) => {
@@ -371,6 +398,25 @@ describe('AuthContext', () => {
       await act(async () => answers['Bearer a']({ of: 'a' }));
       expect(queryClient.getQueryData(queryKeys.user.preferences())).toEqual({ of: 'b' });
       vi.unstubAllGlobals();
+    });
+
+    it('takes everything down, then loads the page, once another account has it', async () => {
+      const order: string[] = [];
+      const Editor = () => {
+        useEffect(() => () => void order.push('closed'), []);
+        return <p>open</p>;
+      };
+      mockLoad.mockImplementation(() => order.push('load'));
+      registerAuthReset(() => void order.push('reset'));
+      renderWithQueryClient(<AuthProvider><Editor /></AuthProvider>);
+      expect(screen.getByText('open')).toBeTruthy();
+
+      leaving = true;
+      act(() => heardLeaving());
+      leaving = false;
+
+      expect(screen.queryByText('open')).toBeNull();
+      expect(order).toEqual(['closed', 'reset', 'load']);
     });
 
     it('wipes the cache on sign-out', async () => {
@@ -513,6 +559,18 @@ describe('AuthContext', () => {
         mockGetAccessToken.mockResolvedValue('new');
         return refused();
       });
+      await mount();
+
+      await expect(auth.recheckSession()).resolves.toBe(true);
+      expect(mockSignOut).not.toHaveBeenCalled();
+    });
+
+    it('keeps the session of another account its last read found', async () => {
+      mockGetAccessToken.mockResolvedValueOnce('old').mockImplementationOnce(async () => {
+        mockGeneration += 1;
+        return null;
+      });
+      mockGetUser.mockResolvedValue(refused());
       await mount();
 
       await expect(auth.recheckSession()).resolves.toBe(true);

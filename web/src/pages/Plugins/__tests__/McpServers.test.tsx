@@ -1,9 +1,11 @@
 import { describe, it, expect, vi, beforeEach, afterAll } from 'vitest';
-import { cleanup, screen, fireEvent, waitFor, within } from '@testing-library/react';
+import { act, cleanup, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import React from 'react';
 import { useSearchParams } from 'react-router';
 import { renderWithProviders } from '@/test/utils';
+import { api } from '@/api/client';
+import { runAuthResets } from '@/lib/authResets';
 import type { CatalogServer, CatalogServerList, OrgConnector } from '@/pages/ChatAgent/utils/api';
 // Aliased rather than wrapped: the field list is shared, the name this file
 // already calls it by is not worth churning 21 call sites over.
@@ -1398,6 +1400,27 @@ describe('McpServers in an organization', () => {
     expect(screen.queryByText('Offered')).not.toBeInTheDocument();
     expect(screen.queryByText('Fine')).not.toBeInTheDocument();
     expect(screen.queryByText('mine_0')).not.toBeInTheDocument();
+  });
+
+  it('opens the sign-in for the account that asked, not for the one after it', async () => {
+    orgConnectors = [orgConnector({ auth: 'member' })];
+    let answer: (v: unknown) => void = () => {};
+    const post = vi.spyOn(api, 'post').mockImplementation(() => new Promise((resolve) => { answer = resolve; }) as never);
+    const started = { data: { authorize_url: 'https://vendor.test/authorize', state: 'st-1' } };
+    renderList();
+    const signIn = () => fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
+
+    signIn();
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+    runAuthResets();
+    await act(async () => answer(started));
+    expect(assign).not.toHaveBeenCalled();
+
+    signIn();
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
+    await act(async () => answer(started));
+    expect(assign).toHaveBeenCalledWith('https://vendor.test/authorize');
+    post.mockRestore();
   });
 
   it('selects only what the member can act on', () => {
