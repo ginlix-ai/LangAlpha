@@ -183,8 +183,6 @@ def _fake_runner(refusal: Exception | None = None, saver=None):
     """A ThreadMutationRunner stand-in: ``exclusive`` yields an unfenced
     session (or the given saver), or raises the given refusal. ``held`` /
     ``released`` record the fence lifecycle."""
-    from contextlib import asynccontextmanager
-
     from src.server.services.thread_mutation import MutationSession
 
     runner = MagicMock()
@@ -867,8 +865,6 @@ class TestMutationFence:
         """Every MutationConflict — live run on any worker, a rival mutation,
         or tail writers still holding shared T — surfaces as 409 with the
         runner's structured detail, before any graph read or LLM call."""
-        from fastapi import HTTPException
-
         from src.server.handlers.thread_maintenance import trigger_compaction
 
         ask_mock = AsyncMock()  # must NEVER run
@@ -896,8 +892,6 @@ class TestMutationFence:
 
     @pytest.mark.asyncio
     async def test_offload_maps_runner_refusal_to_409(self, base_config):
-        from fastapi import HTTPException
-
         from src.server.handlers.thread_maintenance import trigger_offload
 
         offload_mock = AsyncMock()  # must NEVER run
@@ -931,8 +925,6 @@ class TestMutationFence:
     async def test_compact_maps_budget_exhaustion_to_503(self, base_config):
         """MutationUnavailable (pinned-session budget) is a bounded retryable
         503, mirroring WriterGuardUnavailable at the chat boundary."""
-        from fastapi import HTTPException
-
         from src.server.handlers.thread_maintenance import trigger_compaction
         from src.server.services.thread_mutation import MutationUnavailable
 
@@ -1034,8 +1026,6 @@ class TestMutationFence:
     async def test_compact_releases_fence_on_error(self, base_config):
         """A failure inside the critical section still releases the fence, so
         a queued POST is not blocked past the runner's own cleanup."""
-        from fastapi import HTTPException
-
         from src.server.handlers.thread_maintenance import trigger_compaction
 
         runner = _fake_runner()
@@ -1091,8 +1081,6 @@ class TestMutationFence:
         409 ``request_cancelled``; the fence must still be released."""
         import asyncio
 
-        from fastapi import HTTPException
-
         from src.server.handlers.thread_maintenance import trigger_compaction
 
         runner = _fake_runner()
@@ -1121,8 +1109,6 @@ class TestMutationFence:
     async def test_offload_cancelled_surfaces_clean_http(self, base_config):
         """Same as the compact case for /offload."""
         import asyncio
-
-        from fastapi import HTTPException
 
         from src.server.handlers.thread_maintenance import trigger_offload
 
