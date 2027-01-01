@@ -286,8 +286,6 @@ CANCEL_ARG_REFUSAL = BUILD_TOOL_RESULTS["cancel_arg"]
 BUILD_PRICE_PCT_LINE = (
     "{symbol} {phrase}; last {last}, trigger {level}, {away}% away; lapses {when}"
 )
-BUILD_PCT_NOW_PHRASE = "up 3% from $200.00, its price when you set it"
-
 BUILD_PCT_NOW_BASE = "{price}, its price when you set it"
 
 # The price checks the wakeup kept from the market-watch tool's price targets,
