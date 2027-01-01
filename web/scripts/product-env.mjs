@@ -401,7 +401,9 @@ export function productEnv(configText, overlayText, env = process.env, webDir = 
   ];
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+// Node names a module by its real path, so one run through a symlink (macOS's
+// /tmp) is compared by that, or it would print nothing and still exit 0.
+if (process.argv[1] && import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href) {
   const [configPath, overlayPath] = process.argv.slice(2);
   if (!configPath) {
     console.error('usage: node scripts/product-env.mjs <config.yaml> [overlay.yaml]');
