@@ -98,14 +98,6 @@ export function modelHasTuning(
   return tuningMenuLevels(meta?.reasoning_efforts ?? []).length > 0 || (canSetSpeed && offeredSpeeds(meta).length > 0);
 }
 
-/**
- * The level a model actually runs when asked for one it does not offer.
- *
- * Mirrors `LLM.resolve_reasoning_effort`: step down to the nearest level the
- * model honors, or up to its lowest when the request is under its floor. Both
- * the composer pill and the settings matrix name the inherited level, and a
- * label that disagrees with what the server runs is worse than none.
- */
 /** Whether a model offers persistent reasoning to whoever pays for it here:
  *  it must declare it, and credits never pay for it (the server runs the
  *  Settings level there instead). */
@@ -137,6 +129,14 @@ export function persistentClosed(
     && turns.some((turn) => turn.id !== model || turn.effort !== PERSISTENT);
 }
 
+/**
+ * The level a model actually runs when asked for one it does not offer.
+ *
+ * Mirrors `LLM.resolve_reasoning_effort`: step down to the nearest level the
+ * model honors, or up to its lowest when the request is under its floor. Both
+ * the composer pill and the settings matrix name the inherited level, and a
+ * label that disagrees with what the server runs is worse than none.
+ */
 export function resolveEffort(requested: string, offered: readonly string[]): string | null {
   if (offered.length === 0) return null;
   if (offered.includes(requested)) return requested;

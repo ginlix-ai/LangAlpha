@@ -1,6 +1,5 @@
 /**
  * Model and BYOK API key endpoints.
- * Extracted from Dashboard/utils/api.ts for shared use.
  */
 import { api } from '@/api/client';
 import type { KeyCandidates, ProviderCatalogEntry, ReasoningDeclaration } from '@/components/model/types';
@@ -340,7 +339,6 @@ export interface ClaudeCodeCustody {
    *  else the reason it is refused for (a `claude_code_off` refusal reason). */
   runs_on: 'stored_token' | null;
   refusal: string | null;
-  /** The version of the consent text storing a token needs accepted now. */
 }
 
 /** Null where this server offers no choice for cloud computers (404): a
