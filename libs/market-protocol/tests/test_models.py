@@ -380,11 +380,6 @@ class TestCoverage:
 
     def test_wire_field_names(self):
         coverage = _wire()["header"]["coverage"]
-        assert set(coverage) == {
-            "requested_start", "requested_end", "returned_start", "returned_end",
-            "truncated", "is_complete", "gaps",
-        }
-        assert set(coverage["gaps"][0]) == {"start", "end"}
         assert coverage == COVERAGE_WIRE
 
 

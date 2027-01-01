@@ -561,10 +561,11 @@ def test_a_new_registrants_first_quarterly_report_owes_no_earlier_quarter():
     assert (rc.verdict, rc.next.period_end) == ("current", d(2025, 12, 31))
 
 
-def test_a_late_undated_20f_does_not_switch_a_domestic_filer_back():
+@pytest.mark.parametrize("year_end", ["1231", None])  # None reads it off the 10-K
+def test_a_late_undated_20f_does_not_switch_a_domestic_filer_back(year_end):
     fl = [Filing("10-K", d(2025, 3, 1), d(2024, 12, 31)), Filing("10-Q", d(2025, 5, 10), d(2025, 3, 31)),
           Filing("10-Q", d(2025, 8, 10), d(2025, 6, 30)), Filing("20-F", d(2025, 9, 15))]
-    rc = report_currency(fl, as_of=d(2025, 11, 20), fiscal_year_end="1231")
+    rc = report_currency(fl, as_of=d(2025, 11, 20), fiscal_year_end=year_end)
     assert (rc.next.form, rc.next.period_end, rc.verdict) == ("10-Q", d(2025, 9, 30), "overdue")
 
 
@@ -581,12 +582,6 @@ def test_a_form_15_ends_reporting_without_a_fiscal_calendar():
     rc = report_currency(fl, as_of=d(2025, 1, 15))
     assert (rc.verdict, rc.latest.accession, rc.termination) == ("deregistered", "q", "t")
     assert report_currency(fl, as_of=d(2024, 6, 1)).verdict == "unknown"
-
-def test_a_late_undated_20f_ranks_by_the_year_end_the_10k_shows():
-    fl = [Filing("10-K", d(2025, 3, 1), d(2024, 12, 31)), Filing("10-Q", d(2025, 5, 10), d(2025, 3, 31)),
-          Filing("10-Q", d(2025, 8, 10), d(2025, 6, 30)), Filing("20-F", d(2025, 9, 15))]
-    rc = report_currency(fl, as_of=d(2025, 11, 20))
-    assert (rc.next.form, rc.next.period_end, rc.verdict) == ("10-Q", d(2025, 9, 30), "overdue")
 
 
 def test_a_small_business_filer_keeps_the_non_accelerated_deadline():

@@ -32,16 +32,12 @@ def _open(path: Path, name: str) -> Iterator[IO[bytes]]:
 def read_table(path: Path, name: str) -> pd.DataFrame:
     """Table name (SUBMISSION, INFOTABLE, ...) as strings, empty cells as NaN; a zip may nest it in a folder. Raises
     ValueError when a cell opens a quote it never closes, which would join the rows after it into that cell."""
-    return _read(lambda: _open(path, name), name)
-
-
-def _read(open_table, name: str) -> pd.DataFrame:
-    with open_table() as f:
+    with _open(path, name) as f:
         t = pd.read_csv(f, sep="\t", dtype=str, keep_default_na=False, na_values=[""])
-    with open_table() as f:
+    with _open(path, name) as f:
         if len(t) >= _lines(f) - 1:
             return t
-    with open_table() as f:
+    with _open(path, name) as f:
         if _quote_ran_on(f, len(t)):
             raise ValueError(f"{name}: a cell opens a quote it never closes, joining the rows after it")
     return t

@@ -339,12 +339,7 @@ def _collect(el, out: list[str], mode: str) -> None:
             if mode != "accept":
                 _collect(child, out, mode)
         elif tag == "r":
-            for gc in child:
-                gtag = local(gc)
-                if gtag in ("t", "delText"):
-                    out.append(gc.text or "")
-                elif gtag in _RUN_TEXT:
-                    out.append(_RUN_TEXT[gtag] or "")
+            out.append(run_text(child))
         else:
             _collect(child, out, mode)
 
@@ -446,6 +441,16 @@ def split_run(r: etree._Element, offset: int) -> tuple[etree._Element, etree._El
             moving = True
     r.addnext(right)
     return r, right
+
+
+def runs_covering(p: etree._Element, start: int, end: int) -> list[etree._Element]:
+    """The runs holding exactly characters [start, end), splitting the two at its edges."""
+    for cut in (end, start):  # the end first, so the offsets before it still hold
+        for r, s, e in editable_runs(p):
+            if s < cut < e:
+                split_run(r, cut - s)
+                break
+    return [r for r, s, e in editable_runs(p) if s >= start and e <= end and e > s]
 
 
 def _clone(el):

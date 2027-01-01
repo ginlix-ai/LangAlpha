@@ -179,6 +179,11 @@ def test_explicit_tz_and_naive_index():
     assert Chart(aware, "BTCUSD", "30min", title="n", tz="UTC")._times == ["2026-03-02T09:30:00"]
 
 
+def test_a_chart_needs_its_bars():
+    with pytest.raises(ChartError, match=r"Chart\(df=...\): is required: the bars DataFrame"):
+        Chart(None, "NVDA", title="x")
+
+
 def test_timeframe_mismatches_are_caught():
     intraday = pd.DataFrame({"close": [1.0, 2.0]}, index=pd.DatetimeIndex(["2026-03-02 09:30", "2026-03-02 09:35"]))
     with pytest.raises(ChartError, match=r"Chart\(timeframe=...\): is '1day' but df has intraday bars"):

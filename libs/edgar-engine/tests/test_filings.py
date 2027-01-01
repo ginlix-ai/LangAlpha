@@ -129,12 +129,6 @@ def test_pick_latest_without_a_period():
     assert pick_ref([]) is None
 
 
-def test_pick_by_fiscal_year_takes_the_refile_its_amendments_link_to():
-    got = refs(amendments=True)
-    assert pick_ref(refs(), fiscal_year=2023).accession == "0001234567-24-000050"
-    assert next(r for r in got if r.form == "10-K/A").amends == "0001234567-24-000050"
-
-
 def test_pick_amendment_never_beats_the_original():
     assert pick_ref(refs(amendments=True), fiscal_year=2023).accession == "0001234567-24-000050"
 

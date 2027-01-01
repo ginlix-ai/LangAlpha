@@ -139,7 +139,6 @@ def bars(symbol, timeframe="1day", start=None, end=None) -> pd.DataFrame:
         asked = {"symbol": symbol, "interval": tf, **{k: v for k, v in zip(("start_date", "end_date"), window) if v}}
         raise ChartError(f"chartkit.bars({symbol!r}, {tf!r}): no bars returned for {asked}.")
     df = got.frame.copy()
-    df.index = df.index.as_unit("ns")
     df.attrs.update({"symbol": got.symbol or symbol, "timeframe": tf})
     for key, value in (("tz", got.timezone), ("currency", got.currency)):
         if value:

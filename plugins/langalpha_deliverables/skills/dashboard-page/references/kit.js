@@ -683,7 +683,9 @@
       var units = [[1e12, 'T'], [1e9, 'B'], [1e6, 'M'], [1e3, 'K']];
       for (var i = 0; i < units.length; i++) {
         if (a >= units[i][0]) {
-          var v = (a / units[i][0]).toFixed(1).replace(/\.0$/, '');
+          var v = Number((a / units[i][0]).toFixed(1));
+          // Rounding can reach the next unit: 999,999 is 1M, not 1000K.
+          if (v >= 1000 && i > 0) { v = 1; i -= 1; }
           return (n < 0 ? MINUS : '') + v + units[i][1];
         }
       }

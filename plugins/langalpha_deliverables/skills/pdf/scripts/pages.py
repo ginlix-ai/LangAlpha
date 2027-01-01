@@ -54,7 +54,6 @@ input. Exit code is 1 on a hard error or a page-count mismatch.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import re
@@ -64,8 +63,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+from pdf_common import acroform_of, fail, parse_args, pdf_reader, populated_signatures, sha256
 from pypdf import PdfReader
-from pypdf.generic import DictionaryObject
 
 # qpdf's own exit codes: 0 clean, 2 an error, 3 warnings it recovered from with the
 # output still written. A run that only warns is a usable result, an error never is.
@@ -85,67 +84,33 @@ MODIFY = {
 EXTRACT = {"yes": True, "no": False}
 
 
-def fail(message: str, **extra) -> None:
-    print(json.dumps({"status": "error", "message": message, **extra}, indent=2))
-    sys.exit(1)
+def qpdf(args: list[str], what: str, out: Path) -> str:
+    """Run qpdf with `args`, writing to `out`, and prove this run wrote it.
 
-
-def pdf_reader(path: Path) -> PdfReader:
-    """A PdfReader over a file that may not be a readable PDF at all.
-
-    pypdf raises out of the constructor on an empty, truncated or non-PDF file, and a
-    traceback is not this script's contract: every other failure here is a JSON report.
-    """
-    try:
-        return PdfReader(str(path))
-    except Exception as exc:
-        fail(f"cannot read {path} as a PDF: {type(exc).__name__}: {exc}", unreadable=True)
-
-
-def sha256(path: Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as fh:
-        for chunk in iter(lambda: fh.read(1 << 20), b""):
-            h.update(chunk)
-    return h.hexdigest()
-
-
-def qpdf(args: list[str], what: str, expect: Path | None = None) -> str:
-    """Run qpdf writing to `expect`, which must be the last argument, and prove this run wrote it.
-
-    The output is staged in a temporary sibling and moved into place only once it exists,
-    is not empty and opens with pypdf. Checking `expect` directly would accept a file an
+    The output is staged in a temporary sibling and moved into place only once it
+    is not empty and opens with pypdf. Checking `out` directly would accept a file an
     earlier run left there, so a qpdf that wrote nothing would still look like a success.
     """
     if shutil.which("qpdf") is None:
         fail("qpdf is not on PATH")
-    staged: Path | None = None
-    if expect is not None:
-        if args[-1] != str(expect):
-            fail(f"{what}: the qpdf command does not end with its output path")
-        expect.parent.mkdir(parents=True, exist_ok=True)
-        handle, name = tempfile.mkstemp(dir=expect.parent, prefix=f".{expect.name}.", suffix=".tmp")
-        os.close(handle)
-        staged = Path(name)
-        args = args[:-1] + [str(staged)]
+    out.parent.mkdir(parents=True, exist_ok=True)
+    handle, name = tempfile.mkstemp(dir=out.parent, prefix=f".{out.name}.", suffix=".tmp")
+    os.close(handle)
+    staged = Path(name)
     try:
-        proc = subprocess.run(["qpdf"] + args, capture_output=True, text=True, timeout=900)
-        wrote = staged is None or (staged.exists() and staged.stat().st_size > 0)
+        proc = subprocess.run(["qpdf", *args, str(staged)], capture_output=True, text=True, timeout=900)
         if proc.returncode not in (0, QPDF_WARNING):
             fail(f"{what} failed: {proc.stderr.strip()[:500]}")
-        if not wrote:
-            fail(f"{what} produced no output at {expect}")
-        if staged is not None:
-            try:
-                PdfReader(str(staged))
-            except Exception as exc:
-                fail(f"{what} wrote a file that does not open as a PDF: {exc}")
-            os.replace(staged, expect)
-            staged = None
+        if not staged.exists() or staged.stat().st_size == 0:
+            fail(f"{what} produced no output at {out}")
+        try:
+            PdfReader(str(staged))
+        except Exception as exc:
+            fail(f"{what} wrote a file that does not open as a PDF: {exc}")
+        os.replace(staged, out)
         return proc.stderr.strip()
     finally:
-        if staged is not None:
-            staged.unlink(missing_ok=True)
+        staged.unlink(missing_ok=True)
 
 
 def read_pdf(path: Path, password: str | None = None) -> PdfReader:
@@ -162,19 +127,6 @@ def read_pdf(path: Path, password: str | None = None) -> PdfReader:
     return reader
 
 
-def inherited(node, key: str):
-    """A field entry, from the field itself or from the group it sits in."""
-    seen = 0
-    while node is not None and seen < 32:
-        if key in node:
-            value = node[key]
-            return value.get_object() if hasattr(value, "get_object") else value
-        parent = node.get("/Parent")
-        node = parent.get_object() if parent is not None else None
-        seen += 1
-    return None
-
-
 def signed_fields(reader: PdfReader) -> list[str]:
     """Names of the signature fields that hold a signature rather than an empty placeholder.
 
@@ -182,39 +134,10 @@ def signed_fields(reader: PdfReader) -> list[str]:
     once qpdf has written a new one. An empty placeholder signs nothing and is not listed.
     """
     try:
-        form = reader.root_object.get("/AcroForm")
-        form = form.get_object() if form is not None else None
+        form = acroform_of(reader)
     except Exception:
         return []
-    if form is None:
-        return []
-    found: list[str] = []
-
-    def walk(ref, prefix: str, depth: int) -> None:
-        if depth > 24:
-            return
-        node = ref.get_object()
-        name = str(node.get("/T") or "")
-        qualified = f"{prefix}.{name}" if prefix and name else (name or prefix)
-        kids = node.get("/Kids")
-        children = [k for k in kids.get_object()] if kids is not None else []
-        named = [k for k in children if "/T" in k.get_object()]
-        if named:
-            for kid in named:
-                walk(kid, qualified, depth + 1)
-            return
-        value = inherited(node, "/V")
-        if (
-            str(inherited(node, "/FT") or "") == "/Sig"
-            and isinstance(value, DictionaryObject)
-            and "/ByteRange" in value
-            and "/Contents" in value
-        ):
-            found.append(qualified)
-
-    for ref in form.get("/Fields", []) or []:
-        walk(ref, "", 0)
-    return sorted(found)
+    return sorted(name for name, _, _ in populated_signatures(form))
 
 
 def summary(path: Path, password: str | None = None) -> dict:
@@ -251,7 +174,7 @@ def merge(inputs: list[Path], out: Path) -> dict:
     out.parent.mkdir(parents=True, exist_ok=True)
     # The first input is the base document, so its AcroForm /DA and /DR survive;
     # `--empty --pages` drops them and leaves fields without a default appearance.
-    warning = qpdf([str(inputs[0]), "--pages"] + [str(p) for p in inputs] + ["--", str(out)], "qpdf --pages merge", out)
+    warning = qpdf([str(inputs[0]), "--pages"] + [str(p) for p in inputs] + ["--"], "qpdf --pages merge", out)
     after = summary(out)
     expected = sum(b["pages"] for b in before)
     input_names = {n for b in before for n in b["form_fields"]}
@@ -380,7 +303,7 @@ def split(src: Path, ranges: str, out_dir: Path) -> dict:
     try:
         for part, target in plan:
             staged = stage / target.name
-            qpdf([str(src), "--pages", str(src), part, "--", str(staged)], f"qpdf --pages {part}", staged)
+            qpdf([str(src), "--pages", str(src), part, "--"], f"qpdf --pages {part}", staged)
         # The checks above read the directory a moment before these moves, so something that
         # changes in between can still refuse one. Each file about to be overwritten is copied
         # into the staging directory first, and a move that fails puts the earlier ones back.
@@ -482,7 +405,7 @@ def rotate(src: Path, out: Path, angle: int, pages: str | None, absolute: bool) 
     turn = str(angle % 360) if absolute else f"{-magnitude if angle < 0 else magnitude:+d}"
     spec = turn + (f":{pages}" if pages else "")
     out.parent.mkdir(parents=True, exist_ok=True)
-    qpdf([str(src), f"--rotate={spec}", "--", str(out)], f"qpdf --rotate={spec}", out)
+    qpdf([str(src), f"--rotate={spec}", "--"], f"qpdf --rotate={spec}", out)
     after = read_pdf(out)
     rotations_after = [int(p.rotation or 0) for p in after.pages]
     changed = [
@@ -552,7 +475,6 @@ def encrypt(src: Path, out: Path, user: str, owner: str | None, perms: dict) -> 
         MODIFY[perms["modify"]],
         f"--extract={'y' if perms['extract'] else 'n'}",
         "--",
-        str(out),
     ]
     out.parent.mkdir(parents=True, exist_ok=True)
     warning = qpdf(args, "qpdf --encrypt", out)
@@ -602,7 +524,7 @@ def decrypt(src: Path, out: Path, password: str) -> dict:
     check_distinct(out, [src])
     before = summary(src, password)
     out.parent.mkdir(parents=True, exist_ok=True)
-    qpdf([f"--password={password}", "--decrypt", str(src), str(out)], "qpdf --decrypt", out)
+    qpdf([f"--password={password}", "--decrypt", str(src)], "qpdf --decrypt", out)
     after = summary(out)
     return {
         "status": "ok" if not pdf_reader(out).is_encrypted and after["pages"] == before["pages"] else "verification_failed",
@@ -638,38 +560,6 @@ TAKES_VALUE: dict[str, dict[str, bool]] = {
     },
     "decrypt": {"--out": True, "--password": True},
 }
-
-
-def parse_args(argv: list[str], takes_value: dict[str, bool], usage: str) -> tuple[list[str], dict[str, str | bool]]:
-    """Positional arguments and flags, refusing any token `takes_value` does not name.
-
-    A value is still read by position, so `--out x.pdf` works when x.pdf is also an input
-    name, but it is never read off another option: `--out --angle 180` used to write a
-    file called `--angle`, turn by the default 90 and drop the 180 as a stray positional,
-    and report all of that as a success. A repeated option is the same kind of mistake,
-    since the last one silently won and the file the first one named was never written.
-    """
-    args: list[str] = []
-    flags: dict[str, str | bool] = {}
-    i = 0
-    while i < len(argv):
-        token = argv[i]
-        if not token.startswith("--"):
-            args.append(token)
-            i += 1
-        elif token not in takes_value:
-            fail(f"unknown option: {token}; usage: {usage}")
-        elif token in flags:
-            fail(f"repeated option: {token}; usage: {usage}")
-        elif not takes_value[token]:
-            flags[token] = True
-            i += 1
-        elif i + 1 >= len(argv) or argv[i + 1].startswith("--"):
-            fail(f"{token} requires a value; usage: {usage}")
-        else:
-            flags[token] = argv[i + 1]
-            i += 2
-    return args, flags
 
 
 def main(argv: list[str]) -> None:

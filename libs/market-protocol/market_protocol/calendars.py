@@ -368,7 +368,6 @@ def _session_bounds(
 ) -> tuple[int, int, int | None, int | None] | None:
     """(open_ms, close_ms, break_start_ms, break_end_ms) or None if no session."""
     import pandas as pd
-    from exchange_calendars.errors import NotSessionError
 
     if calendar_id in FUTURES_HOURS:
         return _futures_bounds(calendar_id, iso_date)
@@ -393,13 +392,9 @@ def _session_bounds(
     close_ms = _ms(cal.session_close(iso_date))
     if open_ms is None or close_ms is None:
         return None
-    # A venue without a break answers NaT, not an error; NotSessionError is the
-    # one error these lookups declare, and is_session above already ruled it out.
-    try:
-        break_start = _ms(cal.session_break_start(iso_date))
-        break_end = _ms(cal.session_break_end(iso_date))
-    except NotSessionError:
-        break_start = break_end = None
+    # A venue without a break answers NaT, not an error.
+    break_start = _ms(cal.session_break_start(iso_date))
+    break_end = _ms(cal.session_break_end(iso_date))
     return (open_ms, close_ms, break_start, break_end)
 
 
@@ -560,10 +555,6 @@ class XcalsCalendar:
         """
         return _day(self.calendar_id, d).overnight
 
-    def _first_phase_ms(self, d: date) -> int | None:
-        """Start of session *d*'s earliest phase (overnight, pre-market, else the open)."""
-        return _day(self.calendar_id, d).first_phase
-
     def trade_date_of(self, ms: int) -> date:
         """The local date, or the next one from that session's overnight open.
 
@@ -605,9 +596,6 @@ class XcalsCalendar:
             if following.first_phase is not None and following.first_phase <= ms:
                 return nxt, following
         return today, day
-
-    def _session_date(self, at: datetime, ms: int) -> date:
-        return self._session_day(at, ms)[0]
 
     def phase_at(self, at: datetime) -> MarketPhase:
         at = _aware(at)
@@ -688,7 +676,7 @@ class XcalsCalendar:
             return 0
         ms = int(at.timestamp() * 1000)
         for d in self._days_from(at.astimezone(self.tz).date()):
-            day_start = self._first_phase_ms(d)
+            day_start = _day(self.calendar_id, d).first_phase
             if day_start is not None and day_start > ms:
                 return (day_start - ms) // 1000
         return NEXT_OPEN_FALLBACK_S
@@ -698,7 +686,7 @@ class XcalsCalendar:
         ms = int(at.timestamp() * 1000)
         # The session's own date, not the local one: an overnight session is
         # running on the evening before its date.
-        today = self._session_date(at, ms)
+        today = self._session_day(at, ms)[0]
         if self.phase_at(at) != MarketPhase.CLOSED:
             today += timedelta(days=1)
         for d in self._days_from(today):

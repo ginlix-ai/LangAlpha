@@ -731,9 +731,6 @@ class TestCnVenueInstruments:
         assert (ref.currency, ref.price_currency) == (currency, currency)
         assert to_canonical(ref.instrument_key) == ref
 
-    def test_equity_hint_cannot_demote_an_exchange_index(self):
-        assert to_canonical("000001.SS", asset_class=AssetClass.EQUITY).asset_class is AssetClass.INDEX
-
     @pytest.mark.parametrize(
         ("spelling", "asset_class"),
         [

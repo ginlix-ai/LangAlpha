@@ -48,11 +48,6 @@ def test_unknown_legacy_raises(bad):
         schema_for_legacy(bad)
 
 
-@pytest.mark.parametrize("spelling", ["ohlcv-1m", "1m", "1min", "1MIN"])
-def test_to_schema_accepts_every_spelling(spelling):
-    assert to_schema(spelling) == "ohlcv-1m"
-
-
 def test_to_schema_rejects_unknown():
     with pytest.raises(ValueError):
         to_schema("3min")

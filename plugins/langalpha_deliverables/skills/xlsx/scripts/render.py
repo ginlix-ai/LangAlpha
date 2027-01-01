@@ -16,7 +16,6 @@ reports `previous_render_kept`.
 
 from __future__ import annotations
 
-import json
 import re
 import shutil
 import subprocess
@@ -24,15 +23,11 @@ import sys
 import tempfile
 from pathlib import Path
 
+from xlsx_cli import fail, parse_args
 
 USAGE = "usage: render.py <file.xlsx> [--out DIR] [--dpi N] [--keep-pdf]"
 TAKES_VALUE = {"--out": True, "--dpi": True, "--keep-pdf": False}
 MAX_DPI = 600
-
-
-def fail(message: str, **extra) -> None:
-    print(json.dumps({"status": "error", "message": message, **extra}))
-    sys.exit(1)
 
 
 class RenderFailed(Exception):
@@ -104,40 +99,11 @@ def rasterise(src: Path, staging: Path, dpi: int, keep_pdf: bool) -> None:
             shutil.copyfile(pdf, staging / pdf.name)
 
 
-def parse_args(argv: list[str]) -> tuple[list[str], dict[str, str | bool]]:
-    """Positional arguments and flags, refusing any token TAKES_VALUE does not name.
-
-    A misspelt --out used to fall back to the default directory, which this script
-    then cleared of page-*.png before rendering somewhere the caller never asked for.
-    """
-    args: list[str] = []
-    flags: dict[str, str | bool] = {}
-    i = 0
-    while i < len(argv):
-        token = argv[i]
-        if not token.startswith("--"):
-            args.append(token)
-            i += 1
-        elif token not in TAKES_VALUE:
-            fail(f"unknown option: {token}; {USAGE}")
-        elif token in flags:
-            fail(f"repeated option: {token}; {USAGE}")
-        elif not TAKES_VALUE[token]:
-            flags[token] = True
-            i += 1
-        elif i + 1 >= len(argv) or argv[i + 1].startswith("--"):
-            fail(f"{token} requires a value; {USAGE}")
-        else:
-            flags[token] = argv[i + 1]
-            i += 2
-    return args, flags
-
-
 def main(argv: list[str]) -> None:
     if "-h" in argv or "--help" in argv:
         print(__doc__.strip())
         sys.exit(0)
-    args, flags = parse_args(argv)
+    args, flags = parse_args(argv, TAKES_VALUE, USAGE)
     if not args:
         fail(USAGE)
     src = Path(args[0]).expanduser().resolve()

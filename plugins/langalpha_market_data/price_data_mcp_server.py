@@ -50,6 +50,7 @@ from data_client.langalpha_data import (
     get_langalpha_data_mcp_client,
 )
 from data_client.base import IntervalNotSupported
+from data_client.fallbacks import error_label
 from data_client.market_data_provider import market_matches, symbol_market
 from data_client.normalize import (
     StatedLineage,
@@ -77,30 +78,17 @@ from market_protocol import (
 )
 from market_protocol.enums import AssetClass
 
-try:
-    from _envelope import (
-        STOCK_INTERVALS,
-        cooldown_fields,
-        error_from_exception,
-        error_from_upstream,
-        make_error,
-        make_response,
-        chronological,
-        limit_error,
-        resolve_interval,
-    )
-except ModuleNotFoundError:  # imported as a package module (tests)
-    from mcp_servers._envelope import (
-        STOCK_INTERVALS,
-        cooldown_fields,
-        error_from_exception,
-        error_from_upstream,
-        make_error,
-        make_response,
-        chronological,
-        limit_error,
-        resolve_interval,
-    )
+from mcp_servers._envelope import (
+    STOCK_INTERVALS,
+    cooldown_fields,
+    error_from_exception,
+    error_from_upstream,
+    make_error,
+    make_response,
+    chronological,
+    limit_error,
+    resolve_interval,
+)
 
 from mcp_servers._asset_class import COMMODITIES, AssetClassError, pair_class, price_places, symbol_in_class
 from mcp_servers._dates import (
@@ -210,19 +198,11 @@ def _display_rows(
     return normalized
 
 
-def _series_labels(
-    env: dict, ref: Optional[InstrumentRef], interval: str,
-    stated: Optional[StatedLineage] = None,
-) -> dict:
-    """:func:`series_labels` for an ascending envelope, by what its series
-    *stated* else by what its source declares."""
-    newest = env["data"][-1]["date"] if env["data"] else None
-    return series_labels(env["source"], ref, interval, newest, stated)
-
-
 def _labelled(env: dict, ref: Optional[InstrumentRef], stated: Optional[StatedLineage] = None) -> dict:
-    """*env* with its series labels."""
-    return {**env, **_series_labels(env, ref, env["interval"], stated)}
+    """An ascending envelope with its series labels, by what its series *stated*
+    else by what its source declares."""
+    newest = env["data"][-1]["date"] if env["data"] else None
+    return {**env, **series_labels(env["source"], ref, env["interval"], newest, stated)}
 
 
 _names = NameDirectory(_langalpha_data.get_instruments_v2, deadline=2.0)
@@ -328,13 +308,6 @@ def _configured_legs() -> tuple[_Leg, ...]:
 _LEGS = _configured_legs()
 
 
-def _http_miss(exc: httpx.HTTPError) -> str:
-    """The error class, and the status when there was one; never the URL."""
-    if isinstance(exc, httpx.HTTPStatusError):
-        return f"{type(exc).__name__} {exc.response.status_code}"
-    return type(exc).__name__
-
-
 async def _fetch_stock_series(
     symbol: str,
     interval: str,
@@ -429,7 +402,7 @@ async def _fetch_leg_bars(
     except httpx.HTTPError as exc:
         # An upstream miss (a 503, a 429, a dropped connection) is expected and
         # the usual order answers instead, so one line is enough.
-        failed = _http_miss(exc)
+        failed = error_label(exc)
         logger.warning("%s unavailable for %s: %s", leg.label, display, failed)
     except Exception as exc:  # noqa: BLE001 - the usual order answers instead
         failed = type(exc).__name__

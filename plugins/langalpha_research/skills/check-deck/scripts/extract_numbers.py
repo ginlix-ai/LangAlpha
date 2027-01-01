@@ -558,6 +558,7 @@ def load_extractor():
         tried.append(str(root))
         target = root / "extract.py"
         if target.exists():
+            sys.path.append(str(root))  # extract.py imports its siblings
             spec = importlib.util.spec_from_file_location("pptx_extract", target)
             module = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(module)
@@ -676,7 +677,6 @@ def analyse(slides: list[dict], numbers: list[dict]) -> list[dict]:
 
 
 USAGE = "usage: extract_numbers.py <deck.json|deck.pptx|content.md> [--check]"
-TAKES_VALUE = {"--check": False}
 
 
 def fail(message: str) -> None:
@@ -684,40 +684,31 @@ def fail(message: str) -> None:
     sys.exit(1)
 
 
-def parse_args(argv: list[str]) -> tuple[list[str], dict[str, str | bool]]:
-    """Positional arguments and flags, refusing any token TAKES_VALUE does not name.
+def parse_args(argv: list[str]) -> tuple[list[str], bool]:
+    """The input paths and whether --check was given, refusing any other flag.
 
-    A misspelt flag used to be dropped with the rest of the switches, so `--chek`
-    printed a report full of value conflicts and exited 0 on the deck it was gating.
+    A flag dropped unread printed a report full of value conflicts and exited 0 on
+    the deck it was gating.
     """
     args: list[str] = []
-    flags: dict[str, str | bool] = {}
-    i = 0
-    while i < len(argv):
-        token = argv[i]
+    check = False
+    for token in argv:
         if not token.startswith("--"):
             args.append(token)
-            i += 1
-        elif token not in TAKES_VALUE:
+        elif token != "--check":
             fail(f"unknown option: {token}; {USAGE}")
-        elif token in flags:
+        elif check:
             fail(f"repeated option: {token}; {USAGE}")
-        elif not TAKES_VALUE[token]:
-            flags[token] = True
-            i += 1
-        elif i + 1 >= len(argv) or argv[i + 1].startswith("--"):
-            fail(f"{token} requires a value; {USAGE}")
         else:
-            flags[token] = argv[i + 1]
-            i += 2
-    return args, flags
+            check = True
+    return args, check
 
 
 def main(argv: list[str]) -> None:
     if "-h" in argv or "--help" in argv:
         print(__doc__.strip())
         sys.exit(0)
-    args, flags = parse_args(argv)
+    args, check = parse_args(argv)
     if not args:
         fail(USAGE)
     path = Path(args[0]).expanduser().resolve()
@@ -739,7 +730,7 @@ def main(argv: list[str]) -> None:
         "findings": findings,
     }
     print(json.dumps(report, indent=2, ensure_ascii=False))
-    if "--check" in flags and report["status"] == "fail":
+    if check and report["status"] == "fail":
         sys.exit(1)
 
 

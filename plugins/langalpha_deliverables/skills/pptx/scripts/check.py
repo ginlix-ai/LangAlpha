@@ -62,22 +62,30 @@ from __future__ import annotations
 
 import json
 import math
+import posixpath
 import re
 import sys
 import zipfile
 from pathlib import Path
+from urllib.parse import unquote
 
 from lxml import etree
 from pptx import Presentation
 from pptx.enum.dml import MSO_FILL
 from pptx.enum.shapes import MSO_SHAPE_TYPE, PP_PLACEHOLDER
 from pptx.enum.text import MSO_AUTO_SIZE
-from pptx.exc import InvalidXmlError
 from pptx.opc.constants import RELATIONSHIP_TYPE as RT
+from pptx_cli import fail, parse_args
+from pptx_shapes import (
+    A_NS,
+    EMU_PER_IN,
+    P_NS,
+    child_space,
+    is_hidden,
+    notes_text,
+    rows_height_emu,
+)
 
-EMU_PER_IN = 914400
-A_NS = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
-P_NS = "{http://schemas.openxmlformats.org/presentationml/2006/main}"
 EXAMPLES = 25
 USAGE = "usage: check.py <deck.pptx> [--strict] [--require-notes] [--slide N]"
 TAKES_VALUE = {"--strict": False, "--require-notes": False, "--slide": True}
@@ -105,8 +113,6 @@ MASTER_TEXT_STYLE = {"title": "titleStyle", "body": "bodyStyle", "other": "other
 MASTER_PLACEHOLDER = {"title": TITLE_PLACEHOLDERS,
                       "body": (PP_PLACEHOLDER.BODY, PP_PLACEHOLDER.VERTICAL_BODY)}
 THEME_FACE = {"+mj-lt": "major", "+mn-lt": "minor"}  # what a style writes instead of a family name
-HIDDEN = {"1", "true"}  # how the file spells a shape nobody is meant to see
-FLIPPED = {"1", "true"}  # and how it spells a transform mirrored about its own box
 
 PLACEHOLDER_TEXT = re.compile(r"click to add|lorem|\bTODO\b|\[INSERT", re.I)
 CHART_LIKE_NAME = re.compile(r"chart|graph|plot|\bfig(ure)?\b", re.I)
@@ -122,6 +128,9 @@ METRIC_SAFE = {
     "times new roman", "liberation serif",
     "courier new", "liberation mono",
 }
+
+# A deck arrives from outside, so no entity its parts declare is resolved.
+XML = etree.XMLParser(resolve_entities=False, no_network=True)
 
 
 class Finding:
@@ -142,16 +151,6 @@ class Finding:
 
 def emu_in(value) -> float | None:
     return None if value is None else value / EMU_PER_IN
-
-
-def rows_height_emu(shape) -> int:
-    total = 0
-    for row in shape.table.rows:
-        try:
-            total += row.height
-        except InvalidXmlError:  # a row that declares no height, which no writer emits
-            continue
-    return total
 
 
 def geometry(shape) -> tuple[float, float, float, float] | None:
@@ -296,20 +295,6 @@ def alt_text(shape) -> str:
     return (node.get("descr") or "") if node is not None else ""
 
 
-def is_hidden(shape) -> bool:
-    """Whether the file marks this shape hidden, which means no renderer draws it.
-
-    The flag sits on the shape's own `p:cNvPr`, and that is the one under its
-    non-visual properties: searching its descendants instead would let a member
-    of a group answer for the group.
-    """
-    for child in shape.element:  # the non-visual properties come first
-        node = child.find(f"{P_NS}cNvPr")
-        if node is not None:
-            return node.get("hidden") in HIDDEN
-    return False
-
-
 def hidden_shapes(shapes, prefix: str = ""):
     """Every shape the file hides, a hidden group standing in for all it holds."""
     for shape in shapes:
@@ -318,39 +303,6 @@ def hidden_shapes(shapes, prefix: str = ""):
             yield name
         elif shape.shape_type == MSO_SHAPE_TYPE.GROUP:
             yield from hidden_shapes(shape.shapes, f"{name}/")
-
-
-def child_space(group, outer: tuple) -> tuple:
-    """`outer`, extended by the map from this group's child space onto the slide.
-
-    Resizing a group rewrites its ext and leaves chExt, and every child, alone:
-    a child's stored width is the width it had before the resize, and only the
-    ratio of the two says how wide the slide draws it. A flip mirrors every
-    member about the group's own box, which is that scale turned negative and
-    measured from the far edge: it decides which side of the group a member
-    lands on, so reading the group as a move and a stretch alone audits each
-    member at the position the slide gives its opposite number.
-    """
-    xfrm = group.element.find(f"{P_NS}grpSpPr/{A_NS}xfrm")
-    try:
-        off, ext = xfrm.find(f"{A_NS}off"), xfrm.find(f"{A_NS}ext")
-        ch_off, ch_ext = xfrm.find(f"{A_NS}chOff"), xfrm.find(f"{A_NS}chExt")
-        scale_x = int(ext.get("cx")) / int(ch_ext.get("cx"))
-        scale_y = int(ext.get("cy")) / int(ch_ext.get("cy"))
-        if scale_x <= 0 or scale_y <= 0:  # a group scaled to nothing draws nothing
-            return outer
-        flip_x = xfrm.get("flipH") in FLIPPED
-        flip_y = xfrm.get("flipV") in FLIPPED
-        scale_x = -scale_x if flip_x else scale_x
-        scale_y = -scale_y if flip_y else scale_y
-        edge_x = int(ext.get("cx")) if flip_x else 0
-        edge_y = int(ext.get("cy")) if flip_y else 0
-        shift_x = emu_in(int(off.get("x")) + edge_x - int(ch_off.get("x")) * scale_x)
-        shift_y = emu_in(int(off.get("y")) + edge_y - int(ch_off.get("y")) * scale_y)
-    except (AttributeError, TypeError, ValueError, ZeroDivisionError):
-        return outer
-    dx, dy, sx, sy = outer
-    return dx + shift_x * sx, dy + shift_y * sy, scale_x * sx, scale_y * sy
 
 
 def placed(box, transform: tuple) -> tuple[float, float, float, float] | None:
@@ -446,21 +398,6 @@ def shape_text(shape) -> str:
     if getattr(shape, "has_table", False):
         return "\n".join(c.text for row in shape.table.rows for c in row.cells)
     return ""
-
-
-def notes_text(slide) -> str:
-    """The speaker notes on this slide, empty when the notes part carries none.
-
-    A notes part with no body placeholder is still a notes part: the text a
-    reader typed into the notes pane lives in that placeholder, so without one
-    there are no notes to read, and `notes_text_frame` is None rather than an
-    empty frame. Reading `.text` straight off it is what stopped both scripts
-    dead on a deck whose notes pages hold ordinary boxes instead.
-    """
-    if not slide.has_notes_slide:
-        return ""
-    frame = slide.notes_slide.notes_text_frame
-    return frame.text.strip() if frame is not None else ""
 
 
 def level_face(style, level: int) -> str | None:
@@ -733,8 +670,18 @@ def package_report(path: Path, slide_count: int, findings) -> dict:
         referenced = set()
         for name in names:
             if name.endswith(".rels"):
-                for target in re.findall(rb'Target="([^"]+)"', zf.read(name)):
-                    referenced.add("ppt/" + target.decode().replace("../", ""))
+                # Relative to the folder of the part the .rels file belongs to; a leading
+                # slash starts from the package root.
+                base = posixpath.dirname(posixpath.dirname(name))
+                try:
+                    rels = etree.fromstring(zf.read(name), XML)
+                except etree.XMLSyntaxError:
+                    findings("package_rels", "warn", "a relationships file in the package is not readable XML").add(name)
+                    continue
+                for rel in rels:
+                    target = posixpath.normpath(posixpath.join("/", base, rel.get("Target") or "")).lstrip("/")
+                    # Some writers keep the escapes in the part's own name.
+                    referenced.add(target if target in media else unquote(target))
         orphans = sorted(media - referenced)
         if orphans:
             findings("package_media", "warn",
@@ -744,11 +691,6 @@ def package_report(path: Path, slide_count: int, findings) -> dict:
                  "slide parts in the package do not match the slides the presentation lists"
                  ).add(f"{stats['slide_parts']} parts, {slide_count} listed")
     return stats
-
-
-def fail(message: str) -> None:
-    print(json.dumps({"status": "error", "message": message}))
-    sys.exit(1)
 
 
 def check(path: Path, only_slide: int | None, require_notes: bool) -> dict:
@@ -1044,41 +986,11 @@ def master_theme_fonts(master, fallback: dict) -> dict:
     return parse_theme_fonts(xml)
 
 
-def parse_args(argv: list[str]) -> tuple[list[str], dict[str, str | bool]]:
-    """Positional arguments and flags, refusing any token TAKES_VALUE does not name.
-
-    A misspelt --strict used to drop out of the list unread, so the deck was
-    audited without the gate the flag was there to hold and a failing deck
-    exited 0.
-    """
-    args: list[str] = []
-    flags: dict[str, str | bool] = {}
-    i = 0
-    while i < len(argv):
-        token = argv[i]
-        if not token.startswith("--"):
-            args.append(token)
-            i += 1
-        elif token not in TAKES_VALUE:
-            fail(f"unknown option: {token}; {USAGE}")
-        elif token in flags:
-            fail(f"repeated option: {token}; {USAGE}")
-        elif not TAKES_VALUE[token]:
-            flags[token] = True
-            i += 1
-        elif i + 1 >= len(argv) or argv[i + 1].startswith("--"):
-            fail(f"{token} requires a value; {USAGE}")
-        else:
-            flags[token] = argv[i + 1]
-            i += 2
-    return args, flags
-
-
 def main(argv: list[str]) -> None:
     if "-h" in argv or "--help" in argv:
         print(__doc__.strip())
         sys.exit(0)
-    args, flags = parse_args(argv)
+    args, flags = parse_args(argv, TAKES_VALUE, USAGE)
     if not args:
         fail(USAGE)
     if len(args) > 1:

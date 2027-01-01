@@ -213,7 +213,7 @@ class TestGetOptionsSnapshot:
     async def test_no_tickers(self):
         import plugins.langalpha_market_data.options_mcp_server as mod
 
-        result = await mod.get_options_snapshot("   ")
+        result = await mod.get_options_snapshot(["   "])
         assert_error(result, "invalid_argument")
 
     @pytest.mark.asyncio
@@ -221,7 +221,7 @@ class TestGetOptionsSnapshot:
         import plugins.langalpha_market_data.options_mcp_server as mod
 
         with _ensure(mod, False):
-            result = await mod.get_options_snapshot(_OPT)
+            result = await mod.get_options_snapshot([_OPT])
 
         assert_error(result, "client_unavailable")
 
@@ -232,7 +232,7 @@ class TestGetOptionsSnapshot:
         canned = {"count": 1, "data": [_SNAP], "source": "langalpha-data"}
         fetch = AsyncMock(return_value=canned)
         with _ensure(mod, True), patch.object(mod._langalpha_data, "fetch_options_snapshot", new=fetch):
-            result = await mod.get_options_snapshot(_OPT)
+            result = await mod.get_options_snapshot([_OPT])
 
         assert_ok_envelope(
             result, source="langalpha-data", currency="USD",
@@ -255,7 +255,7 @@ class TestGetOptionsSnapshot:
         canned = {"count": 1, "data": [stale], "source": "langalpha-data"}
         fetch = AsyncMock(return_value=canned)
         with _ensure(mod, True), patch.object(mod._langalpha_data, "fetch_options_snapshot", new=fetch):
-            result = await mod.get_options_snapshot(_OPT)
+            result = await mod.get_options_snapshot([_OPT])
 
         row = result["data"][0]
         assert row["session"]["last_updated"] == "2026-10-23T10:54:03"
@@ -270,7 +270,7 @@ class TestGetOptionsSnapshot:
         canned = {"count": 0, "data": [], "source": "langalpha-data"}
         fetch = AsyncMock(return_value=canned)
         with _ensure(mod, True), patch.object(mod._langalpha_data, "fetch_options_snapshot", new=fetch):
-            result = await mod.get_options_snapshot("JUNK1,JUNK2")
+            result = await mod.get_options_snapshot(["JUNK1", "JUNK2"])
 
         assert_ok_envelope(result, source="langalpha-data")
         assert "currency" not in result
@@ -282,7 +282,7 @@ class TestGetOptionsSnapshot:
 
         fetch = AsyncMock(return_value={"error": "Failed to fetch options snapshot: boom"})
         with _ensure(mod, True), patch.object(mod._langalpha_data, "fetch_options_snapshot", new=fetch):
-            result = await mod.get_options_snapshot(_OPT)
+            result = await mod.get_options_snapshot([_OPT])
 
         assert_error(result, "upstream_error")
 
