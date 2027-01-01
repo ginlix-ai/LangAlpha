@@ -30,6 +30,9 @@ from harness.agent.middleware.background_subagent.run_executor import (
 from src.server.services.background_registry_store import BackgroundRegistryStore
 from src.server.services.runs import subagent_collection
 from src.server.services.runs.subagent_usage import bill_resumed_round
+from tests.unit.server.services.runs.test_stopped_run_subagent_billing import (
+    _usage_service,
+)
 
 THREAD = "thread-resume"
 COLLECTION = "src.server.services.runs.subagent_collection"
@@ -46,32 +49,6 @@ def _trackers(records: list) -> tuple[MagicMock, MagicMock]:
     tools = MagicMock()
     tools.get_summary.return_value = {}
     return tracker, tools
-
-
-def _usage_service(billed: list):
-    def make(**_kwargs):
-        svc = MagicMock()
-        svc._token_usage = {}
-
-        async def track(records):
-            svc.records = records
-
-        async def persist(**kwargs):
-            billed.append(
-                (
-                    svc._token_usage["task_id"],
-                    svc.records,
-                    kwargs["response_id"],
-                    kwargs["settle_task_run_id"],
-                )
-            )
-            return True
-
-        svc.track_llm_usage = AsyncMock(side_effect=track)
-        svc.persist_usage = AsyncMock(side_effect=persist)
-        return svc
-
-    return make
 
 
 def _ending(row: dict) -> dict:
@@ -169,7 +146,7 @@ class _Thread:
         stack.enter_context(
             patch(
                 "src.server.services.persistence.usage.UsagePersistenceService",
-                side_effect=_usage_service(self.billed),
+                side_effect=_usage_service(self.billed, "settle_task_run_id"),
             )
         )
         stack.enter_context(
