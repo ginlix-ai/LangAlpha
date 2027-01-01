@@ -16,7 +16,6 @@ from src.server.services.history.reader import TurnAnchor, pair_turns
 def _anchors(stamps):
     return [
         TurnAnchor(
-            turn_ordinal=k,
             input_checkpoint_id=f"cp-{k}",
             tail_checkpoint_id=None,
             turn_index=stamp,

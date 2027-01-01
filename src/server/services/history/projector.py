@@ -893,19 +893,6 @@ def _reconcile_terminal_frame(
     return data
 
 
-def model_fallback_items(
-    thread_id: str, turn: SpanDelta, *, agent: str = MAIN_AGENT
-) -> list[dict[str, Any]]:
-    """Project a turn's model_fallback notices from its new ``ui`` records.
-    ``agent`` identifies the namespace being projected (main or ``task:{id}``).
-    """
-    return [
-        item
-        for _, item in _placed_notices(thread_id, turn, agent)
-        if item["event"] == "model_fallback"
-    ]
-
-
 def with_notices(
     thread_id: str,
     turn: SpanDelta,

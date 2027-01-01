@@ -22,7 +22,7 @@ pytestmark = pytest.mark.asyncio
 
 _SERDE = JsonPlusSerializer()
 _ANCHOR = TurnAnchor(
-    turn_ordinal=0, input_checkpoint_id="in-1", tail_checkpoint_id="tail-1", turn_index=1
+    input_checkpoint_id="in-1", tail_checkpoint_id="tail-1", turn_index=1
 )
 _REFRESH = "src.server.services.history.replay.refresh.refresh_thread"
 
@@ -168,7 +168,7 @@ async def test_a_database_fault_raises_rather_than_read_as_no_text():
 async def test_a_branch_that_does_not_pair_reads_and_projects_nothing():
     refresh = AsyncMock()
     stamped_elsewhere = TurnAnchor(
-        turn_ordinal=0, input_checkpoint_id="in-1", tail_checkpoint_id="tail-1", turn_index=7
+        input_checkpoint_id="in-1", tail_checkpoint_id="tail-1", turn_index=7
     )
     pointer, reader, rows = _branch({}, anchors=(stamped_elsewhere,))
     with pointer, reader, rows as read, patch(_REFRESH, refresh):

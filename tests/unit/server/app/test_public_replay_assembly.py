@@ -194,7 +194,7 @@ async def test_a_projected_failure_reaches_a_share_without_its_text(client):
             SpanDelta(), task_id="wf-2", ledger_status="failed", ledger_failure=_FAULT
         ),
         *projector.workflow_run_items(stamped, task_id="wf-1", ledger_status="failed"),
-        *projector.model_fallback_items(_THREAD_ID, stamped),
+        *projector.with_notices(_THREAD_ID, stamped, lambda _: []),
         *replay_items.terminal_items(_THREAD_ID, _FAILED_TURN, []),
     ]
     assert sum(_FAULT in json.dumps(item) for item in page_items) == 4
