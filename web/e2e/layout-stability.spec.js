@@ -48,6 +48,20 @@ test('pointing at a group chat moves nothing in its row', async ({ page }) => {
   expect(await width(), "the words' width").toBe(before);
 });
 
+test.describe('on a wide touch screen', () => {
+  test.use({ hasTouch: true, isMobile: true, viewport: { width: 1180, height: 820 } });
+
+  test("a group chat's actions show, and answer a tap", async ({ page }) => {
+    await open(page, GROUPS);
+    const strip = GROUPS.ready(page).locator('.gallery-row-actions');
+    // Nothing points at the row, so nothing brings them out.
+    await expect(strip).toHaveCSS('opacity', '1');
+    await expect(strip).toHaveCSS('pointer-events', 'auto');
+    await strip.getByRole('button').last().click({ trial: true, timeout: 3000 });
+    await expectFits(page.locator('.main'));
+  });
+});
+
 test('a drive arrives in its final shape', async ({ page }) => {
   let answer;
   const held = new Promise((resolve) => { answer = resolve; });

@@ -1,6 +1,7 @@
-/* Over the row's end from the tablet up, on the row's own fill, with what they
-   cover fading out behind them. A phone keeps them in the row. */
-@media (min-width: 768px) {
+/* Over the row's end where a pointer can hover, on the row's own fill, with
+   what they cover fading out behind them. A phone keeps them in the row, and so
+   does a tablet, which has no hover to bring them out. */
+@media (min-width: 768px) and (hover: hover) {
   .gallery-row-actions {
     position: absolute;
     inset-block: 0;
