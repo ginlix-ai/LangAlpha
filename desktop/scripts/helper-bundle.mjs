@@ -1,6 +1,6 @@
 /**
  * Remote control's helper in a mac bundle: whether a build can carry it, and
- * the `mac:` lines that put it there.
+ * the lines under `mac:` that put it there.
  *
  * Into `Contents/` through `mac.extraFiles`, where SMAppService looks for an
  * agent's plist (`Library/LaunchAgents`) and where `BundleProgram` resolves the
@@ -36,14 +36,6 @@ export function helperProblem(file) {
   const missing = ['arm64', 'x86_64'].filter((arch) => !archs.has(arch))
   if (lipo.status !== 0 || missing.length > 0) return `${rel} is not a universal binary (no ${missing.join(' or ')})`
   return null
-}
-
-/**
- * The `mac:` line with the helper's signer and files under it, as lines of
- * electron-builder.yml.
- */
-export function macHelperConfigLines({ label, source, plist, signer }) {
-  return ['mac:', `  sign: ${JSON.stringify(signer)}`, ...helperExtraFiles({ label, source, plist })]
 }
 
 /**

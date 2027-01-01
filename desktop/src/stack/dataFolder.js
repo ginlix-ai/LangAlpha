@@ -5,6 +5,7 @@ const { randomBytes } = require('node:crypto')
 const fs = require('node:fs')
 const path = require('node:path')
 
+const { isRunning } = require('../pids')
 const plan = require('./plan')
 const { runToEnd, pollUntil } = require('./children')
 const { StepError } = require('./stepError')
@@ -43,16 +44,6 @@ function cwdOf(pid, platform) {
       resolve(line ? line.slice(1) : null)
     })
   })
-}
-
-function isRunning(pid) {
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch (err) {
-    // Another user's process, which this one may not signal, still runs.
-    return err.code === 'EPERM'
-  }
 }
 
 /**
@@ -287,7 +278,6 @@ function createDataFolder({ data, env, platform, logFor, lockWaitTries }) {
 
   return {
     loadSecrets,
-    recoverInterrupted,
     prepare,
     initialize,
     postmaster,

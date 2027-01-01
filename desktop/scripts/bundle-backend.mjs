@@ -271,11 +271,6 @@ function sizeOf(dir) {
 
 const MB = (bytes) => `${Math.round(bytes / 1e6)} MB`
 
-/** What kind of native code a file is: 'macho', 'macho-universal', 'elf', or null. */
-export function nativeKind(file) {
-  return readNative(file)?.format ?? null
-}
-
 /**
  * Whether every piece of native code in `dir` runs on `arch`, as a list of the
  * ones that do not. Read off the files rather than trusted from how they were

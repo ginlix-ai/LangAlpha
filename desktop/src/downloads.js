@@ -10,18 +10,6 @@ const notify = require('./notify')
 const attached = new WeakSet()
 
 /**
- * Give a download a visible ending.
- *
- * Electron already prompts for a location, so the missing half is what happens
- * afterwards. A browser has a download shelf that reports progress, completion
- * and failure; a shell with no chrome at all shows none of it, which leaves an
- * interrupted transfer looking exactly like a finished one. The user's next move
- * is to go hunting in Finder for a file that never arrived.
- *
- * Reports the two endings the user cannot otherwise see and stays silent on the
- * third: a download they cancelled themselves needs no dialog telling them so.
- */
-/**
  * A filename fit to put inside a dialog that wears the app's own name.
  *
  * The name comes off the wire (Content-Disposition, or the page's own download
@@ -33,6 +21,18 @@ function displayName(raw) {
   return String(raw || 'the file').replace(/\s+/g, ' ').trim().slice(0, 80) || 'the file'
 }
 
+/**
+ * Give a download a visible ending.
+ *
+ * Electron already prompts for a location, so the missing half is what happens
+ * afterwards. A browser has a download shelf that reports progress, completion
+ * and failure; a shell with no chrome at all shows none of it, which leaves an
+ * interrupted transfer looking exactly like a finished one. The user's next move
+ * is to go hunting in Finder for a file that never arrived.
+ *
+ * Reports the two endings the user cannot otherwise see and stays silent on the
+ * third: a download they cancelled themselves needs no dialog telling them so.
+ */
 function attach(session) {
   if (!session || attached.has(session)) return
   attached.add(session)

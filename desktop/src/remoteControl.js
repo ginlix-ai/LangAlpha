@@ -9,6 +9,7 @@ const { app, shell, ipcMain } = require('electron')
 
 const config = require('./config')
 const { t } = require('./language')
+const { isRunning } = require('./pids')
 const { forDisplay } = require('./redact')
 const { appSenderWindow } = require('./sender')
 const {
@@ -170,16 +171,6 @@ function removeDir(dir) {
   } catch (err) {
     // D is gone, which is what the helper reads. The rest is litter.
     console.error(`[remote] could not finish deleting the old helper folder: ${err.code || err.message}`)
-  }
-}
-
-function isRunning(pid) {
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch (err) {
-    // EPERM is a process that exists and is not ours to signal.
-    return err.code === 'EPERM'
   }
 }
 

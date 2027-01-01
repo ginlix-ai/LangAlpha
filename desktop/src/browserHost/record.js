@@ -4,6 +4,7 @@ const crypto = require('node:crypto')
 const fs = require('node:fs')
 const path = require('node:path')
 
+const { isRunning } = require('../pids')
 const { canConnect } = require('../ports')
 
 // The record that tells the computer's browser runtime where this app's gate
@@ -72,15 +73,6 @@ function remove(dir, pid) {
   return true
 }
 
-function pidAlive(pid) {
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch (err) {
-    return err.code === 'EPERM'
-  }
-}
-
 /**
  * Whether a record names a host that is there: its process alive and its port
  * listening, which together rule out a pid reused after a crash.
@@ -88,7 +80,7 @@ function pidAlive(pid) {
 function isLive(rec, { timeoutMs = 1000 } = {}) {
   const pid = Number(rec?.pid)
   const port = Number(rec?.port)
-  if (!Number.isInteger(pid) || pid <= 0 || !Number.isInteger(port) || port <= 0 || !pidAlive(pid)) {
+  if (!Number.isInteger(pid) || pid <= 0 || !Number.isInteger(port) || port <= 0 || !isRunning(pid)) {
     return Promise.resolve(false)
   }
   return canConnect(port, '127.0.0.1', timeoutMs)

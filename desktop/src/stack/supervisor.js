@@ -499,7 +499,6 @@ function createSupervisor({
     current = run
     starting = (async () => {
       try {
-        if (stopping) await stopping
         run.signal.throwIfAborted()
         state = 'starting'
         steps = []

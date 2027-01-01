@@ -324,7 +324,7 @@ const bin = existsSync(local) ? local : 'electron-builder'
 // while every installer already carries the old feed baked in. Those are the
 // artifacts that ship.
 if (!feed) {
-  for (const stale of findStaleFeeds(dist)) {
+  for (const stale of findEntries(dist, (entry) => entry === 'app-update.yml', 6)) {
     rmSync(stale, { force: true })
     console.log(`[build] removed a previous build's feed: ${path.relative(root, stale)}`)
   }
@@ -474,15 +474,20 @@ function spctlSource(target, type) {
   return lines.find((l) => l.startsWith('source=')) || lines.pop() || 'no spctl verdict'
 }
 
-function findApps(dir, depth = 0) {
-  if (depth > 2 || !existsSync(dir)) return []
+/** Every entry under `dir` whose name passes `matches`, down to `maxDepth` folders. */
+function findEntries(dir, matches, maxDepth, depth = 0) {
+  if (depth > maxDepth || !existsSync(dir)) return []
   const found = []
   for (const entry of readdirSync(dir)) {
     const full = path.join(dir, entry)
-    if (entry.endsWith('.app')) found.push(full)
-    else if (lstatSync(full).isDirectory()) found.push(...findApps(full, depth + 1))
+    if (matches(entry)) found.push(full)
+    else if (lstatSync(full).isDirectory()) found.push(...findEntries(full, matches, maxDepth, depth + 1))
   }
   return found
+}
+
+function findApps(dir) {
+  return findEntries(dir, (entry) => entry.endsWith('.app'), 2)
 }
 
 // electron-builder names the manifest after the channel it reads off the
@@ -518,15 +523,4 @@ if (feed && !passthrough.includes('--dir')) {
       process.exit(1)
     }
   }
-}
-
-function findStaleFeeds(dir, depth = 0) {
-  if (depth > 6 || !existsSync(dir)) return []
-  const found = []
-  for (const entry of readdirSync(dir)) {
-    const full = path.join(dir, entry)
-    if (entry === 'app-update.yml') found.push(full)
-    else if (lstatSync(full).isDirectory()) found.push(...findStaleFeeds(full, depth + 1))
-  }
-  return found
 }

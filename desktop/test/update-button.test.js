@@ -13,6 +13,7 @@ const helpers = require('./helpers')
 
 const SRC = path.join(__dirname, '..', 'src')
 const { app, BrowserWindow } = helpers.electronStub
+const { onPlatform } = helpers
 const APP = 'http://localhost:5173'
 
 function fakeUpdater() {
@@ -28,17 +29,6 @@ function fakeUpdater() {
     async checkForUpdates() { return { isUpdateAvailable: false, updateInfo: { version: '0.4.0' } } },
     async downloadUpdate() { this.downloads += 1 },
     quitAndInstall() { this.installs += 1 },
-  }
-}
-
-/** Runs `fn` while `process.platform` reads `platform`, as the updater reads it per download. */
-function onPlatform(platform, fn) {
-  const real = Object.getOwnPropertyDescriptor(process, 'platform')
-  Object.defineProperty(process, 'platform', { value: platform })
-  try {
-    return fn()
-  } finally {
-    Object.defineProperty(process, 'platform', real)
   }
 }
 

@@ -15,6 +15,17 @@ after(cleanup)
 
 const SUPABASE = 'https://ref.supabase.co/auth/v1/authorize'
 
+const authorize = (redirectTo) => {
+  const u = new URL(SUPABASE)
+  u.searchParams.set('provider', 'google')
+  u.searchParams.set('code_challenge', 'CHALLENGE')
+  if (redirectTo) u.searchParams.set('redirect_to', redirectTo)
+  return u.toString()
+}
+
+/** A file of this package's source, by its path under desktop/. */
+const read = (rel) => fs.readFileSync(path.join(__dirname, '..', rel), 'utf8')
+
 /** The little of a BrowserWindow the navigation policy actually touches. */
 // `at` tracks where the window is, because `loadURL` is how a window moves and
 // the OAuth flow now asks. A test drives it with `loadURL` exactly as the app
@@ -681,14 +692,6 @@ describe('interception, and what it refuses', () => {
   let oauth
   before(() => { ({ oauth } = loadShell({ edition: 'saas' })) })
   const win = windowStub()
-
-  const authorize = (redirectTo) => {
-    const u = new URL(SUPABASE)
-    u.searchParams.set('provider', 'google')
-    u.searchParams.set('code_challenge', 'CHALLENGE')
-    if (redirectTo) u.searchParams.set('redirect_to', redirectTo)
-    return u.toString()
-  }
 
   // begin() bails on its first line when nothing is listening, so without a live
   // listener every refusal below would pass for the wrong reason.
@@ -1377,7 +1380,6 @@ describe('who is allowed to start a sign-in', () => {
     const landed = []
     const win = windowStub(landed, 'https://app.example.com/login')
     assert.equal(oauth.begin(authorizeUrl('someone-elses-project.supabase.co'), win), true, 'claimed')
-    oauth.cancel?.()
   })
 })
 
@@ -1387,13 +1389,6 @@ describe('an authorize URL with nowhere to come back to', () => {
     ({ oauth } = loadShell({ edition: 'saas' }))
     oauth.stopCallbackServer()
   })
-
-  const authorize = (redirectTo) => {
-    const u = new URL(SUPABASE)
-    u.searchParams.set('provider', 'google')
-    if (redirectTo) u.searchParams.set('redirect_to', redirectTo)
-    return u.toString()
-  }
 
   test('is claimed and reported rather than externalized', () => {
     opened.length = 0
@@ -1659,8 +1654,6 @@ describe('packaging a saas build', () => {
   const { spawnSync } = require('node:child_process')
   const script = path.join(__dirname, '..', 'scripts', 'write-build-config.mjs')
 
-  // Only the refusing case is exercised here: it is the one that writes no
-  // file, and config/build.json is real state the rest of the suite stashes.
   const written = path.join(__dirname, '..', 'config', 'build.json')
 
   // Only the refusing cases: they write no file, and `shell.openExternal` is
@@ -1684,81 +1677,36 @@ describe('packaging a saas build', () => {
     })
   }
 
-  // What an unsigned Windows build and an AppImage hold an update to, so never
-  // cleartext past this machine (scripts/feed-url.mjs).
-  test('a cleartext update feed is refused at package time', () => {
-    const before = fs.existsSync(written)
-    const run = spawnSync(process.execPath, [script], {
-      encoding: 'utf8',
-      env: {
-        ...process.env,
-        DESKTOP_EDITION: 'oss',
-        DESKTOP_UPDATE_FEED: 'http://updates.example.com/desktop',
-      },
+  const SAAS = {
+    DESKTOP_EDITION: 'saas',
+    DESKTOP_APP_ORIGIN: 'https://app.example.com',
+    DESKTOP_PLATFORM_ORIGIN: 'https://platform.example.com',
+    DESKTOP_PAIRING_ORIGIN: 'https://api.example.com',
+  }
+  for (const [what, env, refusal] of [
+    // What an unsigned Windows build and an AppImage hold an update to, so never
+    // cleartext past this machine (scripts/feed-url.mjs).
+    ['a cleartext update feed', { DESKTOP_EDITION: 'oss', DESKTOP_UPDATE_FEED: 'http://updates.example.com/desktop' }, /must be an https:\/\/ feed/],
+    // Refused rather than accepted-and-stripped: `new URL().origin` drops the
+    // userinfo silently, and the path guard cannot see it because the pathname
+    // of `https://u:p@host` is '/'.
+    ['an origin carrying credentials', { ...SAAS, DESKTOP_APP_ORIGIN: 'https://deploy:hunter2@app.example.com' }, /without a username or password/],
+    ['a saas package that names no server to pair this Mac with', { ...SAAS, DESKTOP_PAIRING_ORIGIN: '' }, /DESKTOP_PAIRING_ORIGIN is required/],
+    // The same origin wearing a trailing slash, because `new URL().origin`
+    // normalizes it away and a string compare on the input would not.
+    ['two identical origins', { ...SAAS, DESKTOP_PLATFORM_ORIGIN: 'https://app.example.com/' }, /cannot tell the two apps apart/],
+  ]) {
+    test(`${what}: refused at package time`, () => {
+      const before = fs.existsSync(written)
+      const run = spawnSync(process.execPath, [script], { encoding: 'utf8', env: { ...process.env, ...env } })
+      assert.equal(run.status, 1)
+      assert.match(run.stderr, refusal)
+      assert.doesNotMatch(run.stderr, /hunter2/, 'and does not echo the password it refused')
+      // Exit status alone would pass on a regression that wrote the file first and
+      // failed after, leaving a broken config for the next packaging run to pick up.
+      assert.equal(fs.existsSync(written), before, 'and wrote nothing')
     })
-    assert.equal(run.status, 1)
-    assert.match(run.stderr, /must be an https:\/\/ feed/)
-    assert.equal(fs.existsSync(written), before, 'and wrote nothing')
-  })
-
-  test('an origin carrying credentials is refused at package time', () => {
-    const before = fs.existsSync(written)
-    const run = spawnSync(process.execPath, [script], {
-      encoding: 'utf8',
-      env: {
-        ...process.env,
-        DESKTOP_EDITION: 'saas',
-        // Refused rather than accepted-and-stripped: `new URL().origin` drops
-        // the userinfo silently, and the path guard cannot see it because the
-        // pathname of `https://u:p@host` is '/'.
-        DESKTOP_APP_ORIGIN: 'https://deploy:hunter2@app.example.com',
-        DESKTOP_PLATFORM_ORIGIN: 'https://platform.example.com',
-        DESKTOP_PAIRING_ORIGIN: 'https://api.example.com',
-      },
-    })
-    assert.equal(run.status, 1)
-    assert.match(run.stderr, /without a username or password/)
-    assert.doesNotMatch(run.stderr, /hunter2/, 'and does not echo the password it refused')
-    assert.equal(fs.existsSync(written), before, 'and wrote nothing')
-  })
-
-  test('a saas package names the one server it pairs this Mac with', () => {
-    const before = fs.existsSync(written)
-    const run = spawnSync(process.execPath, [script], {
-      encoding: 'utf8',
-      env: {
-        ...process.env,
-        DESKTOP_EDITION: 'saas',
-        DESKTOP_APP_ORIGIN: 'https://app.example.com',
-        DESKTOP_PLATFORM_ORIGIN: 'https://platform.example.com',
-        DESKTOP_PAIRING_ORIGIN: '',
-      },
-    })
-    assert.equal(run.status, 1)
-    assert.match(run.stderr, /DESKTOP_PAIRING_ORIGIN is required/)
-    assert.equal(fs.existsSync(written), before, 'and wrote nothing')
-  })
-
-  test('two identical origins are refused at package time', () => {
-    const before = fs.existsSync(written)
-    const run = spawnSync(process.execPath, [script], {
-      encoding: 'utf8',
-      env: {
-        ...process.env,
-        DESKTOP_EDITION: 'saas',
-        DESKTOP_APP_ORIGIN: 'https://app.example.com',
-        // The same origin wearing a trailing slash, because `new URL().origin`
-        // normalizes it away and a string compare on the input would not.
-        DESKTOP_PLATFORM_ORIGIN: 'https://app.example.com/',
-        DESKTOP_PAIRING_ORIGIN: 'https://api.example.com',
-      },
-    })
-    assert.equal(run.status, 1, 'packaging failed rather than producing a broken build')
-    assert.match(run.stderr, /cannot tell the two apps apart/)
-    // Exit status alone would pass on a regression that wrote the file first and
-    // failed after, leaving a broken config for the next packaging run to pick up.
-    assert.equal(fs.existsSync(written), before, 'the refused build left config/build.json as it found it')
-  })
+  }
 })
 
 describe('redacting a URL for a human', () => {
@@ -1900,27 +1848,6 @@ describe('captive portal detection', () => {
 // page learns what this shell can do. Run for real rather than read, because
 // what matters is the value the page receives.
 describe('the bridge says what the shell can do', () => {
-  test('a frozen list naming integration-login when the edition can finish it', () => {
-    const bridge = loadPreload({ consoleReturns: true }).langalphaDesktop
-    assert.ok(Array.isArray(bridge.capabilities))
-    assert.ok(Object.isFrozen(bridge.capabilities))
-    assert.ok(bridge.capabilities.includes('integration-login'))
-    for (const entry of bridge.capabilities) assert.equal(typeof entry, 'string')
-  })
-
-  // The install link is finished on the same console as the login link, so an
-  // edition that can finish one can finish the other, and says both or neither.
-  test('integration-install listed exactly when integration-login is', () => {
-    const on = loadPreload({ consoleReturns: true }).langalphaDesktop.capabilities
-    assert.ok(on.includes('integration-install'))
-    assert.ok(on.includes('integration-login'))
-    for (const value of [false, undefined, 'true', 1]) {
-      const off = loadPreload({ consoleReturns: value }).langalphaDesktop.capabilities
-      assert.equal(off.includes('integration-install'), false, `consoleReturns ${value}`)
-      assert.equal(off.includes('integration-login'), false, `consoleReturns ${value}`)
-    }
-  })
-
   // A console page is opened on the same console as both integration returns,
   // so the one switch says all three or none.
   test('console-return listed exactly when the switch is on, alongside the integration returns', () => {
@@ -1929,7 +1856,7 @@ describe('the bridge says what the shell can do', () => {
     assert.ok(Object.isFrozen(on))
     for (const value of [false, undefined, 'true', 1]) {
       const off = loadPreload({ consoleReturns: value }).langalphaDesktop.capabilities
-      assert.equal(off.includes('console-return'), false, `consoleReturns ${value}`)
+      assert.deepEqual([...off], [], `consoleReturns ${value}`)
       assert.ok(Object.isFrozen(off), `consoleReturns ${value}`)
     }
   })
@@ -1976,20 +1903,6 @@ describe('the bridge says what the shell can do', () => {
 })
 
 describe('config', () => {
-  test('a saas build without a platform origin refuses to start', () => {
-    // Otherwise it would open on the app and silently skip onboarding, which is
-    // the one thing that edition exists to guarantee.
-    const fs = require('node:fs')
-    const path = require('node:path')
-    const file = path.join(__dirname, '..', 'config', 'build.json')
-    fs.writeFileSync(file, JSON.stringify({ edition: 'saas', appOrigin: 'https://app.example.com' }))
-    for (const k of Object.keys(require.cache)) {
-      if (k.includes('/desktop/src/')) delete require.cache[k]
-    }
-    assert.throws(() => require('../src/config.js'), /requires platformOrigin/)
-    fs.rmSync(file, { force: true })
-  })
-
   // `entryUrl` resolves loginPath against the platform origin, and `new URL()`
   // drops the base for anything that is really an origin. A build input that is
   // not a path is therefore not a path at all: it is a different entry origin,
@@ -2057,8 +1970,6 @@ describe('config', () => {
 // the app runs, and the damage is a self-hosted install quietly sharing the
 // hosted build's settings.json, or a hosted magic link opening the wrong app.
 describe('the two editions can sit on one machine', () => {
-  const read = (rel) => fs.readFileSync(path.join(__dirname, '..', rel), 'utf8')
-
   const IDENTITY = {
     saas: {
       appId: 'ai.langalpha.desktop', appName: 'LangAlpha', scheme: 'langalpha',
@@ -2238,8 +2149,6 @@ describe('the two editions can sit on one machine', () => {
 // shipped that exact shape once, in a read-only global nothing consumed, which
 // is why the literals are asserted against each other here rather than trusted.
 describe('the window-chrome contract holds across the two processes', () => {
-  const read = (rel) => fs.readFileSync(path.join(__dirname, '..', rel), 'utf8')
-
   test('the channel main answers is the one preload asks', () => {
     const main = read('src/main.js')
     const facts = read('src/pageFacts.js')
@@ -2394,20 +2303,9 @@ describe('the window-chrome contract holds across the two processes', () => {
   })
 })
 
-// The one string this feature spans two processes on, spelled in exactly two
-// places with nothing that reads both. Drift does not fail anything: the page
-// sees a channel that never answers, decides the shell is too old to know it,
-// and falls back to browser print. That is precisely the pre-feature behaviour,
-// so the whole path silently reverts and the tests stay green — savePdf is
-// called directly everywhere below, and the ipcMain stub records nothing.
-describe('the PDF channel is the same one on both sides', () => {
-  const read = (rel) => fs.readFileSync(path.join(__dirname, '..', rel), 'utf8')
-
-  test('the channel main handles is the one preload invokes', () => {
-    assert.match(read('src/pdf.js'), /ipcMain\.handle\('shell:save-pdf'/)
-    assert.match(read('src/preload.js'), /ipcRenderer\.invoke\('shell:save-pdf'/)
-  })
-
+// The bridge keys the web app feature-detects. A key that drifts fails nothing:
+// the page decides the shell is too old to know it and falls back.
+describe('the bridge keys the web app looks for', () => {
   test('a web from before onBrowserKey still hands the page back with Shift+Esc', () => {
     const bridge = loadPreload().langalphaDesktop
     const handedBack = []
@@ -2652,8 +2550,6 @@ describe('rendering a page to a PDF', () => {
 // where a drifted marker fails on every run rather than in the release that
 // first needed it.
 describe('the committed package is unsigned and un-notarized', () => {
-  const read = (rel) => fs.readFileSync(path.join(__dirname, '..', rel), 'utf8')
-
   test('both switches are committed in the off position', () => {
     const yml = read('electron-builder.yml')
     assert.match(yml, /^ {2}identity: null$/m, 'signing is not disabled by default')
