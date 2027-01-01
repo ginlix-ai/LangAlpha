@@ -145,7 +145,7 @@ class TestDeliveryChats:
         assert db.rows[BRIEF]["description"] == "renamed"
 
     @pytest.mark.asyncio
-    async def test_without_a_gateway_a_chat_is_refused(self, db, backend, no_gateway):
+    async def test_without_a_gateway_a_chat_is_refused(self, db, backend):
         error = await _refusal(
             backend,
             db,
@@ -162,9 +162,7 @@ class TestDeliveryChats:
         ]
 
     @pytest.mark.asyncio
-    async def test_without_a_gateway_an_app_saves_as_before(
-        self, db, backend, no_gateway
-    ):
+    async def test_without_a_gateway_an_app_saves_as_before(self, db, backend):
         report = await _create(backend, {**NEW, "delivery": ["slack"]})
 
         assert report.startswith('Saved new.json: created "A"')
@@ -176,7 +174,7 @@ class TestTheLimits:
     service takes when a run hands it the delivery, and the length it checks."""
 
     @pytest.mark.asyncio
-    async def test_twenty_entries_save(self, db, backend, no_gateway):
+    async def test_twenty_entries_save(self, db, backend):
         delivery = [f"app{i}" for i in range(20)]
 
         await _create(backend, {**NEW, "delivery": delivery})
@@ -184,7 +182,7 @@ class TestTheLimits:
         assert db.rows[CREATED]["delivery_config"] == {"methods": delivery}
 
     @pytest.mark.asyncio
-    async def test_twenty_one_entries_are_refused(self, db, backend, no_gateway):
+    async def test_twenty_one_entries_are_refused(self, db, backend):
         error = await _refusal(
             backend,
             db,

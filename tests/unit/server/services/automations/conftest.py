@@ -32,8 +32,3 @@ def check_target(monkeypatch) -> FakeCheckTarget:
         lambda: httpx.AsyncClient(transport=transport),
     )
     return fake
-
-
-@pytest.fixture
-def no_gateway() -> None:
-    """A deployment without the channel gateway."""

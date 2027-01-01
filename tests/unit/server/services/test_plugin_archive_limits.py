@@ -16,6 +16,7 @@ import pytest
 
 from src.server.services.plugins import archive
 from src.server.services.plugins.errors import PluginFatal
+from tests.unit.server.guard_lines import guard_lines
 
 
 def _codes(exc: pytest.ExceptionInfo[PluginFatal]) -> set[str]:
@@ -113,14 +114,7 @@ class TestCentralDirectoryCount:
         with caplog.at_level("WARNING", logger=archive.logger.name), pytest.raises(PluginFatal) as exc:
             archive.extract_plugin_archive(buf.getvalue())
         assert "too_many_members" in _codes(exc)
-        assert _guard_lines(caplog, "plugins.archive_limit")
-
-
-def _guard_lines(caplog, guard: str) -> list[str]:
-    return [
-        r.getMessage() for r in caplog.records
-        if r.getMessage().startswith(f"[guard:{guard}]")
-    ]
+        assert guard_lines(caplog, "plugins.archive_limit")
 
 
 def _lying_member(
@@ -170,7 +164,7 @@ class TestUnboundedCodecs:
         finally:
             tracemalloc.stop()
         assert "unsupported_compression" in _codes(exc)
-        [line] = _guard_lines(caplog, "plugins.archive_limit")
+        [line] = guard_lines(caplog, "plugins.archive_limit")
         assert "payload.bin" in line
         assert peak < payload // 2
 
@@ -208,7 +202,7 @@ class TestTarSkippedData:
             archive.extract_plugin_archive(buf.getvalue())
         assert "too_large" in _codes(exc)
         assert furthest <= limit
-        assert _guard_lines(caplog, "plugins.archive_limit")
+        assert guard_lines(caplog, "plugins.archive_limit")
 
 
 def _patched_record(*, flags: int = 0, version: int = 20) -> bytes:

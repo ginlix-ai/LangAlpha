@@ -13,7 +13,7 @@ import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 
 from tests.conftest import create_test_app
-from tests.unit.server.app.test_egress_relay import _guard_lines
+from tests.unit.server.guard_lines import guard_lines
 
 pytestmark = pytest.mark.asyncio
 
@@ -463,7 +463,7 @@ async def test_a_list_past_the_ticker_cap_is_logged_with_the_route(client, caplo
         resp = await client.get("/api/v1/news?tickers=" + ",".join(f"T{i}" for i in range(51)))
 
     assert resp.status_code == 422
-    (line,) = _guard_lines(caplog, "news.ticker_cap")
+    (line,) = guard_lines(caplog, "news.ticker_cap")
     assert "/api/v1/news" in line and "51" in line
 
 
@@ -555,7 +555,7 @@ async def test_uncached_requests_are_throttled_per_user(client, caplog):
     assert resp.status_code == 429
     assert limit.await_args.args[0].startswith("news_uncached:")
     source.get_news.assert_not_awaited()
-    (line,) = _guard_lines(caplog, "news.uncached_rate")
+    (line,) = guard_lines(caplog, "news.uncached_rate")
     assert "/api/v1/news" in line and "cursor" not in line
 
 
@@ -608,7 +608,7 @@ async def test_a_symbol_no_feed_covers_is_left_out_and_the_rest_served(client, q
     assert source.get_news.await_args.kwargs["tickers"] == served
     assert cache.set.await_args.kwargs["tickers"] == served
     # One line for the request, however many symbols it left out.
-    assert len(_guard_lines(caplog, "news.ticker_filter")) == 1
+    assert len(guard_lines(caplog, "news.ticker_filter")) == 1
 
 
 @pytest.mark.parametrize("query", ["tickers=BTC%2FUSD", "tickers=*,a%20b", "tickers=" + "A" * 30])

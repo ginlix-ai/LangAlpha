@@ -52,6 +52,7 @@ from src.server.services.mcp_oauth.lifecycle import AccessToken
 from src.utils.egress_guard import PinnedTarget
 from src.utils.egress_guard import pin_public_url as real_pin_public_url
 from tests.conftest import create_test_app
+from tests.unit.server.guard_lines import guard_lines
 
 #: A brokerage grant's policy is finance's; with no finance its host is refused.
 finance = pytest.mark.pack("finance")
@@ -75,12 +76,6 @@ def curated_vendor(monkeypatch):
     )
     monkeypatch.setattr(connector_families, "curated", lambda member: policy)
 
-
-def _guard_lines(caplog, guard: str) -> list[str]:
-    return [
-        r.getMessage() for r in caplog.records
-        if r.getMessage().startswith(f"[guard:{guard}]")
-    ]
 
 # ---------------------------------------------------------------------------
 # Invented fixtures data (never copied from production)
@@ -669,7 +664,7 @@ class TestGrantAuthorization:
         assert resp.status_code == 403
         assert _error(resp) == "tool_blocked"
         assert env.vendor.sends == 0
-        [line] = _guard_lines(caplog, "relay.tool_blocked")
+        [line] = guard_lines(caplog, "relay.tool_blocked")
         assert "'place_order'" in line and CONNECTION_ID in line
 
     @pytest.mark.asyncio
@@ -774,7 +769,7 @@ class TestGrantAuthorization:
         assert resp.status_code == 403
         assert _error(resp) == "tool_blocked"
         assert env.vendor.sends == 0
-        [line] = _guard_lines(caplog, "relay.tool_blocked")
+        [line] = guard_lines(caplog, "relay.tool_blocked")
         assert "moomoo" in line and "'trading_order_place'" in line
 
     @pytest.mark.asyncio
@@ -1697,7 +1692,7 @@ class TestVendorRedirects:
             resp = await _post(client, token=_jwt())
 
         assert _error(resp) == "vendor_redirect"
-        assert _guard_lines(caplog, "relay.vendor_redirect")
+        assert guard_lines(caplog, "relay.vendor_redirect")
         log_text = "\n".join(r.getMessage() for r in caplog.records)
         assert "elsewhere.example" in log_text
         assert "SIGNEDSECRET" not in log_text
@@ -2477,7 +2472,7 @@ class TestHeaderCredential:
 
         assert (response.status_code, _error(response)) == (502, "reply_unreadable")
         assert env.kicks == [(USER_ID, HEADER_SERVER, "relay-rejected", True)]
-        assert _guard_lines(caplog, "relay.reply_coding")
+        assert guard_lines(caplog, "relay.reply_coding")
 
     @pytest.mark.asyncio
     async def test_a_vendor_that_answers_schedules_nothing(self, env, client, row):
@@ -2596,7 +2591,7 @@ class TestPlatformCredential:
         assert (response.status_code, _error(response)) == (status, code)
         assert env.vendor.sends == 0
         guard = "relay.tool_blocked" if code == "tool_blocked" else "relay.method_blocked"
-        assert _guard_lines(caplog, guard)
+        assert guard_lines(caplog, guard)
 
 
 class TestPaidCallDispatch:
@@ -3270,7 +3265,7 @@ class TestCompressedReplies:
             resp = await _post(client, token=_jwt())
 
         assert (resp.status_code, _error(resp)) == (502, "reply_unreadable")
-        assert _guard_lines(caplog, "relay.reply_coding")
+        assert guard_lines(caplog, "relay.reply_coding")
 
     @pytest.mark.asyncio
     async def test_a_gzip_reply_is_passed_on_decoded(self, env, client):
