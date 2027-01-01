@@ -218,7 +218,7 @@ def serialize_hitl_response_map(
     return serialized
 
 
-def summarize_hitl_response_map(hitl_response: Mapping[str, Any]) -> Dict[str, Any]:
+def summarize_hitl_response_map(hitl_response: Mapping[str, HITLResponse]) -> Dict[str, Any]:
     """Summarize a HITL response map for persistence.
 
     Returns:
@@ -232,42 +232,15 @@ def summarize_hitl_response_map(hitl_response: Mapping[str, Any]) -> Dict[str, A
     reject_messages: List[str] = []
     any_reject = False
 
-    for interrupt_id, response in hitl_response.items():
-        if hasattr(response, "decisions"):
-            decisions = list(getattr(response, "decisions") or [])
-            orders = getattr(response, "order_decisions", None) or {}
-        elif isinstance(response, dict):
-            decisions = list(response.get("decisions") or [])
-            orders = response.get("order_decisions") or {}
-        else:
-            raise TypeError(
-                "Unsupported HITL response type: "
-                f"interrupt_id={interrupt_id} type={type(response)!r}"
-            )
+    for response in hitl_response.values():
         # A declined order is a declined turn: the summary drives the stored
         # feedback_action, and reading only the positional slots would file a
         # rejected order as an approval.
-        decisions.extend(
-            orders.values() if hasattr(orders, "values") else []
-        )
-
-        for decision in decisions:
-            if hasattr(decision, "type"):
-                decision_type = getattr(decision, "type")
-                message = getattr(decision, "message", None)
-            elif isinstance(decision, dict):
-                decision_type = decision.get("type")
-                message = decision.get("message")
-            else:
-                raise TypeError(
-                    "Unsupported HITL decision type: "
-                    f"interrupt_id={interrupt_id} type={type(decision)!r}"
-                )
-
-            if decision_type == "reject":
+        for decision in [*response.decisions, *(response.order_decisions or {}).values()]:
+            if decision.type == "reject":
                 any_reject = True
-                if message:
-                    msg = str(message).strip()
+                if decision.message:
+                    msg = decision.message.strip()
                     # The web answers an order in its positional slot and
                     # under order_decisions both, so the same reason arrives
                     # twice; it is stored once.

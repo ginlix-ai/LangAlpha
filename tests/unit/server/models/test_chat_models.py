@@ -151,17 +151,6 @@ class TestSummarizeHitlResponseMap:
         assert summary["feedback_action"] == "DECLINED"
         assert "No" in summary["content"]
 
-    def test_dict_input(self):
-        raw = {"decisions": [{"type": "reject", "message": "Nope"}]}
-        summary = summarize_hitl_response_map({"i1": raw})
-        assert summary["feedback_action"] == "DECLINED"
-        assert "Nope" in summary["content"]
-
-    def test_unsupported_decision_type_raises(self):
-        raw = {"decisions": [123]}
-        with pytest.raises(TypeError, match="Unsupported HITL decision type"):
-            summarize_hitl_response_map({"i1": raw})
-
     def test_an_order_reject_carries_its_reason_once(self):
         # The client sends an order verdict in its positional slot and again
         # under order_decisions; the reason must reach the stored message once.
@@ -173,7 +162,7 @@ class TestSummarizeHitlResponseMap:
                 },
             },
         }
-        summary = summarize_hitl_response_map({"i1": raw})
+        summary = summarize_hitl_response_map({"i1": HITLResponse.model_validate(raw)})
         assert summary["feedback_action"] == "DECLINED"
         assert summary["content"] == "too rich"
 
@@ -184,7 +173,7 @@ class TestSummarizeHitlResponseMap:
                 "11111111-2222-4333-8444-555555555555": {"type": "reject"},
             },
         }
-        assert summarize_hitl_response_map({"i1": raw})["feedback_action"] == "DECLINED"
+        assert summarize_hitl_response_map({"i1": HITLResponse.model_validate(raw)})["feedback_action"] == "DECLINED"
 
 
 # ---------------------------------------------------------------------------
