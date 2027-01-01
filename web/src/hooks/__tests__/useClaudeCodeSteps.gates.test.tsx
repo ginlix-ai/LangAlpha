@@ -17,6 +17,7 @@ const h = vi.hoisted(() => ({
   setup: null as unknown,
   custody: null as unknown,
   home: null as unknown,
+  others: [] as unknown[],
   feature: null as unknown,
   quota: null as unknown,
 }));
@@ -44,7 +45,7 @@ vi.mock('@/pages/ChatAgent/hooks/useTierQuota', async (orig) => ({
 }));
 vi.mock('@/pages/ChatAgent/hooks/useComputers', async (orig) => ({
   ...(await orig<object>()),
-  useComputers: () => ({ data: { computers: [h.home] }, isLoading: false }),
+  useComputers: () => ({ data: { computers: [h.home, ...h.others] }, isLoading: false }),
   useComputerProviders: () => ({ data: h.providers, isLoading: h.providersLoading }),
 }));
 
@@ -66,6 +67,7 @@ describe('useClaudeCodeSteps: what the steps wait on', () => {
     h.setup = { on: true, cloud: true, computers: [] };
     h.custody = { mode: 'local', offered: ['stored'] };
     h.home = HOME;
+    h.others = [];
     h.quota = null;
     h.feature = { key: 'claude_code_runtime', gate: 'opt_in', enabled: false, set_by_organization: false };
   });
@@ -100,6 +102,24 @@ describe('useClaudeCodeSteps: what the steps wait on', () => {
     expect(status()).toBe('pending');
     h.setup = { on: false, cloud: false, computers: [] };
     expect(status()).toBe('none');
+  });
+
+  it('waits for a running computer at Medium before opening sign-in', () => {
+    h.custody = { mode: 'stored', offered: ['stored'] };
+    h.home = { ...HOME, spec_change: { target_tier: 'performance', from_tier: 'standard', state: 'in_progress' } };
+    const steps = renderHook(() => useClaudeCodeSteps());
+    expect(steps.result.current.next).toBe('resizing');
+    expect(steps.result.current.token.state).toBe('locked');
+    h.others = [{ ...HOME, computer_id: 'other', is_primary: false, resource_tier: 'performance' }];
+    steps.rerender();
+    expect(steps.result.current.token.state).toBe('active');
+    h.others = [];
+    h.home = { ...HOME, resource_tier: 'performance', status: 'stopped' };
+    steps.rerender();
+    expect(steps.result.current.token.state).toBe('locked');
+    h.home = { ...HOME, resource_tier: 'performance' };
+    steps.rerender();
+    expect(steps.result.current.token.state).toBe('active');
   });
 
   it('holds the resize while a change to a smaller size runs, which no other change can start beside, and says so in the picker', () => {

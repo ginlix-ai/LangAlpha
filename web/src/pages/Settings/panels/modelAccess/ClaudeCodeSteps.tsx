@@ -217,26 +217,24 @@ function MediumProgress({ change }: { change: ComputerSpecChange }) {
  * Claude Code is turned on first where it is off, since the server takes no
  * token while it is.
  */
-function TokenStep({ n }: { n: number }) {
+function TokenForm({ active }: { active: boolean }) {
   const { t } = useTranslation();
   const { setup } = useClaudeCodeSetup();
-  const turnOn = useTurnOnClaudeCode(true, setup);
+  const turnOn = useTurnOnClaudeCode(active, setup);
   const off = !turnOn.pending && setup?.on === false;
   return (
-    <Step n={n} state="active" title={t(`${K}.token.title`)} detail={t(`${K}.token.detail`)}>
-      <div className="mt-2">
-        {turnOn.failed || off ? (
-          <p className="flex flex-wrap items-center gap-2 text-sm" role="alert" style={{ color: 'var(--color-text-secondary)' }}>
-            {t(`${K}.token.turnOnFailed`)}
-            <Button type="button" size="sm" variant="outline" className="tap-target" onClick={turnOn.retry}>{t('models:modelAccess.tryAgain')}</Button>
-          </p>
-        ) : turnOn.pending || !setup ? (
-          <StatusLabel status="working" />
-        ) : (
-          <ClaudeCodeTokenSheet target={SAVED_TOKEN} askConsent onSaved={() => undefined} />
-        )}
-      </div>
-    </Step>
+    <div className="mt-2" hidden={!active}>
+      {turnOn.failed || off ? (
+        <p className="flex flex-wrap items-center gap-2 text-sm" role="alert" style={{ color: 'var(--color-text-secondary)' }}>
+          {t(`${K}.token.turnOnFailed`)}
+          <Button type="button" size="sm" variant="outline" className="tap-target" onClick={turnOn.retry}>{t('models:modelAccess.tryAgain')}</Button>
+        </p>
+      ) : turnOn.pending || !setup ? (
+        <StatusLabel status="working" />
+      ) : (
+        <ClaudeCodeTokenSheet target={SAVED_TOKEN} askConsent onSaved={() => undefined} />
+      )}
+    </div>
   );
 }
 
@@ -301,12 +299,16 @@ export function ClaudeCodeSteps({ steps, onOwnComputer }: {
     if (pastMedium) userSessionStorage.removeItem(PLAN_BEFORE_KEY);
   }, [pastMedium]);
 
+  // Keep the pending code or paste through a temporary stop or resize.
+  // Before the step first opens, mounting the form would start setup reads.
+  const [tokenOpened, setTokenOpened] = useState(false);
+  if (!tokenOpened && token.state === 'active') setTokenOpened(true);
   const offset = plan ? 1 : 0;
   const lead = {
     plan: t(`${K}.lead.plan`, { home: homeName }),
     medium: changedTo ? t(`${K}.lead.mediumPlan`, { plan: changedTo, home: homeName, size: target }) : t(`${K}.lead.medium`, { home: homeName, size: target }),
-    resizing: t(`${K}.lead.tokenWhile`),
-    token: t(`${K}.lead.token`),
+    resizing: t(`${K}.lead.resizing`, { home: homeName }),
+    token: token.state === 'locked' ? t(`${K}.lead.start`, { home: homeName }) : t(`${K}.lead.token`),
   }[steps.next];
 
   return (
@@ -357,10 +359,15 @@ export function ClaudeCodeSteps({ steps, onOwnComputer }: {
         )}
         {token.state === 'done' ? (
           <Step n={offset + 2} state="done" title={t(`${K}.token.doneTitle`)} detail={status.email ?? undefined} />
-        ) : token.state === 'active' ? (
-          <TokenStep n={offset + 2} />
         ) : (
-          <Step n={offset + 2} state="locked" title={t(`${K}.token.title`)} detail={t(`${K}.token.locked`)} />
+          <Step
+            n={offset + 2}
+            state={token.state}
+            title={t(`${K}.token.title`)}
+            detail={token.state === 'locked' ? t(`${K}.token.locked`, { size }) : t(`${K}.token.detail`)}
+          >
+            {tokenOpened && <TokenForm active={token.state === 'active'} />}
+          </Step>
         )}
       </ol>
       <p className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>

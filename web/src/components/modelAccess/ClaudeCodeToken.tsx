@@ -438,6 +438,7 @@ function SignInSection({ routes, intro, onSaved, submitting, setSubmitting, wait
           />
           <Button
             type="submit"
+            size="sm"
             disabled={!value || submitting || waiting || cooling}
             aria-busy={submitting}
             aria-label={submitting ? t('models:modelAccess.claudeCode.checking') : undefined}

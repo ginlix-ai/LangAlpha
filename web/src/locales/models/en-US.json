@@ -232,7 +232,8 @@
           "medium": "Next, change {{home}}'s computer to {{size}}.",
           "mediumPlan": "You're on {{plan}} now. Next, change {{home}}'s computer to {{size}}.",
           "token": "Almost there. Sign in to Claude.",
-          "tokenWhile": "Almost there. Sign in to Claude while the computer changes."
+          "resizing": "{{home}}'s computer is changing size.",
+          "start": "Start {{home}}'s computer to sign in to Claude."
         },
         "plan": {
           "title": "Plan with a {{size}} or larger computer",
@@ -248,14 +249,14 @@
           "pushFirst": "Push them first.",
           "apply": "Back up and change to {{size}}",
           "running": "Changing to {{size}}",
-          "runningNote": "This takes a few minutes and keeps going if you close this. You can sign in to Claude meanwhile.",
+          "runningNote": "This takes a few minutes. You can close this window.",
           "doneTitle": "{{size}} computer",
           "doneDetail": "{{home}}'s computer is {{size}}."
         },
         "token": {
           "title": "Sign in to Claude",
           "detail": "Add your setup token.",
-          "locked": "Add your setup token. You can do this while the computer changes.",
+          "locked": "A {{size}} or larger computer must be running to verify your setup token.",
           "doneTitle": "Signed in to Claude",
           "turnOnFailed": "Couldn't turn on Claude Code. Try again."
         },

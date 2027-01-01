@@ -30,7 +30,7 @@ vi.mock('@/hooks/useProviderCatalog', () => ({
 }));
 vi.mock('@/hooks/useConfiguredProviders', () => ({
   useConfiguredProviders: () => ({ providers: [], withdrawn: [], configuredSet: new Set(), statusLoading: false, statusError: false }),
-  useOAuthStatus: () => ({ data: undefined }),
+  useOAuthStatus: () => ({ data: { state: 'disconnected' }, isPending: false }),
 }));
 vi.mock('@/api/model', () => ({ getClaudeCodeCustody: vi.fn(), setClaudeCodeCustody: vi.fn() }));
 

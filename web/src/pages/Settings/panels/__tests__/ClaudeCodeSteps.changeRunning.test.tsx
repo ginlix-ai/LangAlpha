@@ -3,14 +3,22 @@
  * change, rather than offering a resize the server would refuse.
  */
 import { describe, expect, it, vi } from 'vitest';
-import { screen } from '@testing-library/react';
+import { fireEvent, screen } from '@testing-library/react';
 
 import { renderWithProviders } from '@/test/utils';
 import type { ClaudeCodeSteps as Steps } from '@/hooks/useClaudeCodeSteps';
 
 vi.mock('@/hooks/useClaudeCode', () => ({
   useClaudeCodeStatus: () => ({ email: null }),
-  useClaudeCodeSetup: () => ({ setup: null }),
+  useClaudeCodeSetup: () => ({ setup: { on: true } }),
+}));
+
+vi.mock('@/hooks/useTurnOnClaudeCode', () => ({ useTurnOnClaudeCode: () => ({ pending: false }) }));
+vi.mock('@/components/modelAccess/useTokenConsent', () => ({
+  useTokenConsent: () => ({
+    routes: { start: async () => ({ authorize_url: 'https://claude.ai/oauth', expires_at: new Date(Date.now() + 60_000).toISOString() }) },
+    waiting: false,
+  }),
 }));
 
 import { ClaudeCodeSteps } from '../modelAccess/ClaudeCodeSteps';
@@ -29,10 +37,23 @@ const steps: Steps = {
   token: { state: 'locked' },
 };
 
-describe('ClaudeCodeSteps, a change running the other way', () => {
+describe('ClaudeCodeSteps during a size change', () => {
   it('holds step 2 and names the change running', () => {
     renderWithProviders(<ClaudeCodeSteps steps={steps} onOwnComputer={() => {}} />);
     expect(screen.getByText('Changing spec to Small…')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Back up and change/ })).toBeNull();
+  });
+
+  it('restores an in-progress sign-in after the computer is ready again', async () => {
+    const ready: Steps = { ...steps, next: 'token', medium: { state: 'done', change: null }, token: { state: 'active' } };
+    const show = (current: Steps) => <ClaudeCodeSteps steps={current} onOwnComputer={() => {}} />;
+    const view = renderWithProviders(show(ready));
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in with Claude' }));
+    const code = await screen.findByLabelText('Code from Claude');
+    fireEvent.change(code, { target: { value: 'pending-code' } });
+    view.rerender(show(steps));
+    expect(code).not.toBeVisible();
+    view.rerender(show(ready));
+    expect(screen.getByLabelText('Code from Claude')).toHaveValue('pending-code');
   });
 });

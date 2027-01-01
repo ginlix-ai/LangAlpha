@@ -232,7 +232,8 @@
           "medium": "下一步：把 {{home}} 的计算机改为{{size}}。",
           "mediumPlan": "你已升级到 {{plan}}。下一步：把 {{home}} 的计算机改为{{size}}。",
           "token": "就差一步了：登录 Claude。",
-          "tokenWhile": "就差一步了：计算机更改期间，先登录 Claude。"
+          "resizing": "正在调整 {{home}} 的计算机规格。",
+          "start": "启动 {{home}} 的计算机，然后登录 Claude。"
         },
         "plan": {
           "title": "含{{size}}及以上计算机的套餐",
@@ -248,14 +249,14 @@
           "pushFirst": "请先推送。",
           "apply": "备份并改为{{size}}",
           "running": "正在改为{{size}}",
-          "runningNote": "需要几分钟，关闭这里也会继续进行。期间可以先登录 Claude。",
+          "runningNote": "需要几分钟。关闭窗口后仍会继续。",
           "doneTitle": "{{size}}计算机",
           "doneDetail": "{{home}} 的计算机已是{{size}}。"
         },
         "token": {
           "title": "登录 Claude",
           "detail": "添加你的 setup token。",
-          "locked": "添加你的 setup token。计算机更改期间也可以添加。",
+          "locked": "验证 setup token 需要一台正在运行的{{size}}或更大规格的计算机。",
           "doneTitle": "已登录 Claude",
           "turnOnFailed": "无法开启 Claude Code，请重试。"
         },
