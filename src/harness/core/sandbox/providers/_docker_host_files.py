@@ -30,16 +30,16 @@ def make_work_folder(parent: str, name: str) -> str:
     return path
 
 
+def _in_host_folder(working_dir: str, sandbox_path: str) -> bool:
+    """Whether *sandbox_path* is under *working_dir*, the one part of the
+    container the host folder holds. A relative path is."""
+    return not sandbox_path.startswith("/") or f"{sandbox_path}/".startswith(f"{working_dir}/")
+
+
 def _host_resolve(host_work_dir: str, working_dir: str, sandbox_path: str) -> str:
-    """Map a sandbox path to a host filesystem path, unresolved: the
-    sandbox writes this folder, so only ``_host_open`` may open it."""
-    if sandbox_path.startswith(working_dir + "/"):
-        relative = sandbox_path[len(working_dir) + 1 :]
-    elif sandbox_path.startswith(working_dir):
-        relative = sandbox_path[len(working_dir) :]
-    else:
-        relative = sandbox_path.lstrip("/")
-    return os.path.join(host_work_dir, relative)
+    """Map a path ``_in_host_folder`` to a host filesystem path, unresolved:
+    the sandbox writes this folder, so only ``_host_open`` may open it."""
+    return os.path.join(host_work_dir, sandbox_path.removeprefix(working_dir).lstrip("/"))
 
 
 def _host_open(host_work_dir: str, working_dir: str, sandbox_path: str, flags: int) -> int:
