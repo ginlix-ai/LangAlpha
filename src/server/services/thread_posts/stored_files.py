@@ -88,8 +88,6 @@ async def bot_files(owner_id: str, workspace_id: str, paths: Sequence[str]) -> l
             workspace, owner_id, paths, ReadMode.OWNER,
             each_max=BOT_FILE_MAX_BYTES, total_max=BOT_FILES_MAX_BYTES,
         )
-    except NotRead:
-        raise
     except HTTPException as e:
         logger.info("[thread_posts] bot files in %s not read: %s", workspace_id, e.detail)
         raise NotRead(paths[0] if paths else "", "unavailable") from None
@@ -112,7 +110,7 @@ async def store(files: Sequence[ReadFile], *, bots: bool = False) -> list[NewFil
             workspace_path=None if bots else f.path,
         )
         if not is_storage_enabled():
-            stored.append(_with(new, content=f.content))
+            stored.append(dataclasses.replace(new, content=f.content))
             continue
         key = attachment_key(file_id, f.name)
         ok = await asyncio.to_thread(
@@ -122,7 +120,7 @@ async def store(files: Sequence[ReadFile], *, bots: bool = False) -> list[NewFil
         if not ok:
             await discard(stored)
             raise StoreUnreachable
-        stored.append(_with(new, object_key=key))
+        stored.append(dataclasses.replace(new, object_key=key))
     return stored
 
 
@@ -146,10 +144,6 @@ async def read_whole(row: Mapping[str, Any]) -> bytes:
         status_code=404,
         detail={"type": "file_not_found", "message": "That message has no such file."},
     )
-
-
-def _with(new: NewFile, **changes: Any) -> NewFile:
-    return dataclasses.replace(new, **changes)
 
 
 async def discard(files: Sequence[NewFile]) -> None:

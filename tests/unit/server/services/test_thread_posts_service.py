@@ -56,7 +56,7 @@ def reached():
         # Every bot the caller's unless a test says otherwise.
         patch.object(service.posts_db, "bot_owners", AsyncMock(return_value={})) as owners,
         patch.object(service, "_publish", AsyncMock()),
-        patch.object(service, "_nudge") as nudge,
+        patch.object(service, "nudge") as nudge,
     ):
         yield SimpleNamespace(nudge=nudge, owners=owners)
 

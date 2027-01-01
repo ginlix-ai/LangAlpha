@@ -864,7 +864,7 @@ async def test_a_member_comments_and_quotes_through_the_service(
     from src.server.services.bots import seats
     from src.server.services.thread_posts import service
 
-    monkeypatch.setattr(service, "_nudge", lambda: None)
+    monkeypatch.setattr(service, "nudge", lambda: None)
     async with patched_get_db_connection() as conn:
         s = await _seed(conn)
     top = (await service.post_as_member(LEE, s.shared, _say("TSMC guided capex up"))).post

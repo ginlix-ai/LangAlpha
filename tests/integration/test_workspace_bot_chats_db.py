@@ -68,7 +68,7 @@ def seats(monkeypatch):
     monkeypatch.setattr(shared_calls, "deployment_on", lambda: True)
     monkeypatch.setattr(shared_calls, "org_allows", AsyncMock(return_value=True))
     monkeypatch.setattr(service, "publish_user_event", AsyncMock())
-    monkeypatch.setattr(service, "_nudge", lambda: None)
+    monkeypatch.setattr(service, "nudge", lambda: None)
     return known
 
 
