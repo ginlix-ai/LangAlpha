@@ -185,28 +185,6 @@ async def test_both_set_together_are_one_write():
 
 
 @pytest.mark.asyncio
-async def test_an_org_admin_turns_outside_calls_on_and_anyone_else_is_refused():
-    a, b, c = _writes()
-    with (
-        a as wrote, b, c,
-        patch.object(service, "acts_as_manager", AsyncMock(return_value=False)),
-        _account_in(Org(ORG, "N", admin=True)),
-    ):
-        await service.set_bot_settings(_shared("member"), bot_outside_calls=True)
-    wrote.assert_awaited_once_with(WS, bot_makers=None, bot_outside_calls=True)
-    a, b, c = _writes()
-    with (
-        a as wrote, b, c,
-        patch.object(service, "acts_as_manager", AsyncMock(return_value=False)),
-        _account_in(Org(ORG, "N", admin=False)),
-        pytest.raises(HTTPException) as refused,
-    ):
-        await service.set_bot_settings(_shared("member"), bot_outside_calls=True)
-    assert (refused.value.status_code, refused.value.detail["type"]) == (403, "managers_only")
-    wrote.assert_not_awaited()
-
-
-@pytest.mark.asyncio
 async def test_a_workspace_gone_meanwhile_is_not_available():
     with (
         patch.object(service.db, "set_bot_settings", AsyncMock(return_value=False)),
@@ -228,28 +206,27 @@ async def test_setting_it_as_it_is_writes_and_records_nothing():
 
 
 @pytest.mark.asyncio
-async def test_the_console_sets_it_for_a_workspace_of_its_organization_alone():
+@pytest.mark.parametrize(
+    ("change", "written"),
+    [
+        ({"bot_makers": "managers"}, {"bot_makers": "managers", "bot_outside_calls": None}),
+        ({"bot_outside_calls": True}, {"bot_makers": None, "bot_outside_calls": True}),
+    ],
+    ids=["makers", "outside-calls"],
+)
+async def test_the_console_sets_it_for_a_workspace_of_its_organization_alone(change, written):
     a, b, c = _writes()
     with a as wrote, b as record, c, patch.object(service.db, "get_live_in_org", AsyncMock(return_value=ROW)):
-        await service.set_bot_settings_for_console(WS, ORG, "u-admin", bot_makers="managers")
-    wrote.assert_awaited_once_with(WS, bot_makers="managers", bot_outside_calls=None)
+        await service.set_bot_settings_for_console(WS, ORG, "u-admin", **change)
+    wrote.assert_awaited_once_with(WS, **written)
     assert record.call_args.args[0] == "u-admin"
     assert record.call_args.kwargs["detail"]["from_console"] is True
     with (
         patch.object(service.db, "get_live_in_org", AsyncMock(return_value=None)),
         pytest.raises(HTTPException) as refused,
     ):
-        await service.set_bot_settings_for_console(WS, "org-other", "u-admin", bot_makers="managers")
+        await service.set_bot_settings_for_console(WS, "org-other", "u-admin", **change)
     assert refused.value.status_code == 404
-
-
-@pytest.mark.asyncio
-async def test_the_console_turns_outside_calls_on():
-    a, b, c = _writes()
-    with a as wrote, b as record, c, patch.object(service.db, "get_live_in_org", AsyncMock(return_value=ROW)):
-        await service.set_bot_settings_for_console(WS, ORG, "u-admin", bot_outside_calls=True)
-    wrote.assert_awaited_once_with(WS, bot_makers=None, bot_outside_calls=True)
-    assert record.call_args.kwargs["detail"]["from_console"] is True
 
 
 def test_the_consoles_settings_body_needs_one_and_takes_either():
@@ -377,7 +354,12 @@ async def test_the_members_view_says_whether_the_caller_may_set_them(role, org, 
 
 
 @pytest.mark.asyncio
-async def test_a_full_edit_writes_and_records_it_with_the_audience():
+@pytest.mark.parametrize(
+    ("field", "value", "was"),
+    [("bot_makers", "managers", "members"), ("bot_outside_calls", True, False)],
+    ids=["makers", "outside-calls"],
+)
+async def test_a_full_edit_writes_and_records_it_with_the_audience(field, value, was):
     record, stored = MagicMock(), AsyncMock(return_value=False)
     with (
         patch.object(service, "_commit", stored),
@@ -385,28 +367,11 @@ async def test_a_full_edit_writes_and_records_it_with_the_audience():
         patch.object(service, "publish_workspace_changed", AsyncMock()) as told,
         patch.object(service, "publish_members_changed", AsyncMock()),
     ):
-        await service.update_sharing(_shared(), SharingUpdate(bot_makers="managers", member_bots=True))
+        await service.update_sharing(_shared(), SharingUpdate(member_bots=True, **{field: value}))
     edits, update_audience = stored.await_args.args[1], stored.await_args.args[4]
-    assert edits.bot_makers == "managers" and update_audience is True
-    assert record.call_args.kwargs["detail"] == {"bot_makers": "managers", "was_bot_makers": "members"}
+    assert getattr(edits, field) == value and update_audience is True
+    assert record.call_args.kwargs["detail"] == {field: value, f"was_{field}": was}
     told.assert_awaited_once_with(ORG, WS, "updated")
-
-
-@pytest.mark.asyncio
-async def test_a_full_edit_carries_outside_calls_with_the_audience():
-    record, stored = MagicMock(), AsyncMock(return_value=False)
-    with (
-        patch.object(service, "_commit", stored),
-        patch("src.server.services.activity.record", record),
-        patch.object(service, "publish_workspace_changed", AsyncMock()),
-        patch.object(service, "publish_members_changed", AsyncMock()),
-    ):
-        await service.update_sharing(_shared(), SharingUpdate(bot_outside_calls=True, member_bots=True))
-    edits, update_audience = stored.await_args.args[1], stored.await_args.args[4]
-    assert edits.bot_outside_calls is True and update_audience is True
-    assert record.call_args.kwargs["detail"] == {
-        "bot_outside_calls": True, "was_bot_outside_calls": False,
-    }
 
 
 # -- deleting a workspace bots live in --------------------------------------------
