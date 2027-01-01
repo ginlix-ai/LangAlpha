@@ -228,17 +228,10 @@ CurrentUserId = Annotated[str, Depends(get_current_user_id)]
 AnyStateUserId = Annotated[str, Depends(get_user_id_any_state)]
 
 
-async def get_service_user_id(request: Request) -> str:
-    """The ``X-User-Id`` of a service-to-service call, for routes no user's
-    own credential may reach (401 for any other caller)."""
-    user_id = await get_service_user_id_any_state(request)
-    await admit_caller(request, user_id)
-    return user_id
-
-
 async def get_service_user_id_any_state(request: Request) -> str:
-    """:func:`get_service_user_id` for a suspended account too: for the
-    notice that tells this server an account's state changed."""
+    """The ``X-User-Id`` of a service-to-service call, for routes no user's
+    own credential may reach (401 for any other caller), a suspended account's
+    too: for the notice that tells this server an account's state changed."""
     matched, user_id = _service_token_user_id(request)
     if not matched:
         raise HTTPException(status_code=401, detail="Service authentication required")
@@ -248,7 +241,6 @@ async def get_service_user_id_any_state(request: Request) -> str:
     return user_id
 
 
-ServiceUserId = Annotated[str, Depends(get_service_user_id)]
 AnyStateServiceUserId = Annotated[str, Depends(get_service_user_id_any_state)]
 
 
