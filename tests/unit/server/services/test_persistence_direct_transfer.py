@@ -18,7 +18,7 @@ import shlex
 
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import ANY, AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -216,9 +216,32 @@ async def test_unreachable_store_falls_back_to_relay_in_the_same_pass(db):
         result = await backup.sync_to_db(WS, sb, layout=LAYOUT)
 
     sb.adownload_file_bytes.assert_awaited_once_with(f"{LAYOUT.workspace}/a.txt")
-    db["store"].assert_awaited_once_with(USER, A, b"\x00" * 3)
+    db["store"].assert_awaited_once_with(USER, A, b"\x00" * 3, conn=ANY)
     assert _rows(db)["a.txt"]["blob_sha256"] == A
     assert result.errors == 0
+
+
+@pytest.mark.asyncio
+async def test_no_relayed_upload_outlives_the_backup_that_lent_it_its_connection():
+    """One still running would write on a connection another request now has."""
+    data = {"a.txt": b"a", "b.txt": b"bb"}
+    entries = [_entry(path, hashlib.sha256(d).hexdigest(), size=len(d)) for path, d in data.items()]
+    stored = []
+
+    async def store(_user, _sha, content, *, conn):
+        if content == b"a":
+            asyncio.current_task().cancel()
+        await asyncio.sleep(0.01)
+        stored.append(content)
+
+    sandbox = _sandbox()
+    sandbox.adownload_file_bytes = AsyncMock(side_effect=lambda path: data[path.rsplit("/", 1)[-1]])
+    with patch.object(blobs, "store_blob", new=store):
+        registered, _ = await blobs._relay_blobs(
+            USER, WS, sandbox, entries, {e.sha256 for e in entries}, layout=LAYOUT, conn=object()
+        )
+    assert stored == [b"bb"]
+    assert registered == {entries[1].sha256}
 
 
 @pytest.mark.asyncio

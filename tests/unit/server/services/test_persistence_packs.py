@@ -17,7 +17,7 @@ from contextlib import asynccontextmanager
 from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import ANY, AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -138,6 +138,77 @@ def db():
 
 
 # --- sync ---------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("allowance,together", [(len(A + B), 1), (2 * len(A + B), 2)])
+async def test_backups_side_by_side_share_one_allowance_of_the_computers_disk(
+    db, monkeypatch, allowance, together
+):
+    """Two that fit in turn must not run out of disk because they ran at once."""
+    monkeypatch.setattr(blobs, "PACK_STAGE_MAX_BYTES", allowance)
+    packing = most = 0
+    packed = db["pack"].return_value
+
+    async def pack(*_a, **_kw):
+        nonlocal packing, most
+        packing += 1
+        most = max(most, packing)
+        await asyncio.sleep(0.02)
+        packing -= 1
+        return packed
+
+    db["pack"].side_effect = pack
+    sandbox = _sandbox()
+    await asyncio.gather(*(backup.sync_to_db(ws, sandbox, layout=LAYOUT) for ws in (WS, "ws-2")))
+    assert most == together
+
+
+@pytest.mark.asyncio
+async def test_a_backup_uses_the_connection_that_holds_its_lock_for_the_registry(db, monkeypatch):
+    """Backups side by side that each took a second one could wait on each other
+    for the pool's last."""
+    lock = NoDbConn()
+
+    @asynccontextmanager
+    async def held(_workspace_id):
+        yield lock
+
+    monkeypatch.setattr(backup, "workspace_sync_lock", held)
+    await backup.sync_to_db(WS, _sandbox(), layout=LAYOUT)
+    db["push"].side_effect = None
+    db["push"].return_value = {_sha(BIG): {"status": "unreachable"}}
+    sandbox = _sandbox()
+    sandbox.adownload_file_bytes = AsyncMock(return_value=BIG)
+    with patch.object(blobs, "store_blob", new=AsyncMock()) as store:
+        await backup.sync_to_db(WS, sandbox, layout=LAYOUT)
+    store.assert_awaited_once()
+    calls = [c for name in ("registered", "register") for c in db[name].await_args_list]
+    calls += store.await_args_list
+    assert calls
+    assert all(call.kwargs["conn"] is lock for call in calls)
+
+
+@pytest.mark.asyncio
+async def test_a_backup_keeps_its_disk_allowance_between_its_runs(db, monkeypatch):
+    """What a run failed to remove goes with the next one's pack, so another
+    workspace let in between the two would stage beside it."""
+    monkeypatch.setattr(blobs, "PACK_MAX_BYTES", 5)
+    monkeypatch.setattr(blobs, "PACK_STAGE_MAX_BYTES", 5)
+    order = []
+
+    async def pack(_sandbox, items, **kw):
+        order.append(kw["layout"])
+        await asyncio.sleep(0)
+        return {"chunks": [], "changed": [i["path"] for i in items]}
+
+    db["pack"].side_effect = pack
+    sandbox, other = _sandbox(), SandboxLayout.for_root(ROOT).for_workspace("other")
+    await asyncio.gather(
+        backup.sync_to_db(WS, sandbox, layout=LAYOUT),
+        backup.sync_to_db("ws-2", sandbox, layout=other),
+    )
+    assert order == [LAYOUT, LAYOUT, other, other]
 
 
 @pytest.mark.asyncio
@@ -307,7 +378,7 @@ async def test_a_pack_set_larger_than_one_run_is_packed_and_pushed_a_run_at_a_ti
 async def test_a_run_whose_push_raises_removes_its_chunks(db):
     """No later run's pack will release them, so they would hold the room the
     next backup needs until the age sweep."""
-    def registered(user, digests):
+    def registered(user, digests, *, conn=None):
         if CHUNK in digests:
             raise RuntimeError("registry down")
         return set()
@@ -1102,7 +1173,7 @@ async def test_a_chunk_the_sandbox_could_not_upload_is_relayed_out_of_the_sandbo
     chunk_path = f"_internal/packs/chunk-{CHUNK}"
     # At the computer root, not inside the folder whose files it holds.
     sb.adownload_file_bytes.assert_awaited_once_with(f"{ROOT}/{chunk_path}")
-    store.assert_awaited_once_with(USER, CHUNK, A + B)
+    store.assert_awaited_once_with(USER, CHUNK, A + B, conn=ANY)
     # What the runtime kept, the server removes once it has the bytes.
     unlink.assert_awaited_once_with(sb, [chunk_path], layout=MACHINE_LAYOUT)
     assert _rows(db)["a.txt"]["pack_sha256"] == CHUNK
@@ -1151,7 +1222,7 @@ async def test_relayed_chunks_are_removed_from_the_sandbox(db):
     ):
         await backup.sync_to_db(WS, sb, layout=LAYOUT)
     db["push"].assert_not_awaited()
-    store.assert_awaited_once_with(USER, CHUNK, A + B)
+    store.assert_awaited_once_with(USER, CHUNK, A + B, conn=ANY)
     unlink.assert_awaited_once_with(
         sb, [f"_internal/packs/chunk-{CHUNK}"], layout=MACHINE_LAYOUT
     )

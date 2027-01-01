@@ -46,7 +46,7 @@ from src.server.services.persistence.transfer import (
     PACK_MAX_BYTES,
     PACK_STAGE_MAX_BYTES,
     SINGLE_PUT_MAX_BYTES,
-    ByteBudget,
+    computer_budget,
     Layout,
     drop_pack_dir,
     inline_pack_dir,
@@ -57,6 +57,7 @@ from src.server.services.persistence.transfer import (
     push_direct,
     transfer_timeout_s,
 )
+from src.server.utils.bounded import AT_ONCE
 from src.utils.storage import (
     abort_multipart_upload,
     complete_multipart_upload,
@@ -125,6 +126,7 @@ async def _persist_blobs(
     *,
     unlink_after: bool = False,
     layout: Layout,
+    conn: Any = None,
 ) -> tuple[list[dict[str, Any]], list[UnsavedFile]]:
     """Make sure every entry's digest has an object, then build its row.
 
@@ -133,9 +135,12 @@ async def _persist_blobs(
     through this process otherwise. An entry whose digest still has no
     object at the end is dropped from the batch and returned as unsaved:
     its old row survives, and the next sync retries.
+
+    ``conn`` is the session holding the sync lock, used for the registry too:
+    backups side by side would otherwise each need a second pool slot.
     """
     wanted = {e.sha256 for e in entries if e.sha256}
-    have = await registered_blobs(user_id, list(wanted))
+    have = await registered_blobs(user_id, list(wanted), conn=conn)
     need = wanted - have
     mode = transfer_mode(sandbox)
     if unlink_after and have:
@@ -159,6 +164,7 @@ async def _persist_blobs(
             need,
             unlink_after=unlink_after,
             layout=layout,
+            conn=conn,
         )
         if need and mode == "direct"
         else None
@@ -176,6 +182,7 @@ async def _persist_blobs(
             relay_need,
             unlink_after=unlink_after,
             layout=layout,
+            conn=conn,
         )
         registered |= relayed
         changed |= relay_changed
@@ -473,6 +480,7 @@ async def _push_direct(
     *,
     unlink_after: bool = False,
     layout: Layout,
+    conn: Any = None,
 ) -> DirectPush | None:
     """Presign an upload per missing digest and let the sandbox move the bytes.
 
@@ -535,7 +543,7 @@ async def _push_direct(
         for sha, r in results.items()
         if r.get("status") == "ok" and sha in representative
     ]
-    await register_blobs(user_id, ok)
+    await register_blobs(user_id, ok, conn=conn)
     for sha, r in results.items():
         if r.get("status") not in ("ok", "changed", "unreachable"):
             logger.warning(
@@ -561,6 +569,7 @@ async def _relay_blobs(
     *,
     unlink_after: bool = False,
     layout: Layout,
+    conn: Any = None,
 ) -> tuple[set[str], set[str]]:
     """Copy missing digests through this process: download, hash, PUT."""
     representative: dict[str, ScanEntry] = {}
@@ -570,7 +579,9 @@ async def _relay_blobs(
 
     registered: set[str] = set()
     changed: set[str] = set()
-    budget = ByteBudget(INPROCESS_MAX_INFLIGHT_BYTES, RELAY_CONCURRENCY)
+    budget = computer_budget(
+        sandbox, "relay", INPROCESS_MAX_INFLIGHT_BYTES, RELAY_CONCURRENCY
+    )
 
     async def _one(sha: str, entry: ScanEntry) -> None:
         if entry.size > RELAY_MAX_BYTES:
@@ -605,7 +616,7 @@ async def _relay_blobs(
                 if len(content) != entry.size or hashlib.sha256(content).hexdigest() != sha:
                     changed.add(sha)
                     return
-                await store_blob(user_id, sha, content)
+                await store_blob(user_id, sha, content, conn=conn)
                 registered.add(sha)
             except BlobUploadError as e:
                 logger.error(
@@ -618,7 +629,10 @@ async def _relay_blobs(
                     f"{workspace_id}: {e}"
                 )
 
-    await asyncio.gather(*(_one(s, e) for s, e in representative.items()))
+    # A group, so that none outlives this call on a connection given back.
+    async with asyncio.TaskGroup() as uploads:
+        for sha, entry in representative.items():
+            uploads.create_task(_one(sha, entry))
     if unlink_after:
         await _unlink_chunks(
             sandbox, [e.path for e in entries], workspace_id, layout
@@ -646,6 +660,7 @@ async def _persist_packed(
     may_prune: bool = True,
     withheld: frozenset[str] = frozenset(),
     layout: Layout,
+    conn: Any = None,
 ) -> tuple[list[dict[str, Any]], list[UnsavedFile], int]:
     """Rows for every small file, via the pack set. Returns (rows, unsaved, skipped).
 
@@ -703,81 +718,87 @@ async def _persist_packed(
     changed: set[str] = set()
     chunk_count = 0
     staged: list[str] = []
-    for run in _pack_runs(members, PACK_MAX_BYTES, PACK_STAGE_MAX_BYTES):
-        try:
-            # Each run is staged in the room the previous one held, so its pack
-            # removes those chunks first and fails rather than pack beside one.
-            out = await pack_direct(
-                sandbox,
-                [{"path": e.path, "sha256": e.sha256, "size": e.size} for e in run],
-                layout=layout,
-                release=staged,
-            )
-            chunks = out["chunks"]
-            staged = [c["path"] for c in chunks]
-            changed.update(out["changed"])
-            chunk_count += len(chunks)
-            # A chunk is pushed exactly like a file: same presigning, same direct
-            # path with relay fallback, same registry. It just is not a file the
-            # user has, so it is removed from the sandbox once pushed.
-            chunk_entries = [
-                ScanEntry(
-                    path=c["path"],
-                    kind="file",
-                    size=int(c["size"]),
-                    mtime_ns=0,
-                    mode=0,
-                    sha256=c["sha256"],
-                    symlink_target=None,
-                    is_binary=True,
-                )
-                for c in chunks
-            ]
-            chunk_rows, _ = await _persist_blobs(
-                user_id,
-                workspace_id,
-                sandbox,
-                chunk_entries,
-                unlink_after=True,
-                layout=machine,
-            )
-        except (Exception, asyncio.CancelledError):
-            # No later pack will release this run's chunks, or the previous
-            # run's when this pack failed before releasing them. A client
-            # dropping or a shutdown cancels a backup the same way. Waited on
-            # only briefly: a sandbox that does not answer would hold a cut
-            # backup, and the stop behind it, past its own deadline, and the
-            # pack's age sweep takes what is left.
+    runs = _pack_runs(members, PACK_MAX_BYTES, PACK_STAGE_MAX_BYTES)
+    stage = computer_budget(sandbox, "stage", PACK_STAGE_MAX_BYTES, AT_ONCE)
+    # Held until the last run is gone, not run by run: a chunk that could not be
+    # removed is released by this workspace's next pack.
+    async with stage.hold(max((sum(e.size for e in run) for run in runs), default=0)):
+        for run in runs:
             try:
-                async with asyncio.timeout(_CHUNK_UNLINK_WAIT_S):
-                    await asyncio.shield(
-                        _unlink_chunks(sandbox, staged, workspace_id, machine)
-                    )
-            except TimeoutError:
-                logger.warning(
-                    f"Left staged pack chunks for workspace {workspace_id}: "
-                    f"the sandbox did not answer within {_CHUNK_UNLINK_WAIT_S:g}s"
+                # Each run is staged in the room the previous one held, so its pack
+                # removes those chunks first and fails rather than pack beside one.
+                out = await pack_direct(
+                    sandbox,
+                    [{"path": e.path, "sha256": e.sha256, "size": e.size} for e in run],
+                    layout=layout,
+                    release=staged,
                 )
-            raise
-        available = {r["blob_sha256"] for r in chunk_rows}
-        stranded = [c["path"] for c in chunks if c["sha256"] not in available]
-        if stranded:
-            # Only a stored chunk leaves with its push. The next run's pack
-            # would release a rejected one, but the last run has no next.
-            await _unlink_chunks(sandbox, stranded, workspace_id, machine)
-        for c in chunks:
-            if c["sha256"] not in available:
-                # The old rows survive, still pointing at the previous chunk,
-                # which stays referenced and restorable; next sync retries.
-                failed.extend(unsaved_member(m["path"], "failed") for m in c["members"])
-                continue
-            for m in c["members"]:
-                e = by_path.get(m["path"])
-                if e is None:
+                chunks = out["chunks"]
+                staged = [c["path"] for c in chunks]
+                changed.update(out["changed"])
+                chunk_count += len(chunks)
+                # A chunk is pushed exactly like a file: same presigning, same direct
+                # path with relay fallback, same registry. It just is not a file the
+                # user has, so it is removed from the sandbox once pushed.
+                chunk_entries = [
+                    ScanEntry(
+                        path=c["path"],
+                        kind="file",
+                        size=int(c["size"]),
+                        mtime_ns=0,
+                        mode=0,
+                        sha256=c["sha256"],
+                        symlink_target=None,
+                        is_binary=True,
+                    )
+                    for c in chunks
+                ]
+                chunk_rows, _ = await _persist_blobs(
+                    user_id,
+                    workspace_id,
+                    sandbox,
+                    chunk_entries,
+                    unlink_after=True,
+                    layout=machine,
+                    conn=conn,
+                )
+            except (Exception, asyncio.CancelledError):
+                # No later pack will release this run's chunks, or the previous
+                # run's when this pack failed before releasing them. A client
+                # dropping or a shutdown cancels a backup the same way. Waited on
+                # only briefly: a sandbox that does not answer would hold a cut
+                # backup, and the stop behind it, past its own deadline, and the
+                # pack's age sweep takes what is left.
+                try:
+                    async with asyncio.timeout(_CHUNK_UNLINK_WAIT_S):
+                        await asyncio.shield(
+                            _unlink_chunks(sandbox, staged, workspace_id, machine)
+                        )
+                except TimeoutError:
+                    logger.warning(
+                        f"Left staged pack chunks for workspace {workspace_id}: "
+                        f"the sandbox did not answer within {_CHUNK_UNLINK_WAIT_S:g}s"
+                    )
+                raise
+            available = {r["blob_sha256"] for r in chunk_rows}
+            stranded = [c["path"] for c in chunks if c["sha256"] not in available]
+            if stranded:
+                # Only a stored chunk leaves with its push. The next run's pack
+                # would release a rejected one, but the last run has no next.
+                await _unlink_chunks(sandbox, stranded, workspace_id, machine)
+            for c in chunks:
+                if c["sha256"] not in available:
+                    # The old rows survive, still pointing at the previous chunk,
+                    # which stays referenced and restorable; next sync retries.
+                    failed.extend(unsaved_member(m["path"], "failed") for m in c["members"])
                     continue
-                db = existing.get(e.path)
-                is_binary = db.get("is_binary") if _content_matches(db, e) else None
-                rows.append(_pack_row(e, c["sha256"], m["offset"], is_binary=is_binary))
+                for m in c["members"]:
+                    e = by_path.get(m["path"])
+                    if e is None:
+                        continue
+                    db = existing.get(e.path)
+                    is_binary = db.get("is_binary") if _content_matches(db, e) else None
+                    rows.append(_pack_row(e, c["sha256"], m["offset"], is_binary=is_binary))
 
     unsaved = [unsaved_member(path, "changed") for path in sorted(changed)] + failed
     if changed:

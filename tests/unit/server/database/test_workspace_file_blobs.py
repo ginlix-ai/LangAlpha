@@ -142,7 +142,7 @@ def _conn_ctx(conn):
         async def __aexit__(self, *exc):
             return False
 
-    return lambda: _Ctx()
+    return lambda _conn=None: _Ctx()
 
 
 @pytest.mark.parametrize(

@@ -9,7 +9,9 @@ leaves the turn's own project unsaved.
 
 from __future__ import annotations
 
+import asyncio
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -20,7 +22,7 @@ from harness.core.paths import SandboxLayout
 from src.server.services.computer_manager import _machine_backup
 from src.server.services.computer_manager._machine_backup import MachineBackupMixin
 from src.server.services.computer_manager._sessions import SessionCacheMixin
-from src.server.services.persistence import backup
+from src.server.services.persistence import backup, transfer
 from src.server.services.persistence.sync_result import BackupIncomplete
 from src.server.services.persistence.transfer import (
     ScanMark,
@@ -422,3 +424,111 @@ async def test_the_sweep_trusts_the_mark_the_sync_recorded_under_the_same_deploy
         recorded["ns"], "boot-a", SANDBOX_ID, recorded["rules"], OFFSET
     )
     assert _synced(mgr) == []
+
+
+async def _stop(rows, *, session="default", sweep=None, mirror=None, at_once=4, refused=()):
+    """The backup a stop takes of ``rows``' projects, ``w2``'s first."""
+    session = _session(DURABLE_REF) if session == "default" else session
+    if session is not None:
+        session.sandbox.ensure_sandbox_ready = AsyncMock()
+    mgr = _Manager("w2", cached=session)
+    if mirror is not None:
+        mgr.backup_project_files = AsyncMock(side_effect=mirror)
+    marked = AsyncMock(side_effect=lambda ids: [i for i in ids if i not in refused])
+    with (
+        patch.object(_machine_backup, "get_scan_marks_for_computer", AsyncMock(return_value=rows)),
+        patch.object(
+            _machine_backup,
+            "get_live_workspace_ids_for_computer",
+            AsyncMock(return_value=[r["workspace_id"] for r in rows]),
+        ),
+        patch.object(_machine_backup, "sweep_projects", AsyncMock(side_effect=sweep)),
+        patch.object(_machine_backup, "scan_cap_bytes", return_value=None),
+        patch.object(_machine_backup, "is_storage_enabled", return_value=True),
+        patch.object(_machine_backup, "mark_unchanged_backed_up", marked),
+        patch.object(_machine_backup, "folders_at_once", return_value=at_once),
+    ):
+        current = await mgr._backup_at_stop(
+            _Binding(), workspace_id="w2", expected_sandbox_id=DURABLE_REF
+        )
+    return mgr, marked, current
+
+
+@dataclass
+class _Binding:
+    computer_id: str = COMPUTER
+    workspace_id: str = ""
+    root_dir: str = ROOT
+
+
+@pytest.mark.asyncio
+async def test_a_stop_mirrors_only_what_changed_and_counts_the_rest_as_backed_up():
+    rows = [_row("w1"), _row("w2"), _row("w3")]
+    mgr, marked, current = await _stop(
+        rows, sweep=[_verdict(changed=["w3"], unchanged=["w1", "w2"])]
+    )
+    assert _synced(mgr) == ["w3"]
+    marked.assert_awaited_once_with(["w1", "w2"])
+    assert current == 3
+
+
+@pytest.mark.asyncio
+async def test_a_stop_mirrors_what_an_unchanged_disk_does_not_settle():
+    """A backup that failed since, or a restore still owed (``w1``), and a
+    folder not found (``w3``): each got its pass when a stop mirrored all."""
+    rows = [_row("w1"), _row("w2"), _row("w3")]
+    mgr, _, current = await _stop(
+        rows, sweep=[_verdict(unchanged=["w1", "w2"], missing=["w3"])], refused=["w1"]
+    )
+    assert sorted(_synced(mgr)) == ["w1", "w3"]
+    assert current == 3
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "session,sweep",
+    [
+        pytest.param(None, None, id="no session"),
+        pytest.param(_session("sb-other"), None, id="another sandbox's session"),
+        pytest.param("default", RuntimeError("exec timed out"), id="failed sweep"),
+    ],
+)
+async def test_a_stop_that_cannot_sweep_mirrors_every_project(session, sweep):
+    mgr, marked, current = await _stop(
+        [_row("w1"), _row("w2"), _row("w3")], session=session, sweep=sweep
+    )
+    assert sorted(_synced(mgr)) == ["w1", "w2", "w3"] and _synced(mgr)[0] == "w2"
+    marked.assert_not_awaited()
+    assert current == 3
+
+
+@pytest.mark.asyncio
+async def test_projects_are_mirrored_side_by_side_and_one_failure_skips_none():
+    """Four at once: with every one waiting on the last of them, a pass that
+    took them in turn would never end."""
+    together = asyncio.Barrier(4)
+
+    async def mirror(ws_id, **_kw):
+        async with asyncio.timeout(5):
+            await together.wait()
+        if ws_id == "w1":
+            raise RuntimeError("disk full")
+        return True
+
+    rows = [_row(f"w{i}") for i in range(4)]
+    _, _, current = await _stop(
+        rows, sweep=[_verdict(changed=[r["workspace_id"] for r in rows])], mirror=mirror
+    )
+    assert current == 3
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "enabled,mode,most", [(True, "direct", 4), (True, "relay", 1), (False, "direct", 1)]
+)
+async def test_folders_whose_files_pass_through_the_server_go_one_at_a_time(enabled, mode, most):
+    with (
+        patch.object(transfer, "is_storage_enabled", return_value=enabled),
+        patch.object(transfer, "get_blob_transfer_mode", return_value=mode),
+    ):
+        assert transfer.folders_at_once(None, 4) == most

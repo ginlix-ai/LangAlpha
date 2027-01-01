@@ -222,6 +222,26 @@ def test_a_folder_the_claim_refuses_is_left_unmarked(tmp_path):
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX shell")
+def test_a_start_closes_open_workspace_folders_and_leaves_the_others_untouched(tmp_path):
+    """A backup reads a folder's change time to tell whether to walk it, and a
+    chmod that changes nothing still moves it."""
+    home = str(tmp_path.resolve())
+    root = tmp_path / "langalpha"
+    script = root_dir_script(str(root), computers=computers_dir(home), computer_id="c1")
+    subprocess.run(["bash", "-c", script], check=True, stdout=subprocess.DEVNULL)
+    private, shared = root / "Private one", root / "Shared one"
+    for folder, mode in ((private, 0o755), (shared, 0o777)):
+        folder.mkdir()
+        folder.chmod(mode)
+    before = private.stat().st_ctime_ns
+
+    subprocess.run(["bash", "-c", script], check=True, stdout=subprocess.DEVNULL)
+
+    assert private.stat().st_ctime_ns == before
+    assert shared.stat().st_mode & 0o777 == 0o755
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX shell")
 @pytest.mark.parametrize("at_once", [True, False], ids=["at once", "in turn"])
 def test_two_computers_cannot_both_take_a_root(tmp_path, at_once):
     """Each found the folder free and marked it, and both went on to use it:

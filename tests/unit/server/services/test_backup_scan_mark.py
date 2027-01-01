@@ -239,6 +239,8 @@ async def test_sweep_projects_sends_the_backup_exclusions_and_parses_the_result(
     for key, value in transfer.exclusion_spec(None).items():
         assert spec[key] == value
     assert kwargs["timeout_s"] == transfer.SWEEP_TIMEOUT_S
+    # An older script would answer without the stricter check it was asked for.
+    assert kwargs["reports"] == ("git_roots",)
     assert (result.changed, result.unchanged, result.missing, result.visited) == (
         ["w1"],
         [],

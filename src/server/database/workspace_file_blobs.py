@@ -131,7 +131,7 @@ class BlobFetchError(BlobError):
     """Raised when a blob's bytes could not be read back."""
 
 
-async def store_blob(user_id: str, sha256: str, data: bytes) -> None:
+async def store_blob(user_id: str, sha256: str, data: bytes, *, conn=None) -> None:
     """Write ``data`` to object storage under the user's digest key and register it.
 
     The object lands before the registry row, so a registered blob always has
@@ -143,8 +143,8 @@ async def store_blob(user_id: str, sha256: str, data: bytes) -> None:
     """
     key = blob_key(user_id, sha256)
     try:
-        async with get_db_connection() as conn:
-            async with conn.cursor() as cur:
+        async with get_db_connection(conn) as session:
+            async with session.cursor() as cur:
                 await cur.execute(CLAIM_SQL, (user_id, [sha256]))
     except Exception as e:
         msg = f"Blob claim failed for {key}"
@@ -161,8 +161,8 @@ async def store_blob(user_id: str, sha256: str, data: bytes) -> None:
         raise BlobUploadError(msg)
 
     try:
-        async with get_db_connection() as conn:
-            async with conn.cursor() as cur:
+        async with get_db_connection(conn) as session:
+            async with session.cursor() as cur:
                 await cur.execute(REGISTER_SQL, (user_id, sha256, len(data)))
     except Exception as e:
         # The object is already durable; leaving it behind is correct. It is a
@@ -287,7 +287,9 @@ async def store_blobs(
         raise BlobUploadError(msg)
 
 
-async def registered_blobs(user_id: str, sha256s: list[str]) -> set[str]:
+async def registered_blobs(
+    user_id: str, sha256s: list[str], *, conn=None
+) -> set[str]:
     """Which of these digests the user may skip uploading.
 
     A live registry row under the user is proof the bytes are there: it is
@@ -305,7 +307,7 @@ async def registered_blobs(user_id: str, sha256s: list[str]) -> set[str]:
     if not sha256s:
         return set()
     digests = list(set(sha256s))
-    async with get_db_connection() as conn:
+    async with get_db_connection(conn) as conn:
         async with conn.cursor() as cur:
             await cur.execute(_TOUCH_SQL, (user_id, digests))
             return {row[0] for row in await cur.fetchall() if row[1]}
@@ -327,12 +329,14 @@ async def store_unregistered_blobs(
     )
 
 
-async def register_blobs(user_id: str, entries: list[tuple[str, int]]) -> None:
+async def register_blobs(
+    user_id: str, entries: list[tuple[str, int]], *, conn=None
+) -> None:
     """Record ``(sha256, byte_len)`` pairs whose objects are known to exist
     under the user, reviving any the sweep had condemned in the meantime."""
     if not entries:
         return
-    async with get_db_connection() as conn:
+    async with get_db_connection(conn) as conn:
         async with conn.cursor() as cur:
             await cur.executemany(
                 REGISTER_SQL, [(user_id, sha, n) for sha, n in entries]
