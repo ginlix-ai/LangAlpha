@@ -27,6 +27,7 @@ Covers the behaviors that survived the cutover:
   reported, never cancelled as a fallback.
 """
 
+from contextlib import ExitStack
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -37,6 +38,14 @@ REGISTRY_STORE_MOD = "src.server.services.background_registry_store"
 def _active_run(run_id: str = "run-A") -> dict:
     """A minimal in_progress run row as ``get_active_run`` would return it."""
     return {"conversation_response_id": run_id}
+
+
+def _patched(patches: list) -> ExitStack:
+    """``patches`` applied for a ``with`` block."""
+    stack = ExitStack()
+    for p in patches:
+        stack.enter_context(p)
+    return stack
 
 
 def _patch_common(
@@ -131,18 +140,13 @@ async def test_a_stop_publishes_the_comments_its_steers_gave_back():
             new=published,
         )
     )
-    for p in patches:
-        p.start()
-    try:
+    with _patched(patches):
         result = await cancel_workflow("t-1")
         request_run_cancel.return_value = {
             "state": "already_requested",
             "run": _active_run(),
         }
         await cancel_workflow("t-1")
-    finally:
-        for p in patches:
-            p.stop()
 
     assert result["returned_steers"] == returned
     published.assert_awaited_once_with("t-1", returned)
@@ -159,13 +163,8 @@ async def test_cancel_with_active_task_is_signal_only():
     patches, registry_store, manager, runner, get_active_run, request_run_cancel = (
         _patch_common(manager_cancel_returns=True, active_run=_active_run())
     )
-    for p in patches:
-        p.start()
-    try:
+    with _patched(patches):
         result = await cancel_workflow("t-1")
-    finally:
-        for p in patches:
-            p.stop()
 
     assert result["cancelled"] is True
     # Durable intent recorded on the resolved active run (no eager terminal write).
@@ -195,13 +194,8 @@ async def test_cancel_with_no_active_task_runs_safety_net():
             active_run=_active_run(),
         )
     )
-    for p in patches:
-        p.start()
-    try:
+    with _patched(patches):
         result = await cancel_workflow("t-1")
-    finally:
-        for p in patches:
-            p.stop()
 
     assert result["cancelled"] is True
     request_run_cancel.assert_awaited_once_with("run-A", thread_id="t-1", by="user")
@@ -222,13 +216,8 @@ async def test_run_targeted_miss_with_other_active_task_skips_safety_net():
     patches, registry_store, manager, runner, get_active_run, request_run_cancel = (
         _patch_common(manager_cancel_returns=False, has_active_returns=True)
     )
-    for p in patches:
-        p.start()
-    try:
+    with _patched(patches):
         result = await cancel_workflow("t-1", "run-A")
-    finally:
-        for p in patches:
-            p.stop()
 
     assert result["cancelled"] is True
     # Explicit run_id targets the stopped run directly — no active-run lookup.
@@ -265,13 +254,8 @@ async def test_cancel_stops_manual_mutation_when_no_active_workflow(stopped, mes
             mutation_stop_returns=stopped,
         )
     )
-    for p in patches:
-        p.start()
-    try:
+    with _patched(patches):
         result = await cancel_workflow("t-1")
-    finally:
-        for p in patches:
-            p.stop()
 
     assert result["cancelled"] is True
     assert result["message"] == message
@@ -298,13 +282,8 @@ async def test_a_stop_naming_a_run_never_stops_a_manual_mutation():
             intent_state="already_terminal",
         )
     )
-    for p in patches:
-        p.start()
-    try:
+    with _patched(patches):
         result = await cancel_workflow("t-1", "run-DONE")
-    finally:
-        for p in patches:
-            p.stop()
 
     runner.request_stop.assert_not_awaited()
     request_run_cancel.assert_awaited_once_with("run-DONE", thread_id="t-1", by="user")
@@ -331,13 +310,8 @@ async def test_cancel_idle_thread_stamps_no_intent_but_runs_safety_net():
             active_run=None,  # idle thread: no in_progress run
         )
     )
-    for p in patches:
-        p.start()
-    try:
+    with _patched(patches):
         result = await cancel_workflow("t-1")
-    finally:
-        for p in patches:
-            p.stop()
 
     # Nothing was running to cancel → honest "not cancelled".
     assert result["cancelled"] is False
@@ -351,36 +325,6 @@ async def test_cancel_idle_thread_stamps_no_intent_but_runs_safety_net():
     # No target run → no registry action at all (never a thread-wide wipe).
     registry_store.cancel_and_clear.assert_not_awaited()
     registry_store.cancel_run_tasks.assert_not_awaited()
-
-
-@pytest.mark.asyncio
-async def test_cancel_active_run_records_durable_intent():
-    """A dispatched/background turn with a live in_progress run row records
-    durable cancel intent on that row via request_run_cancel — replacing the
-    old eager set_cancel_flag / mark_cancelled / update_thread_status writes.
-    The terminal 'cancelled' state is written later by the finalize CAS."""
-    from src.server.services.cancel_dispatch import cancel_workflow
-
-    patches, registry_store, manager, runner, get_active_run, request_run_cancel = (
-        _patch_common(
-            manager_cancel_returns=True,
-            has_active_returns=False,
-            active_run=_active_run("run-XYZ"),
-        )
-    )
-    for p in patches:
-        p.start()
-    try:
-        result = await cancel_workflow("t-1")
-    finally:
-        for p in patches:
-            p.stop()
-
-    assert result["cancelled"] is True
-    get_active_run.assert_awaited_once_with("t-1")
-    request_run_cancel.assert_awaited_once_with("run-XYZ", thread_id="t-1", by="user")
-    # Signal targets the resolved run, not the thread's current pick.
-    manager.signal_cancel.assert_awaited_once_with("t-1", "run-XYZ")
 
 
 @pytest.mark.asyncio
@@ -398,13 +342,8 @@ async def test_cancel_already_terminal_run_returns_already_finished():
             intent_state="already_terminal",
         )
     )
-    for p in patches:
-        p.start()
-    try:
+    with _patched(patches):
         result = await cancel_workflow("t-1")
-    finally:
-        for p in patches:
-            p.stop()
 
     assert result["cancelled"] is False
     assert result["state"] == "already_finished"
@@ -426,13 +365,8 @@ async def test_active_workflow_skips_mutation_stop_shortcircuit():
             active_run=_active_run(),
         )
     )
-    for p in patches:
-        p.start()
-    try:
+    with _patched(patches):
         result = await cancel_workflow("t-1")
-    finally:
-        for p in patches:
-            p.stop()
 
     assert result["cancelled"] is True
     # has_active gates the runner: request_stop is never consulted.
@@ -452,13 +386,8 @@ async def test_remote_run_cancel_never_wipes_local_registry():
     patches, registry_store, manager, runner, get_active_run, request_run_cancel = (
         _patch_common(manager_cancel_returns=False, has_active_returns=False)
     )
-    for p in patches:
-        p.start()
-    try:
+    with _patched(patches):
         result = await cancel_workflow("t-1", "run-REMOTE")
-    finally:
-        for p in patches:
-            p.stop()
 
     assert result["cancelled"] is True
     request_run_cancel.assert_awaited_once_with("run-REMOTE", thread_id="t-1", by="user")
@@ -489,13 +418,8 @@ async def test_stale_run_id_with_a_live_run_says_nothing_was_cancelled():
             intent_state="not_found",
         )
     )
-    for p in patches:
-        p.start()
-    try:
+    with _patched(patches):
         result = await cancel_workflow("t-1", "run-GONE")
-    finally:
-        for p in patches:
-            p.stop()
 
     assert result["cancelled"] is False
     assert result["state"] == "another_run_active"
@@ -523,13 +447,8 @@ async def test_stale_run_id_on_an_idle_thread_is_just_no_active_run():
             intent_state="not_found",
         )
     )
-    for p in patches:
-        p.start()
-    try:
+    with _patched(patches):
         result = await cancel_workflow("t-1", "run-GONE")
-    finally:
-        for p in patches:
-            p.stop()
 
     assert result["cancelled"] is False
     assert result["state"] == "no_active_run"
@@ -551,13 +470,8 @@ async def test_pre_start_window_still_reports_a_dispatched_cancel():
             intent_state="not_found",
         )
     )
-    for p in patches:
-        p.start()
-    try:
+    with _patched(patches):
         result = await cancel_workflow("t-1", "run-PENDING")
-    finally:
-        for p in patches:
-            p.stop()
 
     assert result["cancelled"] is True
     assert "state" not in result
@@ -588,7 +502,6 @@ async def _cancel_with_steers(
     ``taken`` the runs ``stop_hand_off_steers`` names. ``held`` is how many
     of the user's steers the stamp left to the run, and ``settled`` whether
     the run ends within the wait."""
-    from contextlib import ExitStack
 
     from src.server.services.cancel_dispatch import cancel_workflow
 
@@ -815,13 +728,8 @@ async def test_task_cancel_local_owner_short_circuits():
     patches, registry_store, get_active, _intent, nudge = _patch_task_cancel(
         local_cancel_returns=True
     )
-    for p in patches:
-        p.start()
-    try:
+    with _patched(patches):
         result = await cancel_subagent_task("t-1", "abc123")
-    finally:
-        for p in patches:
-            p.stop()
 
     assert result["cancelled"] is True
     registry_store.cancel_task.assert_awaited_once_with(
@@ -839,13 +747,8 @@ async def test_task_cancel_foreign_owner_stamps_intent_and_nudges():
         local_cancel_returns=False,
         active_task_run={"task_run_id": "tr-9"},
     )
-    for p in patches:
-        p.start()
-    try:
+    with _patched(patches):
         result = await cancel_subagent_task("t-1", "abc123")
-    finally:
-        for p in patches:
-            p.stop()
 
     assert result["cancelled"] is True
     intent.assert_awaited_once_with("tr-9", thread_id="t-1")
@@ -864,13 +767,8 @@ async def test_a_stop_of_one_run_leaves_the_tasks_next_run_running():
         active_task_run={"task_run_id": "tr-9"},
         latest_statuses={"abc123": "in_progress"},
     )
-    for p in patches:
-        p.start()
-    try:
+    with _patched(patches):
         result = await cancel_subagent_task("t-1", "abc123", task_run_id="tr-1")
-    finally:
-        for p in patches:
-            p.stop()
 
     assert result["cancelled"] is False
     store.cancel_task.assert_awaited_once_with("t-1", "abc123", task_run_id="tr-1")
@@ -887,13 +785,8 @@ async def test_task_cancel_settled_task_answers_already_finished():
         active_task_run=None,
         latest_statuses={"abc123": "completed"},
     )
-    for p in patches:
-        p.start()
-    try:
+    with _patched(patches):
         result = await cancel_subagent_task("t-1", "abc123")
-    finally:
-        for p in patches:
-            p.stop()
 
     assert result["cancelled"] is False
     assert result["state"] == "already_finished"
@@ -908,13 +801,8 @@ async def test_task_cancel_unknown_task_is_honest():
     patches, _store, _get_active, _intent, nudge = _patch_task_cancel(
         local_cancel_returns=False, active_task_run=None
     )
-    for p in patches:
-        p.start()
-    try:
+    with _patched(patches):
         result = await cancel_subagent_task("t-1", "nosuch")
-    finally:
-        for p in patches:
-            p.stop()
 
     assert result["cancelled"] is False
     assert result["state"] == "task_not_found"
@@ -932,13 +820,8 @@ async def test_task_cancel_terminal_cas_race_answers_already_finished():
         active_task_run={"task_run_id": "tr-9"},
         intent_state="already_terminal",
     )
-    for p in patches:
-        p.start()
-    try:
+    with _patched(patches):
         result = await cancel_subagent_task("t-1", "abc123")
-    finally:
-        for p in patches:
-            p.stop()
 
     assert result["cancelled"] is False
     assert result["state"] == "already_finished"
@@ -961,14 +844,9 @@ async def test_a_cancel_failure_does_not_put_infrastructure_text_on_the_wire():
     ) = _patch_common(manager_cancel_returns=True, active_run=_active_run())
     get_active_run.side_effect = RuntimeError(secret)
 
-    for p in patches:
-        p.start()
-    try:
+    with _patched(patches):
         with pytest.raises(HTTPException) as caught:
             await cancel_workflow("thread-x")
-    finally:
-        for p in patches:
-            p.stop()
 
     assert caught.value.status_code == 500
     assert secret not in str(caught.value.detail)
@@ -980,8 +858,6 @@ async def test_a_cancel_failure_does_not_put_infrastructure_text_on_the_wire():
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("held", "waited"), [(1, True), (0, False)])
 async def test_task_cancel_waits_for_the_run_holding_the_users_messages(held, waited):
-    from contextlib import ExitStack
-
     from src.server.services.cancel_dispatch import cancel_subagent_task
 
     returned = [{"content": "narrow it", "input_id": "in-1", "reason": "run_ended"}]
