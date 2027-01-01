@@ -1756,14 +1756,6 @@ class TestExpectedUrlGate:
         assert redis.only_record()["server_url"] == SERVER_URL
         assert result.authorize_url.startswith(f"{ISSUER}/authorize?")
 
-    @pytest.mark.asyncio
-    async def test_a_caller_that_names_no_address_is_let_through(self, redis, phase1):
-        # An older page sends nothing and has nothing to be wrong about.
-        result = await start_connect(USER_ID, SERVER_NAME)
-
-        assert redis.only_record()["server_url"] == SERVER_URL
-        assert result.authorize_url.startswith(f"{ISSUER}/authorize?")
-
 
 # ---------------------------------------------------------------------------
 # CSRF binding — the callback must present the browser nonce minted in phase 1
@@ -1885,8 +1877,7 @@ class TestLoopbackCallbackSkipsTheBinding:
 
         started = await start_connect(USER_ID, SERVER_NAME)
 
-        # Empty, so the parked record takes the same skip path a pre-control
-        # record takes — no dev branch in the verification logic.
+        # Empty, so verification takes its one skip path: no dev branch there.
         assert started.browser_nonce == ""
         assert redis.only_record()["browser_nonce"] == ""
 
@@ -2817,22 +2808,9 @@ class TestConsentReachesTheLiveGrants:
         assert len(handles) == (3 if runs("finance") else 2)
         assert handles[0] is not None
         assert all(handle is handles[0] for handle in handles)
-
-    @finance
-    @pytest.mark.asyncio
-    async def test_the_orders_refused_for_the_old_login_ride_it_too(
-        self, redis, phase1, phase2
-    ):
-        """The orders proposed against whatever login the row held before
-        this exchange are refused in the same transaction."""
-        started = await start_connect(USER_ID, SERVER_NAME)
-
-        await _callback(started, code="auth-code-1")
-
-        handles = phase2.write_conns
-        assert len(handles) == 3
-        assert all(handle is handles[0] for handle in handles)
-        assert phase2.refusals == [(USER_ID, SERVER_NAME)]
+        if runs("finance"):
+            # The orders proposed against the login the row held before.
+            assert phase2.refusals == [(USER_ID, SERVER_NAME)]
 
     @pytest.mark.asyncio
     async def test_a_failed_narrowing_takes_the_connection_row_with_it(

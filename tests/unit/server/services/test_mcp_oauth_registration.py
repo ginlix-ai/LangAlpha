@@ -25,6 +25,7 @@ from tests.unit.server.services.mcp_oauth_fakes import (
     client_metadata,
     connection_summary,
 )
+from tests.unit.server.services.test_egress_order_gate import _guard_lines
 from tests.unit.server.services.test_mcp_oauth_connect import (
     ISSUER,
     SERVER_NAME,
@@ -44,13 +45,6 @@ phase1 = connect_suite.phase1
 def _fresh_refusal_log(monkeypatch):
     # Refusal lines are written once a minute per key; every test starts clean.
     monkeypatch.setattr("src.utils.refusals._seen", {})
-
-
-def _guard_lines(caplog, guard: str) -> list[str]:
-    return [
-        r.getMessage() for r in caplog.records
-        if r.getMessage().startswith(f"[guard:{guard}]")
-    ]
 
 
 # ---------------------------------------------------------------------------

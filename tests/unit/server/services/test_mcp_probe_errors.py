@@ -186,14 +186,9 @@ async def test_probe_scrubs_an_echoed_credential_before_logging_it(
     the way out, so it has to scrub for itself."""
     secret = "EXAMPLE-OPAQUE-TOKEN-AAA"
 
-    async def _pin(url):
-        return url
-
-    async def _preflight(url, headers, credential, secrets):
-        raise RuntimeError(f"401 from upstream: rejected header {secret}")
-
-    monkeypatch.setattr(mcp_probe, "pin_public_url", _pin)
-    monkeypatch.setattr(mcp_probe, "_preflight", _preflight)
+    _probe_raises(
+        monkeypatch, RuntimeError(f"401 from upstream: rejected header {secret}")
+    )
     with caplog.at_level(logging.INFO, logger="src.server.services.mcp_probe"):
         outcome = await mcp_probe.probe_remote_server(
             "https://example.com/mcp?sig=EXAMPLE-QUERY-SIG",
