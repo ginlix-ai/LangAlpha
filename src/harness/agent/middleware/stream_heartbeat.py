@@ -14,6 +14,7 @@ from langchain.agents.middleware.types import (
 )
 
 from src.utils.stream_coalescing import COALESCE_WINDOW_S, HEARTBEAT_EVENT_TYPE
+from src.utils.stream_writer import current_stream_writer
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Awaitable, Callable
@@ -44,16 +45,6 @@ async def stream_heartbeat(
         task.cancel()
 
 
-def _stream_writer() -> Callable[[Any], None] | None:
-    try:
-        from langgraph.config import get_stream_writer
-
-        return get_stream_writer()
-    except Exception:
-        # Outside a streaming graph run (tests, sync invocations).
-        return None
-
-
 class StreamHeartbeatMiddleware(AgentMiddleware):
     """Beat on the graph's custom stream while a model call runs.
 
@@ -70,5 +61,5 @@ class StreamHeartbeatMiddleware(AgentMiddleware):
         request: ModelRequest,
         handler: Callable[[ModelRequest], Awaitable[ModelResponse]],
     ) -> ModelCallResult:
-        async with stream_heartbeat(_stream_writer()):
+        async with stream_heartbeat(current_stream_writer()):
             return await handler(request)

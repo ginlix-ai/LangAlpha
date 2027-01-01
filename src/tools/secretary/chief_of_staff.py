@@ -14,7 +14,7 @@ from typing import Annotated, Any
 
 from langchain.tools import InjectedState
 from langchain_core.runnables import RunnableConfig
-from langchain_core.tools import tool
+from langchain_core.tools import InjectedToolCallId, tool
 from langgraph.types import Command
 from pydantic import BaseModel, model_validator
 
@@ -22,11 +22,7 @@ from harness.agent.middleware.preapproval import preapproved
 from src.llms.reasoning import DelegatedEffort
 from src.server.contracts.handoff_keys import BOT_HANDS_TO_CONFIG_KEY
 from src.tools.agent_messages.target import thread_ref
-from src.tools.secretary._commands import (
-    HANDOFF_TOOL_NAME,
-    InjectedToolCallId,
-    error_command,
-)
+from src.tools.secretary._commands import HANDOFF_TOOL_NAME, error_command
 from src.tools.secretary.dispatch import dispatch
 
 

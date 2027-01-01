@@ -21,6 +21,7 @@ from langgraph.types import Command
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
 from src.llms.reply_end import unfinished_call
+from src.utils.stream_writer import current_stream_writer
 
 logger = logging.getLogger(__name__)
 
@@ -217,11 +218,8 @@ def _applies(call: Dict[str, Any], previous: Sequence[PlanStepDict]) -> bool:
 
 
 def _emit(tool_call_id: str, payload: Dict[str, Any]) -> None:
-    try:
-        from langgraph.config import get_stream_writer
-
-        writer = get_stream_writer()
-    except Exception:  # noqa: BLE001 - no stream outside a run; replay still has the result
+    writer = current_stream_writer()
+    if writer is None:  # replay still has the result
         return
     try:
         writer(

@@ -24,13 +24,3 @@ def emit(writer, artifact_type: str, artifact_id: str, payload: dict[str, Any]) 
         )
     except Exception:
         logger.warning("[chart_layers] stream writer failed", exc_info=True)
-
-
-def get_writer():
-    """Return the current LangGraph stream writer, or None when unavailable."""
-    try:
-        from langgraph.config import get_stream_writer
-
-        return get_stream_writer()
-    except Exception:
-        return None

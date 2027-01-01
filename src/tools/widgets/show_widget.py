@@ -17,6 +17,7 @@ from harness.agent.middleware.runtime_context.surface import chat_app_name
 from harness.agent.middleware.utils import configurable
 from harness.agent.tools.turn_tool import turn_tool
 from src.utils.storage import is_storage_enabled, upload_bytes
+from src.utils.stream_writer import current_stream_writer
 
 if TYPE_CHECKING:
     from src.server.services.widget_render import WidgetRenderReport
@@ -377,12 +378,7 @@ def create_show_widget_tool(backend: SandboxBackend) -> BaseTool:
         if resolved:
             await _attach_widget_data(artifact, resolved)
 
-        try:
-            from langgraph.config import get_stream_writer
-
-            writer = get_stream_writer()
-        except Exception:
-            writer = None
+        writer = current_stream_writer()
         if writer:
             # The call's own id, as replay uses, so the live widget replaces
             # the preview streamed from this call's arguments in place.
