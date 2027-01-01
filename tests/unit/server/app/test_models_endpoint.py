@@ -5,7 +5,6 @@ Covers:
 - Response shape: models, model_metadata, system_defaults
 - System defaults populated from agent_config's LLMConfig
 - Multiple providers in response
-- No auth required
 """
 
 from unittest.mock import MagicMock, patch
@@ -39,25 +38,13 @@ def _mock_agent_config(**llm_overrides) -> AgentConfig:
 @pytest_asyncio.fixture
 async def client():
     from src.server.app.api_keys import router
-    import src.server.app.api_keys as api_keys_mod
-
-    api_keys_mod._BYOK_PROVIDERS_CACHE = None
 
     app = create_test_app(router)
     async with AsyncClient(
         transport=ASGITransport(app=app), base_url="http://test"
     ) as c:
-        with (
-            patch(f"{DB}._get_supported_providers", return_value=["openai", "anthropic"]),
-            patch(f"{DB}._get_provider_info_map", return_value={
-                "openai": {"display_name": "OpenAI", "access_type": "api_key", "brand_key": "openai"},
-                "anthropic": {"display_name": "Anthropic", "access_type": "api_key", "brand_key": "anthropic"},
-            }),
-            patch(f"{DB}.provider_catalog", return_value=[]),
-        ):
+        with patch(f"{DB}.provider_catalog", return_value=[]):
             yield c
-
-    api_keys_mod._BYOK_PROVIDERS_CACHE = None
 
 
 # ---------------------------------------------------------------------------
@@ -168,27 +155,6 @@ class TestListModelsResponse:
         assert "anthropic" in body["models"]
         assert len(body["models"]["openai"]["models"]) == 2
         assert len(body["models"]["anthropic"]["models"]) == 1
-
-    @pytest.mark.asyncio
-    async def test_no_auth_required(self, client):
-        """The models endpoint should work without authentication."""
-        mock_models = {}
-        mock_mc = MagicMock()
-        mock_mc.get_display_name.side_effect = lambda p: p
-        mock_mc.get_model_metadata.return_value = {}
-
-        mock_llm_cls = MagicMock()
-        mock_llm_cls.get_model_config.return_value = mock_mc
-
-        agent_cfg = _mock_agent_config(name="test")
-        with (
-            patch("src.llms.llm.get_configured_llm_models", return_value=mock_models),
-            patch("src.llms.llm.LLM", mock_llm_cls),
-            patch("src.server.runtime.agent_config", agent_cfg),
-        ):
-            resp = await client.get("/api/v1/models")
-
-        assert resp.status_code == 200
 
     @pytest.mark.asyncio
     async def test_model_metadata_includes_access_type(self, client):

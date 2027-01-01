@@ -10,7 +10,14 @@ import pytest
 from market_protocol.enums import Tier
 
 from src.server.app import market_data_ws as mod
+from src.server.services.cache.intraday_cache_service import IntradayCacheService
 from tests.unit.server.app.test_market_data_ws import _FlushStubCache, _flush_bar
+
+
+@pytest.fixture(autouse=True)
+def _own_cache_service(monkeypatch):
+    """Each test builds its own intraday cache service and leaves none behind."""
+    monkeypatch.setattr(IntradayCacheService, "_instance", None)
 
 
 class TestTickLineage:
@@ -27,8 +34,6 @@ class TestTickLineage:
 
     @staticmethod
     def _wire(monkeypatch, cache):
-        from src.server.services.cache.intraday_cache_service import IntradayCacheService
-
         monkeypatch.setattr(mod, "get_cache_client", lambda: cache)
         svc = Mock()
         svc._get_refresh_lock = Mock(return_value=asyncio.Lock())
@@ -398,7 +403,6 @@ class TestTickLineage:
             return_value=([_flush_bar(1000, 50.0), _flush_bar(2000, 50.0)], "fmp", False),
         )
         monkeypatch.setattr("src.data_client.get_market_data_provider", AsyncMock(return_value=rest))
-        ics.IntradayCacheService._instance = None
         svc = ics.IntradayCacheService.get_instance()
 
         await mod._backfill_from_rest(key, "AAPL", "stock", "1min")
@@ -412,7 +416,6 @@ class TestTickLineage:
         for name in ("_is_stale_date", "is_watermark_stale", "_needs_refresh"):
             monkeypatch.setattr(ics, name, lambda *_a, **_k: False)
         result = await svc.get_stock_intraday("AAPL", "1min")
-        ics.IntradayCacheService._instance = None
 
         assert [b["time"] for b in result.data] == [1000, 2000, 3000, 4000, 5000]
 
@@ -528,14 +531,9 @@ class TestUntilRestCoversIt:
         """The next read fetches whole, but the answer still ends before the
         hole and the fill keeps the ticks after it: the read after fetches
         again."""
-        from src.server.services.cache import intraday_cache_service as ics
-
         cache = await self._holed(monkeypatch, wire=False)
         svc, _ = self._reading(monkeypatch, cache, [_flush_bar(1000, 50.0), _flush_bar(2000, 50.0)])
-        try:
-            result = await svc.get_stock_intraday("AAPL", "1min")
-        finally:
-            ics.IntradayCacheService._instance = None
+        result = await svc.get_stock_intraday("AAPL", "1min")
 
         assert [b["time"] for b in result.data] == [1000, 2000, 5000]
         assert cache.written(self._KEY)["refetch"]
@@ -668,22 +666,18 @@ class TestUntilRestCoversIt:
         import time
 
         from src.server.services.cache import _ohlcv_envelope as env
-        from src.server.services.cache import intraday_cache_service as ics
 
         now = [time.time()]
         monkeypatch.setattr(time, "time", lambda: now[0])
         cache = await self._holed(monkeypatch, wire=False)
         svc, calls = self._reading(monkeypatch, cache, [_flush_bar(1000, 50.0), _flush_bar(2000, 50.0)])
         served = []
-        try:
-            for _ in range(5):
-                served.append([b["time"] for b in (await svc.get_stock_intraday("AAPL", "1min")).data])
-                now[0] += 10
-            assert len(calls) == 1
-            now[0] += env.hole_cooldown("1min")
-            await svc.get_stock_intraday("AAPL", "1min")
-        finally:
-            ics.IntradayCacheService._instance = None
+        for _ in range(5):
+            served.append([b["time"] for b in (await svc.get_stock_intraday("AAPL", "1min")).data])
+            now[0] += 10
+        assert len(calls) == 1
+        now[0] += env.hole_cooldown("1min")
+        await svc.get_stock_intraday("AAPL", "1min")
 
         assert served == [[1000, 2000, 5000]] * 5
         assert len(calls) == 2
@@ -696,17 +690,13 @@ class TestUntilRestCoversIt:
         import time
 
         from src.server.services.cache import _ohlcv_envelope as env
-        from src.server.services.cache import intraday_cache_service as ics
 
         now = [time.time()]
         monkeypatch.setattr(time, "time", lambda: now[0])
         cache = await self._holed(monkeypatch, wire=False)
         svc, calls = self._reading(monkeypatch, cache, [_flush_bar(1000, 50.0), _flush_bar(2000, 50.0)])
         now[0] += env.HOLE_MAX_AGE_S
-        try:
-            result = await svc.get_stock_intraday("AAPL", "1min")
-        finally:
-            ics.IntradayCacheService._instance = None
+        result = await svc.get_stock_intraday("AAPL", "1min")
         await mod._flush_to_redis(self._KEY, [_flush_bar(6000, 52.0)])
 
         assert (calls, [b["time"] for b in result.data]) == ([], [1000, 2000, 5000])
@@ -723,18 +713,13 @@ class TestUntilRestCoversIt:
         (10:28 on) it lags, and the hole stays."""
         import datetime as dt
 
-        from src.server.services.cache import intraday_cache_service as ics
-
         first = int(dt.datetime.fromisoformat(f"2026-03-10T{start}:00+00:00").timestamp() * 1000)
         times = tuple(first + i * 60_000 for i in range(5))
         cache = await self._holed(monkeypatch, wire=False, times=times, source="fmp")
         svc, calls = self._reading(
             monkeypatch, cache, [_flush_bar(times[0], 50.0), _flush_bar(times[1], 50.0)], source="fmp",
         )
-        try:
-            await svc.get_stock_intraday("AAPL", "1min")
-        finally:
-            ics.IntradayCacheService._instance = None
+        await svc.get_stock_intraday("AAPL", "1min")
 
         assert len(calls) == 1
         assert bool(cache.written(self._KEY)["refetch"]) is not ended
@@ -745,8 +730,6 @@ class TestUntilRestCoversIt:
         """Every upstream attempt fails: the read serves the series it would
         have served with no hole marked, the attempt counts for the cooldown,
         and the hole stays marked."""
-        from src.server.services.cache import intraday_cache_service as ics
-
         cache = await self._holed(monkeypatch, wire=False)
         svc, _ = self._reading(monkeypatch, cache, [])
         calls = []
@@ -765,11 +748,8 @@ class TestUntilRestCoversIt:
             result = await svc.get_stock_intraday("AAPL", "1min")
             return result.data, result.error
 
-        try:
-            first = await read()
-            second = await read()
-        finally:
-            ics.IntradayCacheService._instance = None
+        first = await read()
+        second = await read()
 
         served = [[b["time"] for b in data] for data, _ in (first, second)]
         assert served == [[1000, 2000, 5000]] * 2
@@ -790,7 +770,6 @@ class TestUntilRestCoversIt:
         import datetime as dt
 
         from src.data_client.normalize import stated_lineage
-        from src.server.services.cache import intraday_cache_service as ics
 
         first = int(dt.datetime.fromisoformat("2026-03-10T19:58:00+00:00").timestamp() * 1000)
         times = tuple(first + i * 60_000 for i in range(5))
@@ -799,10 +778,7 @@ class TestUntilRestCoversIt:
             monkeypatch, cache, [_flush_bar(times[1], 50.0)], source=entry,
             stated=stated_lineage({"publisher": publisher}) if publisher else None,
         )
-        try:
-            await svc.get_stock_intraday("AAPL", "1min")
-        finally:
-            ics.IntradayCacheService._instance = None
+        await svc.get_stock_intraday("AAPL", "1min")
 
         stored = mod._parse_envelope(cache.store[self._KEY])
         assert len(calls) == 1
@@ -822,7 +798,6 @@ class TestUntilRestCoversIt:
         import datetime as dt
 
         from src.data_client.normalize import stated_lineage
-        from src.server.services.cache import intraday_cache_service as ics
 
         first = int(dt.datetime.fromisoformat("2026-03-10T19:58:00+00:00").timestamp() * 1000)
         times = tuple(first + i * 60_000 for i in range(5))
@@ -831,10 +806,7 @@ class TestUntilRestCoversIt:
             monkeypatch, cache, [_flush_bar(times[0], 50.0), _flush_bar(times[1], 50.0)],
             source=entry, stated=stated_lineage({"publisher": publisher}),
         )
-        try:
-            await svc.get_stock_intraday("AAPL", "1min")
-        finally:
-            ics.IntradayCacheService._instance = None
+        await svc.get_stock_intraday("AAPL", "1min")
 
         assert len(calls) == 1
         assert bool(cache.written(self._KEY)["refetch"]) is not ended

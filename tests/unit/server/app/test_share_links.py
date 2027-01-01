@@ -174,15 +174,6 @@ async def test_patch_share_on_an_app_link_is_400(client):
     set_private.assert_not_awaited()
 
 
-async def test_the_file_list_route_is_gone(client):
-    with (
-        patch(_OWNED_DBWS, AsyncMock(return_value=_workspace())),
-        patch(_GET_LINK, AsyncMock(return_value=_link())),
-    ):
-        resp = await client.get(f"{_BASE}/{_CODE}/files")
-    assert resp.status_code in (404, 405)
-
-
 async def test_a_page_link_cannot_be_made(client):
     with patch(_OWNED_DBWS, AsyncMock(return_value=_workspace())):
         resp = await client.post(

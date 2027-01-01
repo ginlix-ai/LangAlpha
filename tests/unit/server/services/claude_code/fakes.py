@@ -13,6 +13,13 @@ from src.server.services.claude_code import checks, flow, machine, saved
 _READERS = (checks, flow, saved, machine)
 
 
+def chain(exc):
+    """An exception and every one a traceback of it prints."""
+    while exc is not None:
+        yield exc
+        exc = exc.__cause__ or (None if exc.__suppress_context__ else exc.__context__)
+
+
 class Cache:
     """The cache's get, set and lock, with Redis up unless ``redis`` is False."""
 

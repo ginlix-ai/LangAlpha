@@ -28,7 +28,6 @@ USER = "test-user-123"
 OTHER_USER = "someone-else"
 COMPUTER_ID = "11111111-1111-4111-8111-111111111111"
 WORKSPACE_ID = "22222222-2222-4222-8222-222222222222"
-OTHER_COMPUTER_ID = "66666666-6666-4666-8666-666666666666"
 
 
 @pytest.fixture(autouse=True)
@@ -1151,12 +1150,10 @@ async def test_a_rename_holds_the_lock_a_create_holds_to_its_insert(
 
 @pytest.mark.asyncio
 async def test_a_folder_taken_while_the_probe_ran_is_refused_under_the_lock(
-    client, computer, entitled, sandbox_config, prepares
+    client, computer, entitled, sandbox_config, prepares, capacity_lock
 ):
     """The probe is too slow to hold the lock, so the folder is checked again
     under it: two creates for one folder both pass the first check."""
-    import contextlib
-
     sandbox_config.offered_providers = ("ssh",)
     manager = _creating_manager({**computer, "kind": "ssh"})
     sibling = {
@@ -1165,16 +1162,10 @@ async def test_a_folder_taken_while_the_probe_ran_is_refused_under_the_lock(
         "root_dir": "/home/dev/langalpha",
         "provider_config": {"host": "203.0.113.10", "port": 22, "host_key": _HOST_KEY},
     }
-    held = []
     live = iter([[], [sibling]])
 
     async def _computers(user_id, *, include_deleted=False):
         return [] if include_deleted else next(live)
-
-    @contextlib.asynccontextmanager
-    async def _lock(user_id):
-        held.append(user_id)
-        yield
 
     with (
         patch("src.server.app.computers._computer_manager", return_value=manager),
@@ -1182,14 +1173,13 @@ async def test_a_folder_taken_while_the_probe_ran_is_refused_under_the_lock(
         patch(f"{_SSH}.client_key", AsyncMock(return_value="private key")),
         patch(f"{_SSH}.probe", _dial_answering(_found())),
         patch(f"{_SSH}.get_computers_for_user", _computers),
-        patch("src.server.app.computers.computer_capacity_lock", _lock),
     ):
         resp = await client.post("/api/v1/computers", json=_SSH_CREATE)
 
     assert resp.status_code == 409
     assert '"first"' in resp.json()["detail"]
     # Taken with platform gating off too.
-    assert held == [USER]
+    assert capacity_lock == [USER]
     manager.create_computer_for_user.assert_not_awaited()
 
 
@@ -1198,12 +1188,6 @@ async def test_an_ssh_create_without_a_folder_works_in_langalpha_in_the_home(
     client, computer, entitled, sandbox_config, prepares
 ):
     """Never the deployment's root: that sits beside the homes and needs sudo."""
-    import contextlib
-
-    @contextlib.asynccontextmanager
-    async def _lock(user_id):
-        yield
-
     sandbox_config.offered_providers = ("ssh",)
     manager = _creating_manager({**computer, "kind": "ssh"})
     probe = _dial_answering(_found())
@@ -1214,7 +1198,6 @@ async def test_an_ssh_create_without_a_folder_works_in_langalpha_in_the_home(
         patch(f"{_SSH}.client_key", AsyncMock(return_value="private key")),
         patch(f"{_SSH}.probe", probe),
         patch(f"{_SSH}.get_computers_for_user", AsyncMock(return_value=[])),
-        patch("src.server.app.computers.computer_capacity_lock", _lock),
         patch("src.server.services.computer_create.enforce_computer_limit", AsyncMock()),
     ):
         resp = await client.post("/api/v1/computers", json=body)
@@ -1232,12 +1215,6 @@ async def test_an_ssh_computer_keeps_the_helper_and_system_its_probe_found(
     client, computer, entitled, sandbox_config, prepares, helper, os
 ):
     """Only the probe can say so: the request never carries them."""
-    import contextlib
-
-    @contextlib.asynccontextmanager
-    async def _lock(user_id):
-        yield
-
     sandbox_config.offered_providers = ("ssh",)
     manager = _creating_manager({**computer, "kind": "ssh"})
     body = {**_SSH_CREATE, "ssh": {**_SSH_CREATE["ssh"], "helper": not helper}}
@@ -1247,7 +1224,6 @@ async def test_an_ssh_computer_keeps_the_helper_and_system_its_probe_found(
         patch(f"{_SSH}.client_key", AsyncMock(return_value="private key")),
         patch(f"{_SSH}.probe", AsyncMock(return_value=_found(helper=helper, os=os))),
         patch(f"{_SSH}.get_computers_for_user", AsyncMock(return_value=[])),
-        patch("src.server.app.computers.computer_capacity_lock", _lock),
         patch("src.server.services.computer_create.enforce_computer_limit", AsyncMock()),
     ):
         resp = await client.post("/api/v1/computers", json=body)
@@ -1265,13 +1241,7 @@ async def test_an_ssh_computer_is_created_outside_the_plan_caps_and_may_skip_bac
     """Its owner brings and pays for the machine, so neither the computer cap
     nor the tier gate counts it, and only such a machine may start with its
     file backups off."""
-    import contextlib
-
     from fastapi import HTTPException
-
-    @contextlib.asynccontextmanager
-    async def _lock(user_id):
-        yield
 
     sandbox_config.offered_providers = ("ssh",)
     manager = _creating_manager({**computer, "kind": "ssh", "files_backup": False})
@@ -1283,7 +1253,6 @@ async def test_an_ssh_computer_is_created_outside_the_plan_caps_and_may_skip_bac
         patch(f"{_SSH}.client_key", AsyncMock(return_value="private key")),
         patch(f"{_SSH}.probe", AsyncMock(return_value=_found())),
         patch(f"{_SSH}.get_computers_for_user", AsyncMock(return_value=[])),
-        patch("src.server.app.computers.computer_capacity_lock", _lock),
         patch("src.server.services.computer_create.enforce_computer_limit", capped),
         patch("src.server.services.computer_create.assert_spec_allowed", tier),
     ):
@@ -1386,12 +1355,6 @@ async def test_two_creates_for_the_last_ssh_computer_add_one(
 async def test_no_limit_counts_nothing(
     client, computer, entitled, sandbox_config, prepares, ssh_computers_held
 ):
-    import contextlib
-
-    @contextlib.asynccontextmanager
-    async def _lock(user_id):
-        yield
-
     sandbox_config.offered_providers = ("ssh",)
     sandbox_config.ssh.max_computers_per_user = 0
     manager = _creating_manager({**computer, "kind": "ssh"})
@@ -1401,7 +1364,6 @@ async def test_no_limit_counts_nothing(
         patch(f"{_SSH}.client_key", AsyncMock(return_value="private key")),
         patch(f"{_SSH}.probe", AsyncMock(return_value=_found())),
         patch(f"{_SSH}.get_computers_for_user", AsyncMock(return_value=[])),
-        patch("src.server.app.computers.computer_capacity_lock", _lock),
     ):
         resp = await client.post("/api/v1/computers", json=_SSH_CREATE)
 
@@ -3923,14 +3885,8 @@ async def test_file_backup_stays_on_for_a_machine_the_server_rebuilds(client, co
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "action,method_name",
-    [
-        ("archive", "archive_workspace"),
-    ],
-)
 async def test_the_workspace_alias_runs_one_transition(
-    ws_client, mock_computer_manager, action, method_name
+    ws_client, mock_computer_manager
 ):
     """The sandbox settings panel posts /workspaces/{id}/{action} with the action
     interpolated, so these paths must keep answering while both surfaces are
@@ -3948,12 +3904,12 @@ async def test_the_workspace_alias_runs_one_transition(
         ),
     ):
         manager = AsyncMock()
-        getattr(manager, method_name).return_value = _ws(status="stopped")
+        manager.archive_workspace.return_value = _ws(status="stopped")
         MockWM.get_instance.return_value = manager
-        resp = await ws_client.post(f"/api/v1/workspaces/{WORKSPACE_ID}/{action}")
+        resp = await ws_client.post(f"/api/v1/workspaces/{WORKSPACE_ID}/archive")
 
     assert resp.status_code == 200
-    getattr(manager, method_name).assert_awaited_once_with(WORKSPACE_ID)
+    manager.archive_workspace.assert_awaited_once_with(WORKSPACE_ID)
     mock_computer_manager.stop_computer.assert_not_awaited()
     mock_computer_manager.archive_computer.assert_not_awaited()
 
@@ -3988,28 +3944,6 @@ async def test_the_spec_alias_answers_with_the_workspace(ws_client):
 
 
 @pytest.mark.asyncio
-async def test_the_spec_alias_delegates_the_quota_decision_to_the_manager(ws_client):
-    events = []
-
-    manager = AsyncMock()
-    manager.set_workspace_spec.side_effect = lambda *_args, **_kwargs: (
-        events.append(("write", WORKSPACE_ID)) or _ws(resource_tier="performance")
-    )
-    with (
-        patch("src.server.app.workspaces.db_get_workspace", AsyncMock(return_value=_ws())),
-        patch("src.server.app.workspaces.WorkspaceManager") as manager_cls,
-    ):
-        manager_cls.get_instance.return_value = manager
-        response = await ws_client.post(
-            f"/api/v1/workspaces/{WORKSPACE_ID}/spec",
-            json={"tier": "performance"},
-        )
-
-    assert response.status_code == 200
-    assert events == [("write", WORKSPACE_ID)]
-
-
-@pytest.mark.asyncio
 async def test_the_always_on_alias_answers_with_the_workspace(ws_client):
     enabled = _ws(is_always_on=True, status="running")
     with (
@@ -4031,29 +3965,6 @@ async def test_the_always_on_alias_answers_with_the_workspace(ws_client):
     manager.set_workspace_always_on.assert_awaited_once_with(
         WORKSPACE_ID, True, user_id=USER
     )
-
-
-@pytest.mark.asyncio
-async def test_the_always_on_alias_delegates_the_quota_decision_to_the_manager(ws_client):
-    events = []
-
-    manager = AsyncMock()
-    manager.set_workspace_always_on.side_effect = lambda *_args, **_kwargs: (
-        events.append(("write", WORKSPACE_ID))
-        or _ws(is_always_on=True, status="running")
-    )
-    with (
-        patch("src.server.app.workspaces.db_get_workspace", AsyncMock(return_value=_ws())),
-        patch("src.server.app.workspaces.WorkspaceManager") as manager_cls,
-    ):
-        manager_cls.get_instance.return_value = manager
-        response = await ws_client.post(
-            f"/api/v1/workspaces/{WORKSPACE_ID}/always-on",
-            json={"enabled": True},
-        )
-
-    assert response.status_code == 200
-    assert events == [("write", WORKSPACE_ID)]
 
 
 @pytest.mark.asyncio

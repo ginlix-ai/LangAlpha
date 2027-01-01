@@ -32,7 +32,7 @@ from src.server.services.claude_code.machine import MachineAnswer, answer_key, c
 from src.server.services.claude_code.saved import token_check_key
 from src.server.services.oauth_signin import OAuthRefusal
 from tests.conftest import create_test_app
-from tests.unit.server.services.claude_code.fakes import Cache, serving
+from tests.unit.server.services.claude_code.fakes import Cache, chain, serving
 
 MACHINES = "src.server.services.claude_code.machine"
 TOKENS = "harness.agent.claude_code.machine_token"
@@ -886,13 +886,6 @@ async def test_remove_still_checks_the_computer_is_the_users_own(client, world):
 SENTINEL = "sk-ant-oat01-SENTINEL-0123456789"
 
 
-def _chain(exc):
-    """An exception and every one a traceback of it prints."""
-    while exc is not None:
-        yield exc
-        exc = exc.__cause__ or (None if exc.__suppress_context__ else exc.__context__)
-
-
 def _paths():
     """Every way a token reaches the backend for a computer, each ending where it ends."""
 
@@ -947,7 +940,7 @@ async def test_a_token_reaches_no_log_response_error_or_cache(world, caplog, pat
     assert not any(SENTINEL in str(r.args) or SENTINEL in r.getMessage() for r in caplog.records)
     assert SENTINEL not in repr(logged)
     for exc in raised:
-        for link in _chain(exc):
+        for link in chain(exc):
             assert SENTINEL not in str(link) and SENTINEL not in repr(link)
             assert SENTINEL not in repr(getattr(link, "error", "")) and SENTINEL not in repr(getattr(link, "detail", ""))
     stored = json.dumps([world.cache.values, world.cache.locks], default=str)

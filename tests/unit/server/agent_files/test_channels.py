@@ -11,7 +11,7 @@ from __future__ import annotations
 import copy
 import json
 from contextlib import asynccontextmanager
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock
 
 import httpx
 import pytest
@@ -28,6 +28,7 @@ from src.config import env
 from src.server.services import channel_settings
 from src.server.utils.pg_sanitize import normalize_uuid
 from src.tools.messaging import tools as messaging
+from tests.unit.harness.agent.test_automations_mount import _sandbox
 
 ROOT = "/home/workspace"
 PREFIX = f"{ROOT}/.agents/user/channels/"
@@ -170,19 +171,6 @@ def no_database(monkeypatch):
         yield
 
     monkeypatch.setattr(db_json_route, "get_db_connection", _refuse)
-
-
-def _sandbox() -> MagicMock:
-    sb = MagicMock()
-    sb.computer_root = ROOT
-    sb.normalize_path.side_effect = lambda p: p if p.startswith("/") else f"{ROOT}/{p}"
-    sb.aread_text = AsyncMock(
-        side_effect=AssertionError("read fell through to the sandbox")
-    )
-    sb.awrite_text = AsyncMock(
-        side_effect=AssertionError("write fell through to the sandbox")
-    )
-    return sb
 
 
 @pytest.fixture

@@ -16,12 +16,12 @@ from __future__ import annotations
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-import pytest_asyncio
-from httpx import ASGITransport, AsyncClient
 
-from tests.conftest import create_test_app
+from tests.unit.server.app import test_plugins_sse_upgrades as sse_tests
 
 PLUGIN_ID = "22222222-2222-2222-2222-222222222222"
+
+client = sse_tests.client
 
 
 @pytest.fixture(autouse=True)
@@ -30,17 +30,6 @@ def _no_installed_plugin():
     to ask whether any of its servers lacks a sign-in."""
     with patch("src.server.app.plugins.get_plugin", new=AsyncMock(return_value=None)):
         yield
-
-
-@pytest_asyncio.fixture
-async def client():
-    from src.server.app.plugins import router
-
-    app = create_test_app(router)
-    async with AsyncClient(
-        transport=ASGITransport(app=app), base_url="http://test"
-    ) as c:
-        yield c
 
 
 def _patches(*, enabled: bool, servers, connection):

@@ -9,14 +9,16 @@ from __future__ import annotations
 from unittest.mock import AsyncMock, patch
 
 import pytest
-import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 
 from harness.config.core import SSHConfig
 from src.server.app import computers_ssh
 from tests.conftest import create_test_app
+from tests.unit.server.app import test_computers_ssh_forms as forms_tests
 
 _HOST = {"host": "203.0.113.10", "port": 22, "username": "dev"}
+
+client = forms_tests.client
 
 
 @pytest.fixture(autouse=True)
@@ -27,15 +29,6 @@ def ssh_offered():
         AsyncMock(return_value=SSHConfig(max_computers_per_user=3)),
     ):
         yield
-
-
-@pytest_asyncio.fixture
-async def client():
-    app = create_test_app(computers_ssh.router)
-    async with AsyncClient(
-        transport=ASGITransport(app=app), base_url="http://test"
-    ) as c:
-        yield c
 
 
 @pytest.mark.asyncio

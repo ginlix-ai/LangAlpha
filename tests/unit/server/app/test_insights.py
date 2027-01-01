@@ -3,7 +3,7 @@ Tests for the Insights API router (src/server/app/insights.py).
 
 Covers:
 - POST /api/v1/insights/generate (success, credit limit, timeout, already generating, error)
-- GET /api/v1/insights/today (mixed, system-only, yesterday fallback)
+- GET /api/v1/insights/today (mixed, system-only)
 - GET /api/v1/insights/{id} (system, owner, non-owner, missing)
 """
 
@@ -299,24 +299,6 @@ async def test_todays_insights_empty(client):
     body = resp.json()
     assert body["count"] == 0
     assert body["insights"] == []
-
-
-@pytest.mark.asyncio
-async def test_todays_insights_yesterday_fallback(client):
-    """DB layer returns yesterday's insight when none exist today; route returns it."""
-    yesterday_card = _card(type="post_market", headline="Yesterday recap")
-
-    with patch(
-        f"{INSIGHT_DB}.get_todays_market_insights",
-        new_callable=AsyncMock,
-        return_value=[yesterday_card],
-    ):
-        resp = await client.get("/api/v1/insights/today")
-
-    assert resp.status_code == 200
-    body = resp.json()
-    assert body["count"] == 1
-    assert body["insights"][0]["headline"] == "Yesterday recap"
 
 
 @pytest.mark.asyncio

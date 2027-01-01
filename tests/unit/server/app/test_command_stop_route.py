@@ -5,11 +5,8 @@ from datetime import datetime, timezone
 from unittest.mock import AsyncMock, patch
 
 import pytest
-import pytest_asyncio
-from httpx import ASGITransport, AsyncClient
 
 from src.server.services.commands.control import StopResult
-from tests.conftest import create_test_app
 from tests.unit.server.access_stub import owned_thread
 
 MOD = "src.server.app.threads.commands"
@@ -42,15 +39,6 @@ def _row(status="running", **over):
     return row
 
 
-@pytest_asyncio.fixture
-async def client():
-    from src.server.app.threads import router
-
-    app = create_test_app(router)
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
-        yield c
-
-
 def _owner():
     return owned_thread(OWNER_ID)
 
@@ -60,9 +48,9 @@ def _stop(result):
 
 
 @pytest.mark.asyncio
-async def test_a_stop_answers_stopped_and_the_row_after_it(client):
+async def test_a_stop_answers_stopped_and_the_row_after_it(threads_client):
     with _owner(), _stop(StopResult("stopped", _row("stopped"))) as stop:
-        r = await client.post(PATH)
+        r = await threads_client.post(PATH)
     assert r.status_code == 200
     body = r.json()
     assert body["stopped"] is True
@@ -85,10 +73,10 @@ async def test_a_stop_answers_stopped_and_the_row_after_it(client):
     ],
 )
 async def test_a_command_this_stop_did_not_end_answers_not_stopped_with_how_it_stands(
-    client, result, status, stopping
+    threads_client, result, status, stopping
 ):
     with _owner(), _stop(result):
-        r = await client.post(PATH)
+        r = await threads_client.post(PATH)
     assert r.status_code == 200
     assert r.json()["stopped"] is False
     assert r.json()["command"]["status"] == status
@@ -98,7 +86,7 @@ async def test_a_command_this_stop_did_not_end_answers_not_stopped_with_how_it_s
 
 
 @pytest.mark.asyncio
-async def test_a_command_not_on_this_thread_is_404(client):
+async def test_a_command_not_on_this_thread_is_404(threads_client):
     with _owner(), _stop(StopResult("not_found")):
-        r = await client.post(PATH)
+        r = await threads_client.post(PATH)
     assert r.status_code == 404

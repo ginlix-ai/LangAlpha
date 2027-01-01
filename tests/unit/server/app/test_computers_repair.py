@@ -11,12 +11,10 @@ import asyncio
 from unittest.mock import ANY, AsyncMock, patch
 
 import pytest
-import pytest_asyncio
-from httpx import ASGITransport, AsyncClient
 
 from harness.core.sandbox.providers.ssh_errors import SSHConnectError
 from src.server.contracts.computer_errors import ComputerRepairRefused
-from tests.conftest import create_test_app
+from tests.unit.server.app import test_computers as computers_tests
 
 USER = "test-user-123"
 COMPUTER_ID = "11111111-1111-4111-8111-111111111111"
@@ -25,6 +23,8 @@ OLD_TUNNEL = "5b0f3c1e-8d2a-4c6b-9e7f-1a2b3c4d5e6f"
 NEW_TUNNEL = "6c1f4d2f-9e3b-4d7c-8f80-2b3c4d5e6f70"
 KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl"
 
+client = computers_tests.client
+
 
 @pytest.fixture(autouse=True)
 def sandbox_config():
@@ -32,15 +32,6 @@ def sandbox_config():
 
     with patch("src.server.app.computers._sandbox_config", return_value=SandboxConfig()):
         yield
-
-
-@pytest_asyncio.fixture
-async def client():
-    from src.server.app.computers import router
-
-    app = create_test_app(router)
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
-        yield c
 
 
 @pytest.fixture

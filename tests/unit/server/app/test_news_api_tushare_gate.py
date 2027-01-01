@@ -12,15 +12,14 @@ from __future__ import annotations
 from unittest.mock import AsyncMock, patch
 
 import pytest
-import pytest_asyncio
-from httpx import ASGITransport, AsyncClient
 
-from tests.conftest import create_test_app
+from tests.unit.server.app import test_news_api as news_tests
 
 pytestmark = pytest.mark.asyncio
 #: The feed's gate is finance's ``a_share_pack`` feature; with no finance no
 #: user is eligible, so only the downgrade is a deployment's own behaviour.
 finance = pytest.mark.pack("finance")
+client = news_tests.client
 
 CN_ARTICLE = {
     "id": "ts-abc",
@@ -57,17 +56,6 @@ def _feed_buildable():
     URL this suite does not configure."""
     with patch("src.server.app.news.news_source_available", return_value=True) as available:
         yield available
-
-
-@pytest_asyncio.fixture
-async def client():
-    from src.server.app.news import router
-
-    app = create_test_app(router)
-    async with AsyncClient(
-        transport=ASGITransport(app=app), base_url="http://test"
-    ) as c:
-        yield c
 
 
 def _mock_cache():

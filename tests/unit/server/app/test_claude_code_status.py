@@ -23,7 +23,7 @@ from src.server.services.llm.claude_code import claude_code_off_message
 from src.server.services.claude_code.setup_token import PendingSignIn
 from src.server.services.oauth_signin import OAuthRefusal
 from tests.conftest import create_test_app
-from tests.unit.server.services.claude_code.fakes import Cache as _Cache, serving
+from tests.unit.server.services.claude_code.fakes import Cache as _Cache, chain, serving
 
 FLOW = "src.server.services.claude_code.flow"
 SAVED = "src.server.services.claude_code.saved"
@@ -484,13 +484,6 @@ async def test_removing_waits_for_a_save_in_progress(client):
 SENTINEL = "sk-ant-oat01-SENTINEL-0123456789"
 
 
-def _chain(exc):
-    """An exception and every one a traceback of it prints."""
-    while exc is not None:
-        yield exc
-        exc = exc.__cause__ or (None if exc.__suppress_context__ else exc.__context__)
-
-
 def _saved_paths():
     """Every way a token reaches the backend to be saved, each ending where it ends."""
 
@@ -537,7 +530,7 @@ async def test_a_saved_token_reaches_no_log_response_error_or_cache(caplog, path
     assert not any(SENTINEL in str(r.args) or SENTINEL in r.getMessage() for r in caplog.records)
     assert SENTINEL not in repr(logged)
     for exc in raised:
-        for link in _chain(exc):
+        for link in chain(exc):
             assert SENTINEL not in str(link) and SENTINEL not in repr(link)
             assert SENTINEL not in repr(getattr(link, "error", "")) and SENTINEL not in repr(getattr(link, "detail", ""))
     assert SENTINEL not in json.dumps([cache.values, cache.locks], default=str)

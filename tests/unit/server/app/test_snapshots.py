@@ -168,7 +168,7 @@ async def test_batch_snapshots_answer_each_requested_spelling(client):
     it once, in the display spelling, and ``requested`` names both, so a client
     keyed on either finds the row; the upstream fetch happens once."""
     rows = [{"symbol": "600519.SH", "price": 1290.88}, {"symbol": "AAPL", "price": 190.0}]
-    with _stub_quotes(rows) as cached, _no_daily_fallback():
+    with _stub_quotes(rows) as cached:
         resp = await client.get(
             "/api/v1/market-data/snapshots/stocks?symbols=600519.SH,AAPL,600519.SS"
         )
@@ -178,10 +178,6 @@ async def test_batch_snapshots_answer_each_requested_spelling(client):
         ("600519.SH", ["600519.SH", "600519.SS"]), ("AAPL", ["AAPL"]),
     ]
     assert _asked(cached) == ["600519.SH", "AAPL"]
-
-
-def _no_daily_fallback():
-    return patch(f"{_FALLBACK}.daily_fallback_snapshot", AsyncMock(return_value=None))
 
 
 def _venue(closed: bool):
