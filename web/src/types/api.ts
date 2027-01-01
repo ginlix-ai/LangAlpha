@@ -2,10 +2,10 @@
 
 import type { CommandFailureReason, CommandTool } from './commands';
 import type { ComputerAllowance, ComputerRunningCost } from './computers';
-import type { ArtifactCommentSendFields, ShareAudience } from './artifacts';
+import type { ShareAudience } from './artifacts';
 import type { SharedThreadInfo } from './sharedWorkspaces';
 import type { ThreadPostFile } from './bots';
-import type { PackCommandReport, PackRequestContext } from '@/packs/wire';
+import type { PackCommandReport } from '@/packs/wire';
 
 /** How fast a turn runs, and so what it costs: Flex waits for spare capacity
  *  and is cheaper, Fast jumps the queue and is dearer. */
@@ -314,11 +314,6 @@ export interface FileOperationArtifactPayload {
   error?: string;
 }
 
-export interface ReorderItem {
-  workspace_id: string;
-  position: number;
-}
-
 // --- Thread ---
 
 /** An agent that hands turns to a workspace's thread. `cli` is a computer's
@@ -590,12 +585,6 @@ export interface ThreadsResponse {
   offset: number;
 }
 
-export interface DeleteThreadResponse {
-  success: boolean;
-  thread_id: string;
-  message: string;
-}
-
 /**
  * The backend's public workflow-run status vocabulary — the `status` field of the
  * `/status` and dispatch-liveness responses. Single source of truth for the wire
@@ -634,8 +623,6 @@ export interface ThreadShareStatus {
 }
 
 // --- Share links (files and apps) ---
-
-export type ShareLinkKind = 'file' | 'app';
 
 interface ShareLinkBase {
   code: string;
@@ -696,35 +683,6 @@ export type * from './artifacts';
 
 // --- Workspace Files ---
 
-export interface WorkspaceFile {
-  name: string;
-  path: string;
-  type: 'file' | 'directory';
-  size?: number;
-  modified?: string;
-  [key: string]: unknown;
-}
-
-export interface ListFilesResponse {
-  workspace_id: string;
-  path: string;
-  files: WorkspaceFile[];
-}
-
-export interface ReadFileResponse {
-  workspace_id: string;
-  path: string;
-  content: string;
-  mime: string;
-  truncated: boolean;
-}
-
-export interface WriteFileResponse {
-  workspace_id: string;
-  path: string;
-  size: number;
-}
-
 export type UnsavedReason =
   | 'too_large'
   | 'path_too_long'
@@ -766,113 +724,6 @@ export interface BackupStatusResponse {
   files_backup?: boolean;
   /** As on the workspace row: a restore offer waiting on the user. */
   files_restore_offered_at?: string | null;
-}
-
-// --- Subagent ---
-
-export interface SubagentMessageResponse {
-  success: boolean;
-  tool_call_id: string;
-  display_id: string;
-  queue_position: number;
-}
-
-// --- Feedback ---
-
-export interface FeedbackPayload {
-  turn_index: number;
-  rating: number;
-  issue_categories?: string[] | null;
-  comment?: string | null;
-  consent_human_review?: boolean;
-}
-
-// --- OAuth ---
-
-export interface OAuthStatus {
-  connected: boolean;
-  account_id: string | null;
-  email: string | null;
-  plan_type: string | null;
-}
-
-export interface CodexDeviceInitResponse {
-  user_code: string;
-  verification_url: string;
-  interval: number;
-}
-
-export type CodexDevicePollResponse =
-  | { pending: true }
-  | { success: true; email: string; plan_type: string; account_id: string };
-
-// --- News ---
-
-export interface NewsArticle {
-  id: string;
-  title: string;
-  url: string;
-  source?: string;
-  published_at?: string;
-  tickers?: string[];
-  [key: string]: unknown;
-}
-
-export interface NewsResponse {
-  results: NewsArticle[];
-  count: number;
-  next_cursor: string | null;
-}
-
-// --- Earnings ---
-
-export interface EarningsEntry {
-  symbol: string;
-  date: string;
-  epsEstimated?: number;
-  revenueEstimated?: number;
-  [key: string]: unknown;
-}
-
-export interface EarningsCalendarResponse {
-  data: EarningsEntry[];
-  count: number;
-}
-
-// --- SSE Streaming ---
-
-export interface StreamFetchResult {
-  disconnected: boolean;
-}
-
-export type SSEEventCallback = (event: SSEEventData) => void;
-
-export interface SSEEventData {
-  event?: string;
-  agent?: string;
-  content?: string;
-  timestamp?: string | number;
-  metadata?: Record<string, unknown>;
-  _eventId?: number | string;
-  [key: string]: unknown;
-}
-
-// --- Chat Message Send Body ---
-
-/** The fields a pack adds (`PackRequestContext`) sit after `additional_context`. */
-export interface ChatMessageBody extends ArtifactCommentSendFields, PackRequestContext {
-  workspace_id: string;
-  messages: Array<{ role: string; content: string }>;
-  locale: string;
-  timezone: string;
-  additional_context?: unknown;
-  checkpoint_id?: string;
-  fork_from_turn?: number;
-  expected_latest_run_id?: string;
-  llm_model?: string;
-  reasoning_effort?: string;
-  speed?: Speed;
-  hitl_response?: HitlResponseBody;
 }
 
 export interface HandoffOverrides {

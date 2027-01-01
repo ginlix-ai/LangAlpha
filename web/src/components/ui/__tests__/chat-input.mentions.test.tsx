@@ -24,7 +24,6 @@ const api = vi.hoisted(() => ({
 
 vi.mock('@/pages/ChatAgent/utils/api', () => ({
   getSkills: vi.fn().mockResolvedValue([]),
-  getModelMetadata: vi.fn().mockResolvedValue({}),
   getWorkspaces: vi.fn().mockResolvedValue({ workspaces: [{ workspace_id: 'ws-2', name: 'Launch' }], total: 1 }),
   getWorkspaceThreads: vi.fn(async () => ({ threads: api.byWorkspace })),
   getRecentThreads: vi.fn(async () => ({ threads: api.recent })),

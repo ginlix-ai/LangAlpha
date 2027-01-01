@@ -25,13 +25,9 @@ export type {
   OrderAction,
   OrderAssetClass,
   OrderFailure,
-  OrderInstrument,
   OrderMoney,
-  OrderSide,
   OrderStatus,
   OrderSummary,
-  OrderTimeInForce,
-  OrderType,
 } from '@/types/orders';
 export { ORDER_ASSET_CLASSES, ORDER_STATUSES } from '@/types/orders';
 

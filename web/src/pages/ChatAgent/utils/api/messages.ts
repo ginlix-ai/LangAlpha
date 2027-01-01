@@ -249,9 +249,6 @@ export async function sendRetryStream(
   return await postSSEStream(`/api/v1/threads/${threadId}/retry`, body, { onEvent, onRunIdResolved, signal });
 }
 
-export { isNoOpCancellation } from '../cancelOutcome';
-export type { CancelNoOpState, CancelOutcome, HeldSteer } from '../cancelOutcome';
-
 /**
  * Hard-cancel the workflow for a thread (stops the main agent AND kills all
  * subagents immediately, flushing the checkpoint so the next message resumes
@@ -315,7 +312,7 @@ export async function getRunTimes(threadId: string, runId: string): Promise<Part
 /**
  * The report-back slice shared by {@link ReportBackStatusResponse} and
  * {@link WorkflowStatusResponse}. `pending_report_back` is TRI-STATE — decode it
- * with {@link decodeReportBackSignal}, never branch on the raw `boolean | null`.
+ * with `decodeReportBackSignal`, never branch on the raw `boolean | null`.
  */
 interface ThreadReportBackStatus {
   // true=pending, false=drained, null=the backend's own Redis read failed.
@@ -361,12 +358,6 @@ export interface ReportBackOwedThread {
   workspace_name: string;
   title: string | null;
 }
-
-// Decoding lives in a dependency-free module (usable where `./api` is mocked);
-// re-exported here for the API boundary.
-export { decodeReportBackSignal, shouldArmReportBack } from '../reportBackSignal';
-
-export type { ReportBackSignal } from '../reportBackSignal';
 
 /** Tokens a thread has used, as the server counts them. `cached_tokens`, the
  *  cache reads within `input_tokens`, is absent from a server before it. */

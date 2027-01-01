@@ -13,7 +13,6 @@ import { ChatInputRegistry, ContextBus } from '@/lib/contextBus';
 
 vi.mock('@/pages/ChatAgent/utils/api', () => ({
   getSkills: vi.fn().mockResolvedValue([]),
-  getModelMetadata: vi.fn().mockResolvedValue({}),
   getHomeWorkspace: vi.fn().mockResolvedValue({ workspace_id: 'home-1', name: 'Home', status: 'running', is_home: true }),
 }));
 

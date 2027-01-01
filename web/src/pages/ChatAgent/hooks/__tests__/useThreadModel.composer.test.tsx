@@ -34,7 +34,6 @@ const mocks = vi.hoisted(() => ({
 // A save the server accepts moves its row, so a read after it finds the save.
 vi.mock('@/pages/ChatAgent/utils/api', () => ({
   getSkills: vi.fn().mockResolvedValue([]),
-  getModelMetadata: vi.fn().mockResolvedValue({}),
   getThread: mocks.getThread,
   updateThread: (...args: unknown[]) => Promise.resolve(mocks.updateThread(...args)).then((saved: unknown) => {
     mocks.server = saved;

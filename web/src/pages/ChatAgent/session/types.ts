@@ -35,7 +35,6 @@ interface PendingInterrupt {
 }
 
 /** Loosely-typed SSE event — all event shapes merged. */
-// TODO: type properly — use discriminated union from src/types/sse.ts
 interface SSEEvent {
   event?: string;
   agent?: string;
@@ -136,6 +135,7 @@ interface SSEEvent {
  * stream end, and on stop.
  */
 export type ModelStatus =
+  // `attempt` counts the calls that have already failed.
   | { kind: 'retrying'; model: string; attempt: number; maxRetries: number }
   | { kind: 'fallback'; fromModel: string; toModel: string; paidBy?: string; provider?: string };
 

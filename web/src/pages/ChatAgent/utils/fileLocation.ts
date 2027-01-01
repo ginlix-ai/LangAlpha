@@ -201,11 +201,6 @@ function sourceLineAt(scan: (SourceLine | null)[], line: number): SourceLine | n
  * in the rendered block: link destinations and markup are dropped and the
  * longest remaining piece is kept, since inline formatting splits the rest.
  */
-export function markdownLineProbe(source: string, line: number): string | null {
-  const at = sourceLineAt(scanLines(source), line);
-  return at ? probeOf(at) : null;
-}
-
 function probeOf(at: SourceLine): string | null {
   if (at.inFence) {
     const code = at.text.trim().replace(/\s+/g, ' ');

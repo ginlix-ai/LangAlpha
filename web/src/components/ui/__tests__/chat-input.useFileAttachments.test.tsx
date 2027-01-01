@@ -34,7 +34,6 @@ vi.mock('@/pages/ChatAgent/utils/api/attachments', () => ({
 
 vi.mock('@/pages/ChatAgent/utils/api', () => ({
   getSkills: vi.fn().mockResolvedValue([]),
-  getModelMetadata: vi.fn().mockResolvedValue({}),
 }));
 
 vi.mock('@/hooks/usePreferences', () => ({

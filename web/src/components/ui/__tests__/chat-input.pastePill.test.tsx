@@ -12,7 +12,6 @@ import { isLargePaste, PASTE_PILL_MIN_CHARS } from '../chat-input.helpers';
 
 vi.mock('@/pages/ChatAgent/utils/api', () => ({
   getSkills: vi.fn().mockResolvedValue([]),
-  getModelMetadata: vi.fn().mockResolvedValue({}),
 }));
 
 vi.mock('@/hooks/usePreferences', () => ({

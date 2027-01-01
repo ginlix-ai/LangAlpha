@@ -21,11 +21,6 @@ export interface IndexData {
   previousClose?: number | null;
 }
 
-export interface IndicesResponse {
-  indices: IndexData[];
-  failedCount: number;
-}
-
 // --- Freshness ---
 
 /**
@@ -110,8 +105,6 @@ export interface SnapshotData {
 
 export interface SnapshotBatchResponse {
   snapshots?: SnapshotData[];
-  results?: SnapshotData[];
-  data?: SnapshotData[];
   count?: number;
 }
 
@@ -167,13 +160,6 @@ export interface ChartDataPoint {
   volume: number;
 }
 
-export interface FetchStockDataResult {
-  data: ChartDataPoint[];
-  error?: string;
-  fiftyTwoWeekHigh?: number;
-  fiftyTwoWeekLow?: number;
-}
-
 // --- Stock Quote ---
 
 export interface StockInfo {
@@ -215,18 +201,3 @@ export interface StockQuoteResult {
   realTimePrice: RealTimePrice | null;
   snapshot: SnapshotData | null;
 }
-
-// --- Market Status ---
-
-export interface MarketStatus {
-  market: string;
-  serverTime: string;
-  exchanges: Record<string, unknown>;
-  currencies: Record<string, unknown>;
-  [key: string]: unknown;
-}
-
-// --- WebSocket ---
-
-export type MarketType = 'stock' | 'index' | 'crypto' | 'forex';
-export type WSInterval = 'second' | 'minute';

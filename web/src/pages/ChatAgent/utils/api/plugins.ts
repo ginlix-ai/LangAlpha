@@ -194,13 +194,6 @@ export async function getPlugins(): Promise<PluginListResponse> {
   return data;
 }
 
-export async function getPlugin(name: string): Promise<PluginInfo> {
-  const { data } = await api.get<PluginInfo>(
-    `/api/v1/plugins/${encodeURIComponent(name)}`,
-  );
-  return data;
-}
-
 /** Values for the keys a plugin declares, which its servers are checked with
  *  before anything is installed. Sent only when there are any. */
 type PluginSecrets = Record<string, string> | null;

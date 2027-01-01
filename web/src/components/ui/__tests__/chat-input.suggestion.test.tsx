@@ -11,7 +11,6 @@ import ChatInput, { type ChatInputProps } from '../chat-input';
 
 vi.mock('@/pages/ChatAgent/utils/api', () => ({
   getSkills: vi.fn().mockResolvedValue([]),
-  getModelMetadata: vi.fn().mockResolvedValue({}),
 }));
 vi.mock('@/hooks/usePreferences', () => ({
   usePreferences: () => ({ data: undefined, isLoading: false }),

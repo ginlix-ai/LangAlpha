@@ -157,7 +157,7 @@ export class QuoteBatcher {
     try {
       const requestedAt = Date.now();
       const resp = await fetchSnapshotBatch(isIndex ? 'indexes' : 'stocks', keys);
-      const list = resp?.snapshots || resp?.results || resp?.data || [];
+      const list = resp?.snapshots || [];
       if (Array.isArray(list)) {
         for (const wire of list) {
           if (wire && wire.symbol != null) {

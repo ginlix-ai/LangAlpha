@@ -115,11 +115,6 @@ export type FileAudience = ShareAudience | 'team';
 /** A choice of who a file's link opens to, as its route takes it. */
 export type AudienceChoice = { audience: ShareAudience } | { audience: 'team'; team_id: string };
 
-/** `GET /workspaces/{id}/artifacts?path=`: null for a file never recorded. */
-export interface ArtifactLookup {
-  artifact: Artifact | null;
-}
-
 /** A thread a comment could go to. */
 export interface ArtifactThread {
   thread_id: string;
@@ -658,21 +653,6 @@ export interface ArtifactRecordEvent {
   latest_seq: number;
 }
 
-/** `/a/<code>` for the owner of a file link: the live file with comments. */
-export interface SharedArtifactOwnerMetadata {
-  kind: 'file';
-  access: 'owner';
-  artifact_id: string;
-  workspace_id: string;
-  name: string;
-  path: string;
-  shared: boolean;
-  latest_seq: number;
-  /** The owner's wsfiles grant prefix; frame `buildServeUrl(frame_base, path)` with `?inject=comments`. */
-  frame_base: string;
-  expires_in: number;
-}
-
 /** `/a/<code>` for anyone else: the latest version, read only. */
 export interface SharedArtifactVisitorMetadata {
   kind: 'file';
@@ -697,5 +677,3 @@ export interface SharedArtifactVisitorMetadata {
   /** The shared workspace the viewer is in and can open the file in. */
   workspace?: { id: string; path: string };
 }
-
-export type SharedArtifactMetadata = SharedArtifactOwnerMetadata | SharedArtifactVisitorMetadata;

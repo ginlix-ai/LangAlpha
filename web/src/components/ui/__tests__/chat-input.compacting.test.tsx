@@ -16,7 +16,6 @@ vi.mock('@/pages/ChatAgent/utils/api', () => ({
     { name: 'Comps Analysis', command: 'comps-analysis', description: 'Comparable company analysis' },
     { name: 'DCF Model', command: 'dcf-model', description: 'DCF valuation' },
   ]),
-  getModelMetadata: vi.fn().mockResolvedValue({}),
 }));
 
 vi.mock('@/hooks/usePreferences', () => ({

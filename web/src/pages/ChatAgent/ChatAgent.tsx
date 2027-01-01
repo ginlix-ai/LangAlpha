@@ -38,9 +38,6 @@ interface LocationState {
   workspaceStatus?: string | null;
   /** The thread is a group chat, known where it was opened and kept by a reload. */
   groupChat?: boolean;
-  initialMessage?: string;
-  fromThreadId?: string;
-  fromWorkspaceId?: string;
   [key: string]: unknown;
 }
 
