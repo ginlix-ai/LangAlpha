@@ -52,7 +52,7 @@ export function DiscoverCard({
   } else if (line && status?.needsUser) {
     trailing = (
       <span className="discover-card-attn" title={line.text}>
-        <StatusDot tone="attn" />
+        <StatusDot />
       </span>
     );
   } else if (plugin && !plugin.enabled) {

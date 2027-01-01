@@ -74,11 +74,6 @@ export function pressed(t: number, at: number | readonly number[] = [], ms = CLI
   return (typeof at === 'number' ? [at] : at).some((a) => during(t, a, a + ms));
 }
 
-/** Eased 0 to 1 progress through `[at, at + dur]` of the scene's script. */
-export function useTween(at: number, dur: number): number {
-  return ease(useSceneTime(), at, dur);
-}
-
 /**
  * Runs a scene's script of `length` ms, holds the last frame, fades, and
  * replays. Each replay remounts the scene, so CSS entrances run again too.

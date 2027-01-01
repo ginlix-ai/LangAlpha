@@ -365,10 +365,7 @@
 .surface-more > svg { flex-shrink: 0; margin-top: 2px; }
 .surface-more:hover { color: var(--color-text-primary); }
 
-.surface-dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0; }
-.surface-dot-attn { background: var(--color-warning); }
-.surface-dot-on { background: var(--color-profit); }
-.surface-dot-off { background: var(--color-text-quaternary); }
+.surface-dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0; background: var(--color-warning); }
 
 .surface-command {
   font-family: var(--font-mono);

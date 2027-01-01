@@ -53,7 +53,7 @@ export function SurfaceSection({
   return (
     <section className={cn('surface-section', className)}>
       <div className="surface-section-head">
-        {attention && <span className="surface-dot surface-dot-attn surface-section-dot" aria-hidden />}
+        {attention && <span className="surface-dot surface-section-dot" aria-hidden />}
         <h2 className="open-style:label-voice">{title}</h2>
         {typeof count === 'number' && <span className="surface-count">{count}</span>}
         {note && <span className="surface-note">{note}</span>}
@@ -196,7 +196,6 @@ export function SurfaceCell({
   trailing,
   menu,
   onOpen,
-  label,
 }: {
   /** The logo node, or nothing: a skill has no mark and starts on its name. */
   mark?: ReactNode;
@@ -212,8 +211,6 @@ export function SurfaceCell({
   /** A `CellMenu`; it shows on hover, on focus, and while open. */
   menu?: ReactNode;
   onOpen?: () => void;
-  /** Accessible name for the open button when `name` is not plain text. */
-  label?: string;
 }) {
   const { select, justAdded = false } = useContext(CellModeContext);
   const ref = useRef<HTMLDivElement>(null);
@@ -253,12 +250,11 @@ export function SurfaceCell({
               aria-checked={select.checked}
               className="surface-cell-open"
               onClick={select.onToggle}
-              aria-label={label}
             >
               <span className="surface-cell-name">{name}</span>
             </button>
           ) : onOpen ? (
-            <button type="button" className="surface-cell-open" onClick={onOpen} aria-label={label}>
+            <button type="button" className="surface-cell-open" onClick={onOpen}>
               <span className="surface-cell-name">{name}</span>
             </button>
           ) : (
@@ -405,9 +401,9 @@ export function CellMenu({ label, children }: { label: string; children: ReactNo
   );
 }
 
-/** A small status dot: rail entries, the summary line. */
-export function StatusDot({ tone }: { tone: 'attn' | 'on' | 'off' }) {
-  return <span className={cn('surface-dot', `surface-dot-${tone}`)} aria-hidden />;
+/** A small dot for what needs the user: rail entries, the summary line. */
+export function StatusDot() {
+  return <span className="surface-dot" aria-hidden />;
 }
 
 /** A `/command` chip; mono, quiet. */

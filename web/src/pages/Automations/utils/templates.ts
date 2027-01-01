@@ -76,9 +76,6 @@ export function templatesById(ids: TemplateId[], templates: readonly AutomationT
   return ids.flatMap((id) => templates.filter((tpl) => tpl.id === id));
 }
 
-/** `Templates.recurring` with the build's packs. */
-export const RECURRING_TEMPLATES: AutomationTemplate[] = BUILD_TEMPLATES.recurring;
-
 /** `timezone` is the user's own zone; a template that names a zone of its
  *  own keeps it. */
 export function applyTemplate(templateId: TemplateId, t: TFunction, timezone = INITIAL_FORM.timezone): FormState {

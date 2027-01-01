@@ -19,7 +19,7 @@ import {
   type SubagentsResponse,
   type SubagentView,
 } from '@/pages/ChatAgent/utils/api';
-import { formatBytes, formatList, relativeTime } from '@/lib/format';
+import { byteLength, formatBytes, formatList, relativeTime } from '@/lib/format';
 import {
   DetailAsideBlock,
   DetailCallout,
@@ -27,6 +27,7 @@ import {
   DetailHeader,
   DetailPage,
 } from '../DetailPage';
+import { capitalizeFirst } from '../../utils/sentence';
 import { MetaLine, OnOffControl, PageButton } from '../pluginsPage/parts';
 import { SkillDocument } from '../pluginsPage/SkillDocument';
 import {
@@ -42,8 +43,6 @@ import {
 import {
   audienceFacts,
   baseBannerText,
-  byteLength,
-  capitalize,
   fieldsPhrase,
   isCustom,
   isOrphan,
@@ -219,7 +218,7 @@ function useProvenance(view: SubagentView): ReactNode {
   const when = relativeTime(view.updated_at, locale, now);
   if (!view.updated_by || !when) return null;
   const fields = view.edited ? fieldsPhrase(t, view.user_fields, locale, formatList) : null;
-  const named = fields ? capitalize(fields, locale) : null;
+  const named = fields ? capitalizeFirst(fields) : null;
   if (view.updated_by === 'agent' && view.updated_thread_id) {
     return (
       <span>
@@ -277,7 +276,7 @@ function InfoBlock({ view }: { view: SubagentView }) {
             ],
             [t('plugins:subagents.file'), view.file ? <span key="file" className="sa-file">{view.file}</span> : null],
             [t('plugins:detail.updated'), updated],
-            [t('plugins:subagents.changed'), changed ? capitalize(changed, locale) : null],
+            [t('plugins:subagents.changed'), changed ? capitalizeFirst(changed) : null],
           ]}
         />
       </div>

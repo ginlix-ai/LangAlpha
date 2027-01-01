@@ -147,8 +147,6 @@ export default function SharedChatView({ shareToken, access = shareToken, metada
     // duration. This view replays the public stream itself rather than
     // going through `replayHistory`, so it has to do this pass on its own.
     const runTimesByPair = new Map<number, ReplayedTimes>();
-    let _currentActivePairIndex: number | null = null;
-    let _currentActivePairState: PairState | undefined = undefined;
 
     // Persistent refs that survive across event callbacks (matching useChatMessages shape)
     const sharedRefs = {
@@ -168,11 +166,6 @@ export default function SharedChatView({ shareToken, access = shareToken, metada
           const contentType = event.content_type as string | undefined;
           const hasRole = event.role !== undefined;
           const hasPairIndex = event.turn_index !== undefined;
-
-          if (hasPairIndex) {
-            _currentActivePairIndex = event.turn_index as number;
-            _currentActivePairState = pairStateByPair.get(event.turn_index as number);
-          }
 
           if (eventType === 'replay_done') {
             setMessages(prev => stampReplayedTimes(prev, assistantMessagesByPair, runTimesByPair));
@@ -364,15 +357,6 @@ export default function SharedChatView({ shareToken, access = shareToken, metada
   const permissions = (metadata.permissions || {}) as Record<string, unknown>;
   const canBrowseFiles = permissions.allow_files === true;
   const canDownload = permissions.allow_download === true;
-
-  // The route keeps this view mounted from one share to the next, and the panel
-  // and its listing belong to the share they were opened on.
-  useEffect(() => {
-    setFiles([]);
-    setFilesTruncated(false);
-    setShowFilePanel(false);
-    setFilePanelTarget(null);
-  }, [shareToken]);
 
   // The listing loads whenever the panel is showing on a share that permits
   // browsing, whichever entry opened it. A chart card opens the panel too, and

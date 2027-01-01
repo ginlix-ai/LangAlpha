@@ -6,11 +6,8 @@ import { parseDetail, withDetail, type DetailKind, type DetailRef } from '../uti
  * The `?detail=` overlay for one tab: read the param, resolve it against that
  * tab's rows, and open/close it without touching the rest of the query string.
  *
- * All three tabs had their own copy, and the interesting half — "a deep link
- * to a row that no longer exists must not park a dead param in the URL" —
- * depends on knowing when the list behind it has *finished answering*. Three
- * copies meant three chances to get that wait wrong; here it is one decision,
- * with `settled` as the single thing each tab still has to supply.
+ * A deep link to a row that no longer exists must not park a dead param in the
+ * URL, but only a list that has finished answering (`settled`) can say so.
  */
 
 export interface DetailParam<T> {

@@ -1288,9 +1288,9 @@ async function onboardingTables() {
         onboardingProbe.desktop = desktop;
         const { registry: fresh } = await onboardingSources();
         deployed[`platform=${platform} desktop=${desktop}`] = {
-          intros: introsOf(fresh.DEPLOYED_INTROS),
-          tasksWithThisMac: fresh.DEPLOYED_TASKS.map((task) => task.id),
-          tasksWithoutThisMac: fresh.DEPLOYED_TASKS.filter((task) => task.offeredOn !== 'thisMac').map((task) => task.id),
+          intros: introsOf(fresh.deployedIntrosFor()),
+          tasksWithThisMac: fresh.deployedTasksFor().map((task) => task.id),
+          tasksWithoutThisMac: fresh.deployedTasksFor().filter((task) => task.offeredOn !== 'thisMac').map((task) => task.id),
         };
       }
     }

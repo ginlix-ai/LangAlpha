@@ -19,10 +19,6 @@ import { apiErrorDetail } from '@/api/errors';
 import { suggestBackgroundModel } from './suggestBackgroundModel';
 import { useModelSlotCopy } from '@/components/model/useModelSlotCopy';
 
-// ---------------------------------------------------------------------------
-// DefaultsStep — Step 5: Set default primary + Background models
-// ---------------------------------------------------------------------------
-
 /**
  * Setup sits outside the onboarding provider, so after a reload this step can
  * mount before the preferences have arrived. The slots are seeded once, from
@@ -45,10 +41,6 @@ function DefaultsForm({ prefsLoaded, prefsFailed }: { prefsLoaded: boolean; pref
   const { t } = useTranslation();
   const copy = useModelSlotCopy();
   const headingId = useId();
-
-  // ---------------------------------------------------------------------------
-  // Selection state — seed from existing preferences if available
-  // ---------------------------------------------------------------------------
 
   const modelPref = modelPrefs(preferences);
 
@@ -93,10 +85,6 @@ function DefaultsForm({ prefsLoaded, prefsFailed }: { prefsLoaded: boolean; pref
 
   const canContinue = prefsLoaded && Boolean(primaryModel && backgroundModel);
 
-  // ---------------------------------------------------------------------------
-  // Handlers
-  // ---------------------------------------------------------------------------
-
   const handleBack = useCallback(() => {
     navigate('/setup/models');
   }, [navigate]);
@@ -138,10 +126,6 @@ function DefaultsForm({ prefsLoaded, prefsFailed }: { prefsLoaded: boolean; pref
       setSaving(false);
     }
   }, [canContinue, primaryModel, backgroundModel, advancedModels, updatePreferences, navigate, t]);
-
-  // ---------------------------------------------------------------------------
-  // Render
-  // ---------------------------------------------------------------------------
 
   if (isLoading) {
     return (

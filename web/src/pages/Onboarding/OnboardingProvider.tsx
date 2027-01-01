@@ -445,34 +445,23 @@ export function OnboardingProvider({ children }: { children: ReactNode }) {
     showWhatsNew: () => setPhase('whatsNew'),
   });
 
-  const value = useMemo<OnboardingContextValue>(
-    () => ({
-      phase,
-      unseen,
-      activeIntro,
-      dismissPageIntro,
-      abandonPageIntro,
-      gettingStarted,
-      acknowledgeWhatsNew,
-      replayGuides,
-      resetOnboarding,
-      skipWelcome: markWelcomeSkipped,
-      chatAppsPrompt,
-    }),
-    [
-      phase,
-      unseen,
-      activeIntro,
-      dismissPageIntro,
-      abandonPageIntro,
-      gettingStarted,
-      acknowledgeWhatsNew,
-      replayGuides,
-      resetOnboarding,
-      markWelcomeSkipped,
-      chatAppsPrompt,
-    ]
+  return (
+    <OnboardingContext
+      value={{
+        phase,
+        unseen,
+        activeIntro,
+        dismissPageIntro,
+        abandonPageIntro,
+        gettingStarted,
+        acknowledgeWhatsNew,
+        replayGuides,
+        resetOnboarding,
+        skipWelcome: markWelcomeSkipped,
+        chatAppsPrompt,
+      }}
+    >
+      {children}
+    </OnboardingContext>
   );
-
-  return <OnboardingContext value={value}>{children}</OnboardingContext>;
 }

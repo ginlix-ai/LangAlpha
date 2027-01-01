@@ -236,8 +236,6 @@ export function ModelsPanel() {
       </SettingsGroup>
 
       <SettingsGroup title={t(SETTINGS.defaultModels.labelKey)} action={<SaveStatus status={shownStatus} />}>
-        {/* Default + Background model selectors. Routing lives in its own group
-            below in Advanced, so the component's own drawer stays closed. */}
         <SettingsCardBody id={SETTINGS.defaultModels.anchor}>
           <ModelTierConfig
             models={visibleModels}

@@ -21,10 +21,6 @@ import { QUIET_LINK, connectedProviders, useProviderPick, type LocationState, ty
 import { useAccount } from '@/hooks/useAccount';
 import { allows, RULE } from '@/lib/accountRules';
 
-// ---------------------------------------------------------------------------
-// ProviderStep — Step 2: the provider, as Settings lists them
-// ---------------------------------------------------------------------------
-
 export default function ProviderStep() {
   const navigate = useNavigate();
   const location = useLocation();

@@ -93,11 +93,11 @@ describe('useOnboardingPrefsWriter', () => {
     const { result } = renderHookWithProviders(() => useOnboardingPrefsWriter(), {
       queryClient: makeClient({ other_preference: {} }),
     });
-    const next = { ...emptyOnboardingPrefs(), firstRunAt: 7, lastSeenReleaseVersion: '2026.5' };
+    const next = { ...emptyOnboardingPrefs(), pageIntrosSeen: { chat: 7 } };
     act(() => {
       result.current.writeOnboardingPrefs(next, { fallbackOther: null });
     });
-    expect(readMirror(USER)).toEqual({ pageIntrosSeen: {}, lastSeenReleaseVersion: '2026.5', firstRunAt: 7 });
+    expect(readMirror(USER)).toEqual({ pageIntrosSeen: { chat: 7 } });
   });
 
   it('functional updater builds on the cached onboarding state', () => {

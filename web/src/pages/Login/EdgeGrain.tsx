@@ -42,9 +42,6 @@ function EdgeGrain({ centered = false }: { centered?: boolean }) {
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
-    // Grain is stochastic noise — rendering it at device resolution doubles
-    // the backing-store memory for no visible gain. Always bake at 1x.
-    const dpr = 1;
 
     let width = 1;
     let height = 1;
@@ -146,9 +143,10 @@ function EdgeGrain({ centered = false }: { centered?: boolean }) {
 
       width = nextW;
       height = nextH;
-      canvas.width = width * dpr;
-      canvas.height = height * dpr;
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      // Grain is stochastic noise: rendering it at device resolution doubles
+      // the backing-store memory for no visible gain. Always bake at 1x.
+      canvas.width = width;
+      canvas.height = height;
 
       // Re-read here so a theme flip repaints the whole field in the new palette.
       inkRgb = pal.ink;
@@ -176,11 +174,10 @@ function EdgeGrain({ centered = false }: { centered?: boolean }) {
       let g = ctx;
       if (!centered) {
         base = base ?? document.createElement('canvas');
-        base.width = width * dpr;
-        base.height = height * dpr;
+        base.width = width;
+        base.height = height;
         const bctx = base.getContext('2d');
         if (!bctx) return;
-        bctx.setTransform(dpr, 0, 0, dpr, 0, 0);
         g = bctx;
       }
       g.clearRect(0, 0, width, height);

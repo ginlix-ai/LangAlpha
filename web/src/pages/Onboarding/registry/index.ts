@@ -21,9 +21,6 @@ export const deployedTasksFor = perOffered((offered): GettingStartedTaskDef[] =>
     (t.offeredOn !== 'thisMac' || isDesktopShell())
 ));
 
-/** `deployedTasksFor` with the build's packs. */
-export const DEPLOYED_TASKS: GettingStartedTaskDef[] = deployedTasksFor();
-
 /** Intros as this deployment shows them: platform-only steps drop off a
  *  self-hosted build. A first step cannot be platform-only, so none empties. */
 export const deployedIntrosFor = perOffered((offered): PageIntroDef[] => introsFor(offered).map(
@@ -32,6 +29,3 @@ export const deployedIntrosFor = perOffered((offered): PageIntroDef[] => introsF
     steps: [first, ...rest.filter((s) => !s.platformOnly || isPlatformMode)],
   })
 ));
-
-/** `deployedIntrosFor` with the build's packs. */
-export const DEPLOYED_INTROS: PageIntroDef[] = deployedIntrosFor();

@@ -24,13 +24,7 @@ function mirrorKey(userId: string): string {
   return `${MIRROR_KEY_PREFIX}:${userId}`;
 }
 
-// Only pageIntrosSeen is read today; the two others are mirrored for a future
-// anti-flash gate on What's-New. Don't treat them as load-bearing.
-const mirrorSchema = z.pick(OnboardingPrefsSchema, {
-  pageIntrosSeen: true,
-  lastSeenReleaseVersion: true,
-  firstRunAt: true,
-});
+const mirrorSchema = z.pick(OnboardingPrefsSchema, { pageIntrosSeen: true });
 export type OnboardingMirror = z.infer<typeof mirrorSchema>;
 
 export function readMirror(userId: string | null | undefined): OnboardingMirror | null {
@@ -40,11 +34,7 @@ export function readMirror(userId: string | null | undefined): OnboardingMirror 
 
 export function writeMirror(userId: string | null | undefined, prefs: OnboardingPrefs): void {
   if (!userId) return;
-  const mirror: OnboardingMirror = {
-    pageIntrosSeen: prefs.pageIntrosSeen,
-    lastSeenReleaseVersion: prefs.lastSeenReleaseVersion,
-    firstRunAt: prefs.firstRunAt,
-  };
+  const mirror: OnboardingMirror = { pageIntrosSeen: prefs.pageIntrosSeen };
   safeLocalStorage.setItem(mirrorKey(userId), JSON.stringify(mirror));
 }
 

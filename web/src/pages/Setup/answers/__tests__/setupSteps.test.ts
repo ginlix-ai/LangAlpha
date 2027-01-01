@@ -2,7 +2,6 @@
 import { describe, expect, it } from 'vitest';
 import {
   followingSetupStep,
-  nextSetupPath,
   nextSetupStep,
   previousSetupStep,
   readAnswers,
@@ -68,7 +67,6 @@ describe('nextSetupStep', () => {
 
   it('is done once the default step was finished', () => {
     expect(nextSetupStep(facts({ answers: { models: 'claude_code', runsOn: 'cloud' }, lastStep: 'default' }))).toBe('done');
-    expect(nextSetupPath('model')).toBe('/setup/model');
   });
 });
 
@@ -95,7 +93,6 @@ describe("the server's own step", () => {
     expect(nextSetupStep(facts({ answers, server: 'owed' }))).toBe('server');
     expect(nextSetupStep(facts({ answers, server: 'done' }))).toBe('default');
     expect(nextSetupStep(facts({ answers, server: 'owed', lastStep: 'default' }))).toBe('done');
-    expect(nextSetupPath('server')).toBe('/setup/server');
   });
 
   it("writes nothing to the account's record, which keeps only the account's steps", () => {

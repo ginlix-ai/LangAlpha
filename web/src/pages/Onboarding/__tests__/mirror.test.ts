@@ -13,7 +13,7 @@ describe('onboarding mirror', () => {
     expect(readMirror(USER)).toBeNull();
   });
 
-  it('round-trips pageIntrosSeen, lastSeen, and firstRunAt', () => {
+  it('keeps the intros seen, and nothing else of the prefs', () => {
     const prefs: OnboardingPrefs = {
       ...emptyOnboardingPrefs(),
       pageIntrosSeen: { chat: 555, dashboard: 600 },
@@ -21,11 +21,7 @@ describe('onboarding mirror', () => {
       firstRunAt: 123,
     };
     writeMirror(USER, prefs);
-    expect(readMirror(USER)).toEqual({
-      pageIntrosSeen: { chat: 555, dashboard: 600 },
-      lastSeenReleaseVersion: '2026.5',
-      firstRunAt: 123,
-    });
+    expect(readMirror(USER)).toEqual({ pageIntrosSeen: { chat: 555, dashboard: 600 } });
   });
 
   it('is scoped per user — another user reads nothing, and a falsy id is a safe no-op', () => {
@@ -63,15 +59,9 @@ describe('onboarding mirror', () => {
       KEY,
       JSON.stringify({
         pageIntrosSeen: { chat: '5', dashboard: 7 }, // string entry dropped
-        lastSeenReleaseVersion: 7,
-        firstRunAt: true,
       })
     );
-    expect(readMirror(USER)).toEqual({
-      pageIntrosSeen: { dashboard: 7 },
-      lastSeenReleaseVersion: null,
-      firstRunAt: null,
-    });
+    expect(readMirror(USER)).toEqual({ pageIntrosSeen: { dashboard: 7 } });
   });
 
   it('treats a pre-rewrite mirror (old shape) as nothing seen', () => {
@@ -79,10 +69,6 @@ describe('onboarding mirror', () => {
       KEY,
       JSON.stringify({ welcomeSeenAt: 5, lastSeenReleaseVersion: '2026.4', firstRunAt: 1 })
     );
-    expect(readMirror(USER)).toEqual({
-      pageIntrosSeen: {},
-      lastSeenReleaseVersion: '2026.4',
-      firstRunAt: 1,
-    });
+    expect(readMirror(USER)).toEqual({ pageIntrosSeen: {} });
   });
 });

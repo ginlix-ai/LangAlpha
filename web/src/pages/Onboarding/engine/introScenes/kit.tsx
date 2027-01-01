@@ -25,27 +25,14 @@ export function useSvgId(): string {
 }
 
 /** A move's colour, as the app tints market figures: profit for a change at
-    or above zero (or `true`), loss below it; `soft` is the matching wash a
-    pill sits on. */
-export function signColor(change: number | boolean, soft = false): string {
-  const up = typeof change === 'boolean' ? change : change >= 0;
-  if (soft) return up ? 'var(--color-profit-soft)' : 'var(--color-loss-soft)';
-  return up ? 'var(--color-profit)' : 'var(--color-loss)';
+    or above zero, loss below it. */
+export function signColor(change: number): string {
+  return change >= 0 ? 'var(--color-profit)' : 'var(--color-loss)';
 }
 
 /** The transform of a button pressed at `at`, while the press holds. */
 export function pressAt(t: number, at: number): string | undefined {
   return pressed(t, at) ? 'scale(0.92)' : undefined;
-}
-
-/** Grey skeleton bar standing in for text. */
-function Ln({ w, h = 3, c }: { w: string; h?: number; c?: string }) {
-  return (
-    <span
-      className="block rounded-full"
-      style={{ width: w, height: h, background: c ?? 'var(--iv-line)' }}
-    />
-  );
 }
 
 /** A small label chip, as the app draws tags: a solid chip, colored text. */
@@ -66,32 +53,20 @@ export function Tag({
   );
 }
 
-/** A card on the page; `active` = in use (held, say). */
+/** A card on the page. */
 export function Region({
-  active = false,
-  dashed = false,
   delay,
   className,
-  style,
   children,
 }: {
-  active?: boolean;
-  dashed?: boolean;
   delay?: number;
   className?: string;
-  style?: CSSProperties;
   children?: ReactNode;
 }) {
   return (
     <div
-      className={cn(
-        'intro-region',
-        active && 'intro-region--active',
-        dashed && 'intro-region--dashed',
-        delay != null && 'intro-rv',
-        className
-      )}
-      style={{ ...(delay != null ? rv(delay) : null), ...style }}
+      className={cn('intro-region', delay != null && 'intro-rv', className)}
+      style={delay != null ? rv(delay) : undefined}
     >
       {children}
     </div>
@@ -164,8 +139,9 @@ export function InputDock({
       </div>
       <div className="flex items-center gap-1.5">
         <Plus className="h-2.5 w-2.5 shrink-0" style={{ color: 'var(--color-icon-muted)' }} />
+        {/* A grey skeleton bar where the model's name goes. */}
         <span className="ml-auto">
-          <Ln w="30px" h={3} c="var(--iv-line-2)" />
+          <span className="block rounded-full" style={{ width: 30, height: 3, background: 'var(--iv-line-2)' }} />
         </span>
         <Mic className="h-2.5 w-2.5 shrink-0" style={{ color: 'var(--color-icon-muted)' }} />
         <span

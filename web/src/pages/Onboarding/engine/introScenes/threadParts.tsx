@@ -1,5 +1,4 @@
 import type { ComponentProps, ReactNode } from 'react';
-import type { LucideIcon } from 'lucide-react';
 import { useAgentNames } from '../introAgents';
 import { VIEW } from './camera';
 import { useSceneTime } from './clock';
@@ -14,11 +13,6 @@ import { HEADER_H, ThreadHeader, Transcript } from './transcriptParts';
 
 /** The file panel's width in the 400px scene; the chat column takes the rest. */
 export const PANEL_W = 212;
-
-/** A glyph in the chrome of a tab's own body (the Memory tab). */
-export function ChromeIcon({ icon: Icon }: { icon: LucideIcon }) {
-  return <Icon className="h-2 w-2 shrink-0" style={{ color: 'var(--color-text-tertiary)' }} />;
-}
 
 /**
  * The thread page alone, drawn at the view's size (`VIEW`) for a scene's

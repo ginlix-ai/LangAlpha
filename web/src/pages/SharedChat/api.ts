@@ -142,11 +142,6 @@ function sharedFileError(status: number, message: string, data?: unknown): Error
   return Object.assign(new Error(message), { response: { status, data } });
 }
 
-/**
- * What a code resolves to. A 404 is the one uniform answer for an unknown
- * code, a private link asked for by anyone but its owner, and a link whose
- * sharing was stopped; the page reads it off `response.status`.
- */
 async function errorBody(res: Response): Promise<unknown> {
   try {
     return await res.json();
@@ -155,6 +150,11 @@ async function errorBody(res: Response): Promise<unknown> {
   }
 }
 
+/**
+ * What a code resolves to. A 404 is the one uniform answer for an unknown
+ * code, a private link asked for by anyone but its owner, and a link whose
+ * sharing was stopped; the page reads it off `response.status`.
+ */
 export async function getSharedMetadata(
   code: string,
   { asVisitor = false, path = null }: { asVisitor?: boolean; path?: string | null } = {},

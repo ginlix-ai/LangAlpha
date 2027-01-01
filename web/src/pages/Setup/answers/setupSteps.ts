@@ -43,17 +43,13 @@ export interface SetupFacts {
   lastStep: SetupStep | null;
 }
 
+/** Each step's page, where a resume goes. Once setup is done it goes to `AFTER_SETUP_PATH` (afterSetup.ts). */
 export const SETUP_STEP_PATHS: Readonly<Record<SetupStep, string>> = {
   server: '/setup/server',
   computer: '/setup/computer',
   model: '/setup/model',
   default: '/setup/default',
 };
-
-/** The page a resume goes to: the step's own. Once setup is done it goes to `AFTER_SETUP_PATH` (afterSetup.ts). */
-export function nextSetupPath(next: SetupStep): string {
-  return SETUP_STEP_PATHS[next];
-}
 
 // The last step also marks completion on records without a timestamp.
 export function setupFinished(progress: OnboardingProgress | null): boolean {

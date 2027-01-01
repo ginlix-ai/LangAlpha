@@ -10,8 +10,8 @@ import { isPluginSuppressed, type PluginProvenancedRow } from '../utils/provenan
  *
  * Both existed once per surface and had already drifted — the same badge was a
  * `TagBadge` on the rows, a bare span in the detail overlays, and a hand-copied
- * set of TagBadge's styles in the vault cards. Holding them here makes the two
- * shapes a choice (`variant`) rather than a coincidence.
+ * set of TagBadge's styles in the vault cards. Holding them here makes a
+ * badge's shape a choice (`variant`, where it has two) rather than a coincidence.
  *
  * They take different things on purpose. Origin is answered by one field, so
  * that badge takes the plugin name and renders whenever there is one.
@@ -23,7 +23,7 @@ import { isPluginSuppressed, type PluginProvenancedRow } from '../utils/provenan
  */
 
 /**
- * Where the badge sits. `chip` is a badge on a row's name line; `prose` is
+ * Where the suppressed badge sits. `chip` is a badge on a row's name line; `prose` is
  * quiet metadata on a status line or in a detail header, where a badge would
  * out-shout the state that actually needs attention.
  */
@@ -34,20 +34,16 @@ export function PluginOriginBadge({
   /** The owning plugin. Falsy renders nothing, so call sites that only have a
    *  nullable field don't each need their own guard. */
   plugin,
-  variant = 'chip',
   bracket,
 }: {
   plugin: string | null | undefined;
-  variant?: PluginBadgeVariant;
   /** Terminal's brackets around the chip, for a host that sets it as a tag. */
   bracket?: ComponentProps<typeof TagBadge>['bracket'];
 }) {
   const { t } = useTranslation();
   if (!plugin) return null;
-  const label = t('plugins:component.fromPlugin', { plugin });
-  if (variant === 'prose') return <MetaText>{label}</MetaText>;
   return (
-    <TagBadge soft title={label} bracket={bracket}>
+    <TagBadge soft title={t('plugins:component.fromPlugin', { plugin })} bracket={bracket}>
       {plugin}
     </TagBadge>
   );

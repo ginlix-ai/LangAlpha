@@ -13,7 +13,7 @@ import { CLOSE, Camera, REST, type Shot, shot } from './camera';
 import { PAST, useSceneTime } from './clock';
 import { Appear, UserBubble, pointerScript } from './kit';
 import { PanelTab } from './panelParts';
-import { ChromeIcon, ThreadPage } from './threadParts';
+import { ThreadPage } from './threadParts';
 import { Reply, Timeline, ToolRow } from './transcriptParts';
 import type { IntroScene } from './types';
 
@@ -168,7 +168,7 @@ function MemoryList() {
             </span>
           ))}
         </span>
-        <ChromeIcon icon={RefreshCw} />
+        <RefreshCw className="h-2 w-2 shrink-0" style={{ color: 'var(--color-text-tertiary)' }} />
       </div>
       <span
         className="px-1.5 pb-0.5 pt-1.5 text-[6px] leading-none"
