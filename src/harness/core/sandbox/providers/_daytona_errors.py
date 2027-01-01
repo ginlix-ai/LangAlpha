@@ -48,13 +48,11 @@ def _walk_chain_attrs(exc: Exception, attrs: tuple[str, ...]) -> Any | None:
             if attr in ("status", "status_code"):
                 if isinstance(value, int):
                     return value
-            elif attr == "code":
+            else:
                 # ``code`` is a common name; an integer on an outer wrapper
                 # (HTTPError, SystemExit) must not hide the SDK's string.
                 if isinstance(value, str) and value:
                     return value
-            elif value:
-                return value
     return None
 
 

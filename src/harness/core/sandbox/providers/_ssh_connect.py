@@ -673,8 +673,6 @@ def _pinned_host_key_algs(
 
 
 def _retryable_connect(exc: BaseException) -> bool:
-    if isinstance(exc, (asyncssh.PermissionDenied, asyncssh.HostKeyNotVerifiable)):
-        return False
     return isinstance(exc, (ConnectionResetError, asyncssh.ConnectionLost))
 
 
