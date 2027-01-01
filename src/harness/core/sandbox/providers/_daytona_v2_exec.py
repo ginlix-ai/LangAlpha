@@ -11,7 +11,6 @@ import uuid
 from collections.abc import AsyncIterator
 from typing import TYPE_CHECKING, Any
 
-import structlog
 from daytona.v2.errors import ConnectionError as DaytonaConnectionError
 
 from harness.core.sandbox.providers._output_cap import CappedOutput, truncation_notice
@@ -21,7 +20,6 @@ from harness.core.sandbox.runtime import OUTPUT_CAP, ExecResult, StreamProcess
 if TYPE_CHECKING:
     from harness.core.sandbox.providers.daytona_v2_runtime import DaytonaV2Runtime
 
-logger = structlog.get_logger(__name__)
 
 # Every command and file operation runs as root, as on every hosted kind: HOME
 # is /root, and packages install into the system Python.
@@ -53,9 +51,6 @@ _RUN_SH = (
     'else rm -f "$2"; fi; exit "${{s[0]}}"'
 ).format(blocks=_INLINE_BLOCKS, inline=_INLINE_BYTES, mark=_IN_FILE, cut=_CUT)
 
-# How often, at most, an open stream restarts the idle countdown, which a
-# process nobody is asking about does not hold.
-_KEEP_ALIVE_S = 60
 # How often a stream whose connection dropped is followed again from where it
 # was before it is given up, and how long it waits between.
 _RECONNECTS = 5
@@ -149,13 +144,14 @@ class DaytonaV2Stream(FedStream):
         self, runtime: DaytonaV2Runtime, pid_file: str, handle: Any, *, keep_awake: bool
     ) -> None:
         super().__init__(runtime, pid_file)
-        self._v2_runtime = runtime
         self._handle = handle
         decoder = codecs.getincrementaldecoder("utf-8")
         self._decoders = {"stdout": decoder("replace"), "stderr": decoder("replace")}
         self._spawn(self._follow())
         if keep_awake:
-            self._spawn(self._keep_up())
+            self._spawn(
+                self._keep_up("Daytona", lambda: runtime.idle_window_s, runtime.note_activity)
+            )
 
     async def _events(self) -> AsyncIterator[Any]:
         """The log's events, across dropped connections."""
@@ -199,24 +195,6 @@ class DaytonaV2Stream(FedStream):
         channel = "stderr" if channel == "stderr" else "stdout"
         text = self._decoders[channel].decode(data, final)
         (self._err if channel == "stderr" else self._out)(text.encode())
-
-    async def _keep_up(self) -> None:
-        period = min(_KEEP_ALIVE_S, self._v2_runtime.idle_window_s / 4)
-        while True:
-            try:
-                async with asyncio.timeout(period):
-                    await self._ended.wait()
-                return
-            except TimeoutError:
-                pass
-            try:
-                await self._v2_runtime.note_activity()
-            except Exception as exc:  # noqa: BLE001 - the next tick tries again
-                logger.warning(
-                    "Could not keep Daytona sandbox up for its stream",
-                    sandbox_id=self._runtime.id,
-                    error=str(exc) or type(exc).__name__,
-                )
 
     async def _send(self, data: bytes) -> None:
         await self._handle.write_stdin(data)

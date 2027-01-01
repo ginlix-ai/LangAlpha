@@ -21,7 +21,7 @@ import asyncio
 import contextlib
 import json
 import re
-from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any, NamedTuple
 
@@ -311,6 +311,22 @@ class SSHProbe:
         )
 
 
+@contextlib.contextmanager
+def _checking(host: str) -> Iterator[None]:
+    """A machine lost while it is being checked, as the error its owner reads."""
+    try:
+        yield
+    except TimeoutError:
+        raise SSHConnectError(
+            "timeout", f"{host} stopped answering while it was being checked."
+        ) from None
+    except TRANSPORT_ERRORS as e:
+        raise SSHConnectError(
+            "unreachable",
+            f"{host} closed the connection while it was being checked.",
+        ) from e
+
+
 async def probe_ssh_target(
     *,
     host: str,
@@ -368,7 +384,7 @@ async def probe_ssh_target(
         tunnel=tunnel or None,
     )
     async with _one_off(target, private_key) as link:
-        try:
+        with _checking(host):
             line, fingerprint = host_key_line(link.conn)
             facts = await _probe_facts(link, connect_timeout)
             sftp_ok = await _sftp_works(link.conn, connect_timeout)
@@ -406,15 +422,6 @@ async def probe_ssh_target(
                 )
                 if error is not None:
                     raise error
-        except TimeoutError:
-            raise SSHConnectError(
-                "timeout", f"{host} stopped answering while it was being checked."
-            ) from None
-        except TRANSPORT_ERRORS as e:
-            raise SSHConnectError(
-                "unreachable",
-                f"{host} closed the connection while it was being checked.",
-            ) from e
     return result
 
 
@@ -474,7 +481,7 @@ async def take_over_root(
         tunnel=tunnel or None,
     )
     async with _one_off(target, private_key) as link:
-        try:
+        with _checking(host):
             found = await link.run(
                 'cd -P -- "$HOME" 2>/dev/null && env pwd -P || printf "%s\\n" "$HOME"',
                 timeout=connect_timeout,
@@ -522,15 +529,6 @@ async def take_over_root(
                 )
                 if error is not None:
                     raise error
-        except TimeoutError:
-            raise SSHConnectError(
-                "timeout", f"{host} stopped answering while it was being checked."
-            ) from None
-        except TRANSPORT_ERRORS as e:
-            raise SSHConnectError(
-                "unreachable",
-                f"{host} closed the connection while it was being checked.",
-            ) from e
 
 
 class RootCheck(NamedTuple):
