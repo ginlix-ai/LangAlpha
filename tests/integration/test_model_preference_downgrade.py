@@ -20,6 +20,7 @@ import pytest_asyncio
 
 from tests.integration.test_117_legacy_annotations_to_layers_migration import (
     _alembic,
+    _recreate,
     _uri,
 )
 
@@ -65,15 +66,9 @@ async def _rows(uri: str, columns: str) -> dict[str, Any]:
 @pytest_asyncio.fixture(scope="module")
 async def round_trip() -> RoundTrip:
     """Seed at 034, roll back to 033, roll forward again; snapshot each stop."""
-    admin, uri = _uri("postgres"), _uri(SCRATCH_DB)
+    uri = _uri(SCRATCH_DB)
 
-    async def _recreate(create: bool) -> None:
-        async with await psycopg.AsyncConnection.connect(admin, autocommit=True) as c:
-            await c.execute(f'DROP DATABASE IF EXISTS "{SCRATCH_DB}"')
-            if create:
-                await c.execute(f'CREATE DATABASE "{SCRATCH_DB}"')
-
-    await _recreate(create=True)
+    await _recreate(SCRATCH_DB, create=True)
     try:
         await _alembic(uri, "upgrade", "034")
 
@@ -106,7 +101,7 @@ async def round_trip() -> RoundTrip:
 
         yield RoundTrip(seeded_at, after_downgrade, after_reupgrade, column)
     finally:
-        await _recreate(create=False)
+        await _recreate(SCRATCH_DB, create=False)
 
 
 class TestDowngrade:

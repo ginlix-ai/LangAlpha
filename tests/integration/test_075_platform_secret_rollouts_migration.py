@@ -13,13 +13,14 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-import psycopg
 import pytest
 import pytest_asyncio
 
-from tests.integration.test_063_shanghai_spelling_migration import _execute, _fetch
 from tests.integration.test_117_legacy_annotations_to_layers_migration import (
     _alembic,
+    _execute,
+    _fetch,
+    _recreate,
     _uri,
 )
 
@@ -101,15 +102,9 @@ async def _read(uri: str) -> dict[str, Any]:
 
 @pytest_asyncio.fixture(scope="module")
 async def run() -> dict[str, Any]:
-    admin, uri = _uri("postgres"), _uri(SCRATCH_DB)
+    uri = _uri(SCRATCH_DB)
 
-    async def _recreate(create: bool) -> None:
-        async with await psycopg.AsyncConnection.connect(admin, autocommit=True) as c:
-            await c.execute(f'DROP DATABASE IF EXISTS "{SCRATCH_DB}"')
-            if create:
-                await c.execute(f'CREATE DATABASE "{SCRATCH_DB}"')
-
-    await _recreate(create=True)
+    await _recreate(SCRATCH_DB, create=True)
     out: dict[str, Any] = {}
     try:
         with pytest.MonkeyPatch.context() as mp, tempfile.TemporaryDirectory() as tmp:
@@ -140,7 +135,7 @@ async def run() -> dict[str, Any]:
             out["again"] = await _read(uri)
         yield out
     finally:
-        await _recreate(create=False)
+        await _recreate(SCRATCH_DB, create=False)
 
 
 class TestUpgrade:
