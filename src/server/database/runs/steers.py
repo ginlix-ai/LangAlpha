@@ -447,9 +447,12 @@ async def claim_steer_for_turn(conn, job_id: str, run_id: str) -> bool:
 # When a run's input was sent, which steers created before go ahead of: the
 # steer the run was started for, else the message an edit's input replaces,
 # else the run's own start. ``{r}`` is the run's conversation_responses row.
+# Here and below, a read that takes in settled steers also names their thread:
+# the ordering key's index holds only open rows.
 _INPUT_SENT_AT_SQL = """COALESCE(
     (SELECT min(t.created_at) FROM hook_outbox t
-     WHERE t.ordering_key = {okey}
+     WHERE t.conversation_thread_id = {r}.conversation_thread_id
+       AND t.ordering_key = {okey}
        AND t.hook_type = 'steer'
        AND t.payload->>'outcome' = 'turn'
        AND t.payload->>'dispatched_run_id' = {r}.conversation_response_id::text),
@@ -520,7 +523,8 @@ async def lift_fork_steers(
                 WHERE conversation_thread_id = %(thread_id)s::uuid
                   AND turn_index >= %(from_turn)s
             ) rewound
-            WHERE o.ordering_key = %(okey)s
+            WHERE o.conversation_thread_id = %(thread_id)s::uuid
+              AND o.ordering_key = %(okey)s
               AND o.hook_type = 'steer'
               AND {_steer_sql(_TARGET_SQL)} = 'thread'
               AND NOT COALESCE((o.payload->>'chat_app')::boolean, false)
@@ -1548,7 +1552,8 @@ async def longest_waited(
             SELECT MAX(EXTRACT(EPOCH FROM COALESCE(o.completed_at, NOW()))
                        - (o.payload->>'timestamp')::float8)
             FROM hook_outbox o
-            WHERE o.ordering_key = %(okey)s AND o.hook_type = 'steer'
+            WHERE o.conversation_thread_id = %(thread_id)s::uuid
+              AND o.ordering_key = %(okey)s AND o.hook_type = 'steer'
               AND {_steer_sql(_TARGET_SQL)} = 'thread'
               AND o.payload ? '{WAITED_STEER_KEY}'
               AND (o.hook_outbox_id = %(own)s::uuid
@@ -1586,11 +1591,16 @@ async def list_taken_hand_offs(thread_id: str, run_ids: List[str]) -> List[str]:
             await cur.execute(
                 f"""
                 SELECT o.hook_outbox_id FROM hook_outbox o
-                WHERE o.ordering_key = %(okey)s
+                WHERE o.conversation_thread_id = %(thread_id)s::uuid
+                  AND o.ordering_key = %(okey)s
                   AND {_HAND_OFF_STEER_SQL}
                   AND {_steer_sql(_STEER_TAKER_SQL)} = ANY(%(runs)s::text[])
                 ORDER BY o.created_at, o.hook_outbox_id
                 """,
-                {"okey": steer_ordering_key(thread_id), "runs": list(run_ids)},
+                {
+                    "thread_id": thread_id,
+                    "okey": steer_ordering_key(thread_id),
+                    "runs": list(run_ids),
+                },
             )
             return [str(r[0]) for r in await cur.fetchall()]
