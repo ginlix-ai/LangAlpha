@@ -17,6 +17,8 @@ async function openChart(page) {
   await page.getByRole('button', { name: 'Chart', exact: true }).first().click();
   const chart = page.locator('.market-chart-container');
   await expect(chart.locator('.chart-indicators')).toContainText(/MA20: \d/, { timeout: 15000 });
+  // The readout fills while the panel is still hidden, when the chart has no view to send.
+  await expect(chart).toBeVisible();
   await chart.evaluate((el) => {
     const mark = document.createElement('div');
     mark.style.cssText = 'position:absolute;left:200px;top:300px;width:40px;height:40px;z-index:99;background:rgb(255,0,255)';
@@ -115,9 +117,13 @@ test('a question typed while the picture is being taken waits for it', async ({ 
   page.on('request', (r) => { if (r.method() === 'POST' && r.url().endsWith(`/threads/${TH}/messages`)) sent.push(r); });
   const box = page.locator('textarea');
   await box.fill('What do you see?');
-  // Both in one turn, as fast as a hand could be.
-  await page.getByRole('button', { name: 'Add chart to context' }).evaluate((button) => button.click());
+  // Held, as a slow machine can otherwise finish the picture before the Enter reaches the page.
+  await holdFrames(page);
+  await page.getByRole('button', { name: 'Add chart to context' }).click();
+  await page.waitForFunction(() => !!window.releaseFrames);
   await box.press('Enter');
+  await expect(box).toHaveValue('What do you see?');
+  await page.evaluate(() => window.releaseFrames());
   await expect(page.locator('.widget-deck-card-thumb-img')).toBeVisible();
   await expect(box).toHaveValue('What do you see?');
   expect(sent).toEqual([]);

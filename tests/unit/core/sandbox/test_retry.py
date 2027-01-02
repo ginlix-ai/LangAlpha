@@ -490,29 +490,34 @@ class TestHardDeadline:
         )
 
     @pytest.mark.asyncio
-    async def test_a_failed_reconnect_does_not_stretch_the_deadline(self):
-        import asyncio
-        import time
+    async def test_a_failed_reconnect_does_not_stretch_the_deadline(self, monkeypatch):
+        from types import SimpleNamespace
+
+        from harness.core.sandbox import retry
+
+        clock = SimpleNamespace(now=0.0)
+        monkeypatch.setattr(retry, "time", SimpleNamespace(monotonic=lambda: clock.now))
+        calls = 0
 
         async def fails():
+            nonlocal calls
+            calls += 1
             raise ConnectionError("reset")
 
         async def slow_failed_reconnect():
-            await asyncio.sleep(0.3)
+            clock.now += 20
             raise RuntimeError("could not reconnect")
 
-        started = time.monotonic()
-        with pytest.raises(SandboxTransientError, match="timed out"):
+        with pytest.raises(SandboxTransientError, match="timed out after 10s"):
             await async_retry_with_backoff(
                 fails,
                 retry_policy=RetryPolicy.SAFE,
                 is_transient=lambda e: isinstance(e, ConnectionError),
                 on_transient=slow_failed_reconnect,
-                initial_delay_s=0.05,
-                retries=50,
-                total_timeout=0.2,
+                initial_delay_s=0.01,
+                total_timeout=10,
             )
-        assert time.monotonic() - started < 0.45
+        assert calls == 1
 
     @pytest.mark.asyncio
     async def test_a_reconnect_does_not_spend_the_calls_deadline(self):
