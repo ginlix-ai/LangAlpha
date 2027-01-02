@@ -367,9 +367,9 @@ function createMainWindow(url) {
     webPreferences: {
       contextIsolation: true,
       nodeIntegration: false,
-      // A research turn streams for minutes and the user will be in another
-      // window for most of it; throttling would stall the SSE consumer.
-      backgroundThrottling: false,
+      // `backgroundThrottling` stays at its default. Off, a hidden page counts
+      // as visible and draws a streaming reply at full rate for nobody. A
+      // reply is a stream, which the timers it slows never hold up.
       preload: path.join(__dirname, 'preload.js'),
     },
   })
@@ -833,6 +833,13 @@ function installMenu() {
 // ---------------------------------------------------------------------------
 // Lifecycle
 // ---------------------------------------------------------------------------
+
+// macOS counts a window another app covers as hidden, and coming back from that
+// can leave it deaf to clicks and keys until a reload (electron/electron#56266).
+// So a covered window stays awake, while a minimized or hidden one still rests.
+// Turning off `MacWebContentsOcclusion`, the workaround given in that issue, had
+// no effect on Electron 45.8.2.
+if (process.platform === 'darwin') app.commandLine.appendSwitch('disable-backgrounding-occluded-windows')
 
 // Without this the second launch of a deep link starts a whole new process and
 // the running instance never hears about the URL.

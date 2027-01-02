@@ -8,7 +8,7 @@ const { EventEmitter } = require('node:events')
 const http = require('node:http')
 const {
   loadShell, loadEntryWith, loadPreload, rendererBus, cleanup, opened, setOnline, setSaveDialog, tempDir, electronStub,
-  windows, isAccount, navigateFrom,
+  windows, isAccount, navigateFrom, switches,
 } = require('./helpers')
 
 after(cleanup)
@@ -2172,6 +2172,25 @@ describe('the window-chrome contract holds across the two processes', () => {
     }
     // Code lines only: the preload's own comment says why it no longer reads it.
     assert.doesNotMatch(read('src/preload.js'), /^(?!\s*\/\/).*process\.argv/m)
+  })
+
+  // Turned off, a hidden page reads as visible and draws a streaming reply at
+  // full rate for nobody.
+  test('the app window rests while it is hidden', () => {
+    const { main, store } = loadShell({ edition: 'saas' })
+    store.set('appChrome', true)
+    store.set('platformChrome', false)
+    main.openLaunchWindows()
+    navigateFrom(windows[0], 'https://app.example.com/')
+    const [, app] = windows
+    assert.notEqual(app.options.webPreferences.backgroundThrottling, false)
+  })
+
+  test('a Mac window another app covers does not count as hidden', () => {
+    loadShell({ edition: 'saas', platform: 'darwin' })
+    assert.ok(switches.has('disable-backgrounding-occluded-windows'))
+    loadShell({ edition: 'saas', platform: 'win32' })
+    assert.equal(switches.has('disable-backgrounding-occluded-windows'), false)
   })
 
   test('each window answers for itself: the main window as it was built, the console window framed', () => {
