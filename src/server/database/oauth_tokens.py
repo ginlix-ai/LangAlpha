@@ -243,31 +243,45 @@ async def get_oauth_connection(
         {account_id, email, plan_type, expires_at, needs_reauth_at,
         last_error_code}
     """
-    async with _connection(conn) as conn:
-        async with conn.cursor(row_factory=dict_row) as cur:
-            await cur.execute(
-                f"""
+    row, _ = await get_oauth_snapshot(user_id, provider, conn=conn)
+    if row and row.get("computer_id") and not (include_disabled or settings.chatgpt_relay_enabled()):
+        return None
+    return row
+
+
+async def get_oauth_snapshot(user_id: str, provider: str, *, conn=None) -> tuple[dict | None, str | None]:
+    """Read the connection and its route revision in one snapshot. Returning
+    to the server leaves a revision even when no server login exists."""
+    async with _connection(conn) as db, db.cursor(row_factory=dict_row) as cur:
+        await cur.execute(
+            f"""
+            WITH prefs AS (
+                SELECT model_preference FROM user_preferences WHERE user_id = %s AND %s
+            ), chosen AS (
                 SELECT model_preference->'chatgpt_relay'->>'account_id' AS account_id,
                        NULL AS email, model_preference->'chatgpt_relay'->>'plan_type' AS plan_type,
                        NULL::timestamptz AS expires_at,
                        NULL::timestamptz AS needs_reauth_at, NULL AS last_error_code,
                        model_preference->'chatgpt_relay'->>'computer_id' AS computer_id,
                        COALESCE(model_preference->'chatgpt_relay'->>'method', 'official') AS relay_method
-                FROM user_preferences WHERE user_id = %s AND %s AND {RELAY_PRESENT}
+                FROM prefs WHERE {RELAY_PRESENT}
                 UNION ALL
-                SELECT account_id, email, plan_type, expires_at,"""
-                + _LIVE_FLAG
-                + """
-                , NULL AS computer_id, NULL AS relay_method FROM user_oauth_tokens
+                SELECT account_id, email, plan_type, expires_at, {_LIVE_FLAG},
+                       NULL AS computer_id, NULL AS relay_method FROM user_oauth_tokens
                 WHERE user_id = %s AND provider = %s
                 ORDER BY computer_id NULLS LAST LIMIT 1
-                """,
-                (user_id, provider == CODEX_PROVIDER, user_id, provider),
             )
-            row = await cur.fetchone()
-            if row and row.get("computer_id") and not (include_disabled or settings.chatgpt_relay_enabled()):
-                return None
-            return row
+            SELECT chosen.*, chosen IS DISTINCT FROM NULL AS stored,
+                   prefs.model_preference->>'chatgpt_relay_revision' AS relay_revision
+            FROM prefs FULL JOIN chosen ON TRUE
+            """,
+            (user_id, provider == CODEX_PROVIDER, user_id, provider),
+        )
+        row = await cur.fetchone()
+        if row is None:
+            return None, None
+        revision = row.pop("relay_revision")
+        return (row if row.pop("stored") else None), revision
 
 
 async def mark_oauth_needs_reauth(

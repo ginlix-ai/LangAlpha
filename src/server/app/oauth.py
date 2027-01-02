@@ -17,7 +17,8 @@ from uuid import UUID
 
 from fastapi import APIRouter, HTTPException
 
-from src.server.database.oauth_tokens import connection_change, delete_oauth_tokens, get_oauth_connection
+from src.server.database.oauth_tokens import connection_change, delete_oauth_tokens, get_oauth_connection, get_oauth_snapshot
+from src.server.models.chatgpt_relay import Change as ChatGPTRelayChange
 from src.server.models.oauth import OAuthStatus
 from src.server.models.plan_use import SubscriptionUsage
 from src.config import settings
@@ -287,7 +288,9 @@ async def _poll_once(cache, flow: DeviceFlow, user_id: str) -> dict:
 async def oauth_status(key: str, user_id: CurrentUserId) -> OAuthStatus:
     """The connection's status, read without decrypting its tokens."""
     provider = _device_flow(key).provider
-    status = OAuthStatus.from_row(await get_oauth_connection(user_id, provider, include_disabled=True), provider)
+    row, revision = await get_oauth_snapshot(user_id, provider)
+    status = OAuthStatus.from_row(row, provider)
+    status.relay_revision = revision
     status.relay_enabled = key == "codex" and settings.chatgpt_relay_enabled()
     if status.computer_id and not status.relay_enabled:
         status.state = "disconnected"
@@ -295,7 +298,7 @@ async def oauth_status(key: str, user_id: CurrentUserId) -> OAuthStatus:
 
 
 @router.post("/codex/relay")
-async def change_chatgpt_computer(user_id: CurrentUserId, change: chatgpt_relay.Change):
+async def change_chatgpt_computer(user_id: CurrentUserId, change: ChatGPTRelayChange):
     if change.action in ("prepare", "select"):
         (await require_policy(user_id)).require(OWN_SUBSCRIPTIONS, "Connecting a model sign-in")
     return await chatgpt_relay.manage(user_id, change)

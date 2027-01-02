@@ -10,8 +10,7 @@ import zipfile
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Literal
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from pydantic import BaseModel, Field, ValidationError
 
@@ -22,6 +21,7 @@ from src.server.database.computer import get_computer
 from src.server.database.oauth_tokens import (
     connection_change,
     get_oauth_connection,
+    get_oauth_snapshot,
     update_relay_plan,
 )
 from src.server.database.user import (
@@ -29,6 +29,7 @@ from src.server.database.user import (
     invalidate_user_prefs_cache,
     upsert_user_preferences,
 )
+from src.server.models.chatgpt_relay import Change, Method, Target
 from src.server.services.oauth_signin import OAuthRefusal
 from src.server.services.ssh_computers import (
     is_own_computer,
@@ -39,12 +40,6 @@ from src.server.services.ssh_computers import (
 KEY = "chatgpt_relay"
 # A slow computer cannot hold up an independent server device approval.
 _RELAY_LOCK = CODEX_PROVIDER + ":relay"
-Method = Literal["official", "codex"]
-
-
-class Target(BaseModel):
-    computer_id: UUID
-    method: Method = "official"
 
 
 class Selection(Target):
@@ -63,11 +58,6 @@ class Account(BaseModel):
     plan_type: str | None = Field(default=None, max_length=64)
     account_id: str = Field(pattern=r"^[0-9a-f]{64}$")
     models: list[str | ListedModel] = Field(max_length=2048)
-
-
-class Change(Target):
-    expected_account: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
-    action: Literal["prepare", "select", "logout", "remove"]
 
 
 async def selected(
@@ -95,7 +85,8 @@ async def _store(user_id: str, selection: Selection | None, conn):
     await upsert_user_preferences(
         user_id,
         model_preference={
-            KEY: selection.model_dump(mode="json") if selection else None
+            KEY: selection.model_dump(mode="json") if selection else None,
+            "chatgpt_relay_revision": uuid4().hex,
         },
         conn=conn,
     )
@@ -296,9 +287,11 @@ async def _route(user_id, conn=None):
 
 
 async def manage(user_id: str, change: Change) -> dict:
-    # SSH may take seconds. Compare only the route, not unrelated changes
-    # like a new plan reading, before committing a choice across workers.
-    previous = await _route(user_id) if change.action == "select" else None
+    # Compare with the choice seen before browser approval, even if the user
+    # switched away and back. Older clients can only guard the SSH dial.
+    previous = change.expected_revision
+    if change.action == "select" and "expected_revision" not in change.model_fields_set:
+        _, previous = await get_oauth_snapshot(user_id, CODEX_PROVIDER)
     cleanup = change.action in ("logout", "remove")
     async with channel(user_id, change.computer_id, cleanup=cleanup) as (
         link,
@@ -325,7 +318,8 @@ async def manage(user_id: str, change: Change) -> dict:
                 result = await _logout(user_id, change, link, computer, conn)
                 await _store(user_id, None, conn)
             else:
-                if await _route(user_id, conn) != previous:
+                _, revision = await get_oauth_snapshot(user_id, CODEX_PROVIDER, conn=conn)
+                if revision != previous:
                     raise OAuthRefusal(
                         409,
                         "connection_changed",

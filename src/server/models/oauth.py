@@ -19,6 +19,7 @@ class OAuthStatus(BaseModel):
     connected: bool
     computer_id: str | None = None
     relay_enabled: bool = False
+    relay_revision: str | None = None
     relay_method: Literal["official", "codex"] | None = None
     state: ConnectionState
     account_id: Optional[str] = None
