@@ -110,6 +110,7 @@ __all__ = [
     "public_key_fingerprint",
     "public_key_of",
     "run_script",
+    "runtime_selection",
     "set_client_key_loader",
     "set_gateway_loader",
     "set_key_line_noticer",
@@ -593,6 +594,15 @@ async def _check_root(
 def _marked_by(check: ScriptResult) -> tuple[str, bool]:
     """``marked_by`` where the check refused the folder for a mark."""
     return marked_by(check.stdout) if check.exit_code == 10 else ("", False)
+
+
+def runtime_selection(machine_id: str) -> str:
+    """Set D to the SSH computer directory and r to its runtime without loading workspace variables."""
+    import shlex
+
+    from ._ssh_bootstrap import COMPUTERS, RUNS_ON_SH
+
+    return f'D="$HOME/{COMPUTERS}/"{shlex.quote(machine_id)}\n{RUNS_ON_SH}'
 
 
 async def run_script(

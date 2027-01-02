@@ -664,6 +664,8 @@ def _refuse_server_owned_keys(other_pref: dict | None, model_pref: dict | None) 
     (``ACCOUNT_SETUP_KEY``) too, set or cleared: /users/me/onboarding reads it
     as the time the hosted onboarding finished, which a user's write could fake
     or erase."""
+    if model_pref and {"chatgpt_relay", "chatgpt_relay_revision"}.intersection(model_pref):
+        raise HTTPException(status_code=422, detail="Choose a ChatGPT computer through /api/v1/oauth/codex/relay.")
     if any(bag and "feature_overrides" in bag for bag in (other_pref, model_pref)):
         raise HTTPException(status_code=422, detail="feature_overrides is set through /api/v1/features.")
     if other_pref and ACCOUNT_SETUP_KEY in other_pref:

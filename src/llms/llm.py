@@ -7,7 +7,7 @@ import sys
 import uuid
 from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import Dict, Optional, Any
+from typing import Dict, Optional, Any, Literal
 from dotenv import load_dotenv
 from langchain_openai import ChatOpenAI
 from langchain_core.language_models import BaseChatModel
@@ -670,6 +670,7 @@ class LLM:
     # No hold unless a caller asks for one, including on an instance that was
     # put together without ``__init__``.
     egress_transport: Callable[[str], Any] | None = None
+    chatgpt_route: Literal["official", "codex"] | None = None
 
     # What the model's standard client differs by while this one runs fast
     # (``mark_speed``).
@@ -690,6 +691,7 @@ class LLM:
         reasoning_effort: str | None = None,
         *,
         egress_transport: Callable[[str], Any] | None = None,
+        chatgpt_route: Literal["official", "codex"] | None = None,
         speed: str = "standard",
         **override_params,
     ):
@@ -707,10 +709,14 @@ class LLM:
                 is sent through, given its SDK family ("openai", "anthropic",
                 "gemini" or "openrouter"). None leaves each SDK its own; whether an endpoint
                 needs one is the caller's call, not the factory's.
+            chatgpt_route: The protocol a connected computer uses for ChatGPT.
             speed: "fast" or "flex", asked for the way the model's entry says
                 and priced as it. Nothing changes for a model without it.
             **override_params: Additional parameters to override defaults.
         """
+        if chatgpt_route and egress_transport is None:
+            raise ValueError("A computer route requires a relay transport")
+        self.chatgpt_route = chatgpt_route
         self.egress_transport = egress_transport
         self.model_config = self.get_model_config()
         spec = (
@@ -1209,6 +1215,14 @@ class LLM:
         params.setdefault("streaming", True)
         # The codex backend 400s on explicit-caching params: never forward the opt-in.
         params.pop("prompt_cache_options", None)
+        if self.chatgpt_route:
+            # Let the harness classify a plan refusal before any retry over SSH.
+            params.update(max_retries=0, use_responses_api=True, streaming=True)
+            if self.chatgpt_route == "official":
+                from src.llms.extension.codex import ChatGPTPlan
+
+                params.pop("default_headers", None)
+                return ChatGPTPlan(**params)
         params["default_headers"] = codex_request_headers(
             params.get("default_headers") or {},
             _derive_codex_affinity(cache_key) if cache_key else None,

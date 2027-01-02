@@ -154,7 +154,8 @@ export function DeviceConnect({
     return (
       <div className="flex flex-col gap-4">
         <SubscriptionBefore provider={provider} agreed={agreed} onAgreedChange={setAgreed} />
-        <div className="flex flex-wrap items-center gap-2">
+        <div data-slot="dialog-buttons" className="sticky bottom-0 flex flex-wrap items-center gap-2"
+          style={{ background: 'var(--color-shell-float, var(--color-bg-elevated))' }}>
           <Button type="button" onClick={start} disabled={!agreed || starting} aria-busy={starting} className="gap-1.5">
             {starting && <Loader size={14} className="text-current" />}
             {starting ? t(`${ns}.starting`) : t(`${ns}.start`)}

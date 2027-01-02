@@ -38,6 +38,13 @@ _CODEX_LIMIT = {"error": {
 }}
 
 
+def test_a_chatgpt_app_limit_stops_retries_without_inventing_a_plan_reset():
+    exc = _openai(429, {"error": {"code": "subscription_sharing_usage_limit_exceeded"}})
+    refusal = read_refusal(exc)
+    assert refusal.reason == "plan_limit" and refusal.window is None and refusal.until is None
+    assert is_terminal_refusal(exc)
+
+
 def test_a_codex_plan_limit_names_its_plan_window_and_reset():
     refusal = read_refusal(_openai(429, _CODEX_LIMIT))
     assert refusal.reason == "plan_limit"

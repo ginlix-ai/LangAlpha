@@ -13,6 +13,9 @@ vi.mock('@/components/modelAccess/useModelPicker', () => ({
 }));
 vi.mock('@/components/modelAccess/ModelPicker', () => ({ ModelPickerList: () => null }));
 
+vi.mock('@/components/modelAccess/SubscriptionSummary', () => ({ SubscriptionSummary: () => null }));
+vi.mock('../ChatGPTComputer', () => ({ ChatGPTComputer: () => <span>Computer picker</span> }));
+
 import { ManageSheet } from '../ManageSheet';
 
 const key = (masked_key: string): ConfiguredProvider => ({
@@ -27,6 +30,18 @@ function removeButton(p: ConfiguredProvider) {
 }
 
 describe('ManageSheet', () => {
+  it.each([
+    ['codex-oauth', true, true],
+    ['codex-oauth', false, false],
+    ['grok-oauth', true, false],
+  ] as const)('shows the computer picker for %s with subscriptions allowed = %s: %s', (provider, allowed, shown) => {
+    const p: ConfiguredProvider = { provider, display_name: provider, access_type: 'oauth' };
+    renderWithProviders(
+      <ManageSheet p={p} option={null} configured={[p]} allowChatGPTRelay={allowed} onClose={vi.fn()} onRemove={vi.fn()} />,
+    );
+    expect(!!screen.queryByText('Computer picker')).toBe(shown);
+  });
+
   it('offers to remove a key the user saved', () => {
     expect(removeButton(key('sk-...7e48'))).not.toBeNull();
   });

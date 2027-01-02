@@ -10,13 +10,12 @@ from typing import Any, Mapping
 
 import httpx
 
+from src.llms.codex_wire import CODEX_USAGE_URL
 from src.llms.extension.codex import codex_identity_headers
 from src.llms.provider_errors import CODEX_WINDOWS
 from src.server.models.plan_use import PlanHeld, PlanReading, PlanUse
 from src.server.services.codex_oauth import request_headers
 from src.server.services.oauth_protocol import TokenSet
-
-CODEX_USAGE_URL = "https://chatgpt.com/backend-api/wham/usage"
 
 
 async def read_usage(tokens: TokenSet) -> PlanReading:

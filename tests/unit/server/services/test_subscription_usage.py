@@ -98,6 +98,7 @@ def _tokens(account="acct-1"):
 @pytest.fixture
 def world(monkeypatch):
     """A signed-in user, an empty cache, and the provider's answer."""
+    monkeypatch.setattr(oauth_app.chatgpt_relay, "selected", AsyncMock(return_value=None))
     token = AsyncMock(return_value=_tokens())
     read = AsyncMock(return_value=plan_reading(_payload(_window(42, 18_000, SOON)), NOW))
     cache = _Cache()
@@ -164,3 +165,25 @@ async def test_the_route_answers_a_failed_read_as_retryable(world):
         await oauth_app.oauth_usage("codex", "u")
     assert raised.value.status_code == 502
     assert raised.value.error["code"] == "usage_unavailable" and raised.value.error["retryable"]
+
+
+@pytest.mark.asyncio
+async def test_relay_usage_is_bound_to_computer_and_method(world, monkeypatch):
+    from uuid import uuid4
+    from src.server.services import chatgpt_relay
+
+    current = chatgpt_relay.Selection(computer_id=uuid4(), account_id="f" * 64, method="codex")
+    local = AsyncMock(return_value=world.read.return_value)
+    monkeypatch.setattr(chatgpt_relay, "usage", local)
+    chatgpt_relay.selected.return_value = current
+    for _ in range(2):
+        reading = await oauth_app.oauth_usage("codex", "u")
+        assert reading.account_id == current.account_id and reading.five_hour.used == .42
+    local.assert_awaited_once_with("u", current)
+    chatgpt_relay.selected.return_value = current.model_copy(update={"computer_id": uuid4()})
+    await oauth_app.oauth_usage("codex", "u")
+    assert local.await_count == 2
+    chatgpt_relay.selected.return_value = current.model_copy(update={"method": "official"})
+    assert await oauth_app.oauth_usage("codex", "u") is None
+    world.token.assert_not_awaited()
+    world.read.assert_not_awaited()

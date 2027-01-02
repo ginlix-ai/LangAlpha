@@ -34,9 +34,7 @@ def create_messages(system_prompt: str, user_prompt: str) -> list:
 def maybe_disable_streaming(model: object) -> None:
     """Set ``streaming=False`` unless the provider rejects non-streaming.
 
-    The Codex proxy requires ``stream=true`` on every request (it returns
-    HTTP 400 ``{'detail': 'Stream must be set to true'}`` otherwise), so
-    ``ChatCodexOpenAI`` instances must keep their construction-time
+    Both ChatGPT routes require streamed Responses. Keep their construction-time
     ``streaming=True`` flag. Mutates ``model`` in place — callers that
     share the instance across requests MUST deep-copy first (see
     ``thread_maintenance.py::compact`` and ``fetch.py::_extract_with_llm``
@@ -46,11 +44,11 @@ def maybe_disable_streaming(model: object) -> None:
     and streaming flip working even if a caller wraps via ``bind()``.
     """
     from langchain_core.runnables.base import RunnableBindingBase
-    from src.llms.extension.codex import ChatCodexOpenAI
+    from src.llms.extension.codex import ChatCodexOpenAI, ChatGPTPlan
 
     target = model.bound if isinstance(model, RunnableBindingBase) else model
 
-    if isinstance(target, ChatCodexOpenAI):
+    if isinstance(target, (ChatCodexOpenAI, ChatGPTPlan)):
         return
     if hasattr(target, "streaming"):
         target.streaming = False

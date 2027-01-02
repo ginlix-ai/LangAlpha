@@ -190,6 +190,11 @@ def _subscription_limit(
 ) -> ProviderRefusal | None:
     """A subscription's usage limit, as Codex's body and headers report it, or
     its code alone where a stream failed on it."""
+    if "subscription_sharing_usage_limit_exceeded" in codes:
+        # The limit may apply to this app alone. There is no known reset.
+        return ProviderRefusal("plan_limit")
+    if "subscription_sharing_user_not_eligible" in codes:
+        return ProviderRefusal("plan_excludes")
     if "usage_limit_reached" in codes:
         reached = (_header(headers, "x-codex-rate-limit-reached-type") or "").strip().lower()
         if reached in _CODEX_CREDITS_DEPLETED:

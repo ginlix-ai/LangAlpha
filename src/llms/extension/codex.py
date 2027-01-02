@@ -16,10 +16,11 @@ import zstandard
 from langchain_openai import ChatOpenAI
 from pydantic import model_validator
 
+from src.llms.codex_wire import CODEX_PROVIDER
+
 logger = logging.getLogger(__name__)
 
 CODEX_ORIGINATOR = "codex_cli_rs"
-CODEX_PROVIDER = "codex-oauth"
 
 
 def codex_client_version() -> str:
@@ -191,4 +192,33 @@ class ChatCodexOpenAI(ChatOpenAI):
         for item in payload.get("input") or ():
             if isinstance(item, dict) and item.get("role") == "system":
                 item["role"] = "developer"
+        return payload
+
+
+class ChatGPTPlan(ChatOpenAI):
+    """Official Sign in with ChatGPT. The host supplies auth and keeps the session."""
+
+    @model_validator(mode="after")
+    def _stateless_history(self) -> Self:
+        # Chaining would discard messages before the most recent response ID.
+        self.use_previous_response_id = False
+        return self
+
+    def _get_request_payload(self, input_, *, stop=None, **kwargs):
+        # LangChain needs this before it serializes reasoning and message IDs.
+        kwargs["store"] = False
+        payload = super()._get_request_payload(input_, stop=stop, **kwargs)
+        for key in (
+            "background", "conversation", "max_output_tokens", "max_tool_calls", "metadata",
+            "moderation", "multi_agent", "prompt", "prompt_cache_retention", "safety_identifier",
+            "temperature", "top_logprobs", "top_p", "truncation", "user", "previous_response_id",
+        ):
+            payload.pop(key, None)
+        payload["stream"] = True
+        for item in payload["input"]:
+            if item.get("role") == "system":
+                item["role"] = "developer"
+        tools = payload.pop("tools", [])
+        if tools:
+            payload["input"].insert(0, {"role": "developer", "type": "additional_tools", "tools": tools})
         return payload

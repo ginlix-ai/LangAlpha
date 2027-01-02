@@ -1878,21 +1878,21 @@ describe('the bridge says what the shell can do', () => {
     assert.equal(factsOf({ edition: 'saas' }).consoleReturns, true)
   })
 
-  // Nothing auth-related is exposed to the page, and a capability is a word
+  // No app credentials are exposed to the page, and a capability is a word
   // rather than a way in. Pinning the callable surface means a new method has
   // to be added here on purpose, by someone who has read why.
   test('and the page gains nothing it can call', () => {
     const bridge = loadPreload().langalphaDesktop
     const callable = Object.keys(bridge).filter((k) => typeof bridge[k] === 'function').sort()
     assert.deepEqual(callable, [
-      'beginMcpOAuth', 'bindMcpOAuth', 'cancelMcpOAuth', 'clearNotifications', 'coverBrowser', 'disableRemoteControl',
+      'beginMcpOAuth', 'bindMcpOAuth', 'cancelChatGPTSignIn', 'cancelMcpOAuth', 'clearNotifications', 'coverBrowser', 'disableRemoteControl',
       'enableRemoteControl', 'finder', 'getBrowserPage', 'getDesktopSettings', 'getLinuxMemory', 'getRemoteControl', 'getUpdateState', 'hideBrowser',
       'hideMenubar', 'hideUpdates', 'installUpdate', 'notify', 'onBrowserActive', 'onBrowserHandBack', 'onBrowserKey', 'onBrowserPage', 'onBrowserTouched',
       'onDesktopSettings', 'onMenuCommand',
       'onNotificationAction', 'onRemoteControlProgress', 'onTrayRefresh', 'onUpdateState', 'openChromeSignin', 'openExternal', 'openInMain',
       'restartComputer', 'restartRemoteControl',
       'savePdf', 'setAttention', 'setBrowserHeld', 'setDesktopSettings', 'setLinuxMemory', 'setMenuCommands', 'setPacks', 'setTheme', 'setTrayItems',
-      'showBrowser',
+      'showBrowser', 'signInChatGPT',
     ])
   })
 

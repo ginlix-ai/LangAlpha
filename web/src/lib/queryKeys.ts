@@ -80,6 +80,7 @@ export const queryKeys = {
     all:       ['providerModels'],
     /** Every answer for one provider, searched or whole: a refresh replaces them all. */
     availableFor: (provider: string) => [...queryKeys.providerModels.all, 'available', provider],
+    refresh: (provider: string) => [...queryKeys.providerModels.availableFor(provider), { refresh: true }],
     available: (provider: string, q = '') => [...queryKeys.providerModels.availableFor(provider), q],
     local:     (provider: string) => [...queryKeys.providerModels.all, 'local', provider],
     /** A custom endpoint not yet saved: what it lists for this key. */

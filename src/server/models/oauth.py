@@ -1,7 +1,7 @@
 """The status a client reads for a subscription connection."""
 
 from datetime import datetime
-from typing import Any, Mapping, Optional
+from typing import Any, Literal, Mapping, Optional
 
 from pydantic import BaseModel
 
@@ -17,6 +17,10 @@ class OAuthStatus(BaseModel):
     # ``connected`` stays "a connection is stored", as older clients read it;
     # ``state`` says whether it still works.
     connected: bool
+    computer_id: str | None = None
+    relay_enabled: bool = False
+    relay_revision: str | None = None
+    relay_method: Literal["official", "codex"] | None = None
     state: ConnectionState
     account_id: Optional[str] = None
     email: Optional[str] = None
@@ -36,6 +40,8 @@ class OAuthStatus(BaseModel):
         flagged = state == "needs_reauth"
         return cls(
             connected=True,
+            computer_id=row.get("computer_id"),
+            relay_method=row.get("relay_method"),
             state=state,
             account_id=row.get("account_id"),
             email=row.get("email"),

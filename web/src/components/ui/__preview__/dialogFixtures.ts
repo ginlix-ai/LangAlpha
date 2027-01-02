@@ -143,6 +143,8 @@ const ANSWERS: [RegExp, unknown][] = [
   [/\/claude-code\/setup$/, { state: 'ready', on: true, computers: [], saved_token_runs: true, cloud: true, too_small: [] }],
   [/\/users\/me\/preferences$/, {}],
   [/\/users\/me$/, { user: { user_id: 'u-1', name: 'Alex', email: 'alex@example.com', organization: { id: 'o-1', name: 'Northwind Research', role: 'member' } } }],
+  [/\/oauth\/(codex|grok)\/status$/, { connected: false, relay_enabled: true }],
+  [/\/users\/me\/api-keys$/, { providers: [] }],
   [/\/models$/, { models: {}, model_metadata: {} }],
   [/\/reports\/config$/, { enabled: true }],
   [/\/vault\/.*preview$/, { secrets: Array.from({ length: 24 }, (_, i) => ({ name: `RESEARCH_API_KEY_${i + 1}`, exists: i < 5 })), skipped: [{ line: 3, reason: 'no_name' }, { line: 9, reason: 'empty' }], remaining_slots: 10 }],

@@ -31,6 +31,7 @@ export function RemoveAccessDialog({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const subscription = provider.access_type === 'oauth';
+  const computer = provider.provider === 'codex-oauth' && !!provider.computer_id;
 
   const confirm = async () => {
     setBusy(true);
@@ -51,7 +52,7 @@ export function RemoveAccessDialog({
   return (
     <ModalShell
       labelId={titleId}
-      title={t(subscription ? 'models:modelAccess.remove.disconnectTitle' : 'models:modelAccess.remove.removeTitle', { name })}
+      title={t(computer ? 'models:chatgptComputer.switchTitle' : subscription ? 'models:modelAccess.remove.disconnectTitle' : 'models:modelAccess.remove.removeTitle', { name })}
       onClose={onClose}
       closeDisabled={busy}
       width="narrow"
@@ -62,16 +63,16 @@ export function RemoveAccessDialog({
           <Button type="button" variant="ghost" onClick={onClose} disabled={busy}>
             {t('common.cancel')}
           </Button>
-          <Button type="button" variant="destructive" onClick={confirm} disabled={busy} aria-busy={busy}>
+          <Button type="button" variant={computer ? undefined : 'destructive'} onClick={confirm} disabled={busy} aria-busy={busy}>
             {busy
-              ? t(subscription ? 'models:modelAccess.remove.disconnecting' : 'models:modelAccess.remove.removing')
-              : t(subscription ? 'models:modelAccess.remove.disconnect' : 'models:modelAccess.remove.remove')}
+              ? t(computer ? 'models:chatgptComputer.working' : subscription ? 'models:modelAccess.remove.disconnecting' : 'models:modelAccess.remove.removing')
+              : t(computer ? 'models:chatgptComputer.useServer' : subscription ? 'models:modelAccess.remove.disconnect' : 'models:modelAccess.remove.remove')}
           </Button>
         </div>
       }
     >
       <p className="text-sm" style={{ color: 'var(--color-text-secondary)' }}>
-        {t(subscription ? 'models:modelAccess.remove.disconnectBody' : 'models:modelAccess.remove.removeBody')}
+        {t(computer ? 'models:chatgptComputer.switchNote' : subscription ? 'models:modelAccess.remove.disconnectBody' : 'models:modelAccess.remove.removeBody')}
       </p>
     </ModalShell>
   );

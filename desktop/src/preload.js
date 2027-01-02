@@ -182,6 +182,11 @@ contextBridge.exposeInMainWorld('langalphaDesktop', {
    * the server's own page can be older than this shell, and would call the PC a Mac.
    */
   getRemoteControl: (options) => ipcRenderer.invoke('shell:remote-control-status', options),
+  signInChatGPT: async (options, onCode) => {
+    const stop = subscribe('shell:chatgpt-code', onCode)
+    try { return await ipcRenderer.invoke('shell:chatgpt-login', options) } finally { stop() }
+  },
+  cancelChatGPTSignIn: () => ipcRenderer.send('shell:cancel-chatgpt-login'),
 
   /**
    * Pair this Mac with the pairing at `scriptUrl` and turn the helper on.

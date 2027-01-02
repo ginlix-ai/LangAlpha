@@ -49,8 +49,9 @@ def _make_db_fixtures(fetchone_return=None):
 
 
 @pytest.mark.asyncio
-async def test_has_any_oauth_token_cache_hit():
+async def test_has_any_oauth_token_cache_hit(monkeypatch):
     """Cache returns b"1" -> True without any DB call."""
+    monkeypatch.setenv("CHATGPT_RELAY_ENABLED", "true")
     cache = _make_cache(get_return=b"1")
     cursor, conn, fake_db = _make_db_fixtures()
 
@@ -64,14 +65,15 @@ async def test_has_any_oauth_token_cache_hit():
         result = await has_any_oauth_token("user-1", ("codex-oauth",))
 
     assert result is True
-    cache.client.get.assert_awaited_once_with("oauth_active:v3:user-1")
+    cache.client.get.assert_awaited_once_with("oauth_active:v4:1:user-1")
     # DB should NOT have been called
     cursor.execute.assert_not_awaited()
 
 
 @pytest.mark.asyncio
-async def test_has_any_oauth_token_cache_miss():
+async def test_has_any_oauth_token_cache_miss(monkeypatch):
     """Cache miss -> DB queried, cache.set called with b"1", returns True."""
+    monkeypatch.setenv("CHATGPT_RELAY_ENABLED", "true")
     cache = _make_cache(get_return=None)
     # DB returns a row (token exists)
     cursor, conn, fake_db = _make_db_fixtures(fetchone_return={"?column?": 1})
@@ -88,10 +90,10 @@ async def test_has_any_oauth_token_cache_miss():
     assert result is True
     # DB was queried, for the providers asked about alone
     cursor.execute.assert_awaited_once()
-    assert cursor.execute.await_args.args[1] == ("user-1", ["codex-oauth"])
+    assert cursor.execute.await_args.args[1] == ("user-1", "user-1", ["codex-oauth"], "codex-oauth", True)
     # Cache was populated
     cache.client.set.assert_awaited_once_with(
-        "oauth_active:v3:user-1", b"1", ex=600
+        "oauth_active:v4:1:user-1", b"1", ex=600
     )
 
 
@@ -107,7 +109,7 @@ async def test_invalidate_oauth_active_cache():
 
         await invalidate_oauth_active_cache("user1")
 
-    cache.client.delete.assert_awaited_once_with("oauth_active:v3:user1", "oauth_active:v2:user1")
+    cache.client.delete.assert_awaited_once_with("oauth_active:v4:1:user1", "oauth_active:v4:0:user1", "oauth_active:v3:user1")
 
 
 @pytest.mark.asyncio

@@ -181,17 +181,17 @@ export function ModelPickerList({ picker, labelledBy }: { picker: ModelPickerSta
       )}
 
       {picker.ready.length > 0 && (
-        <section className="flex flex-col gap-1">
-          <div className="flex items-center justify-between gap-2">
+        <section className={picker.provider === 'codex-oauth' ? 'grid grid-cols-1 gap-1 sm:grid-cols-2' : 'flex flex-col gap-1'}>
+          <div className="col-span-full flex items-center justify-between gap-2">
             <h4 className="text-xs font-medium" style={{ color: 'var(--color-text-tertiary)' }}>{t('models:modelAccess.models.ready')}</h4>
             {/* Once the list has settled, so it picks what the provider confirmed. */}
-            {picker.ready.length > 1 && !picker.listing && (
+            {picker.ready.length > 1 && (
               <Button
                 type="button"
                 variant="ghost"
                 size="xs"
                 onClick={picker.selectAllReady}
-                disabled={picker.ready.every((r) => picker.selected.has(r.name))}
+                disabled={picker.listing || picker.ready.every((r) => picker.selected.has(r.name))}
               >
                 {t('models:modelAccess.models.selectAll')}
               </Button>

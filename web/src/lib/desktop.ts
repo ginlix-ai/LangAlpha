@@ -401,6 +401,10 @@ export interface DesktopBridge {
    * there was one to stand down. Added in shell 0.1.3, with `beginMcpOAuth`.
    */
   cancelMcpOAuth?(flowId: string): Promise<boolean>;
+  /** Login via this desktop's paired helper. Only the account digest comes back after consent. */
+  signInChatGPT?(options: { machine: string; method: 'official' | 'codex'; fingerprint: string },
+    onCode: (code: string) => void): Promise<string | { error: 'account_changed' } | null>;
+  cancelChatGPTSignIn?(): void;
   /**
    * Where remote control stands on this Mac or PC. Every platform answers; only
    * a packaged app on macOS 13+ or Windows is `supported`. Like the two below,

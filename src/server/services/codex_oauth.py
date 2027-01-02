@@ -13,7 +13,7 @@ from typing import Any, Optional
 
 import httpx
 
-from src.llms.extension.codex import CODEX_PROVIDER
+from src.llms.codex_wire import CODEX_PROVIDER
 from src.server.services.oauth_protocol import (
     DeviceCode,
     DeviceFlow,
@@ -178,7 +178,7 @@ def parse_jwt_claims(token: str) -> dict:
     3. Fallback: organizations[0].id
 
     Returns:
-        {account_id, email, plan_type, exp}
+        {account_id, subject, email, plan_type, exp}
     """
     payload = jwt_payload(token)
     auth_info = payload.get("https://api.openai.com/auth", {})
@@ -199,6 +199,7 @@ def parse_jwt_claims(token: str) -> dict:
 
     return {
         "account_id": account_id or "",
+        "subject": payload.get("sub"),
         "email": payload.get("email"),
         "plan_type": auth_info.get("chatgpt_plan_type") or auth_info.get("plan_type"),
         "exp": payload.get("exp"),
@@ -210,6 +211,7 @@ def token_set(data: dict) -> TokenSet:
     id_token; the account falls back to the access token's claim."""
     claims = parse_jwt_claims(data.get("id_token") or "")
     exp = claims["exp"]
+    access = parse_jwt_claims(data["access_token"]) if not (claims["account_id"] and claims["subject"]) else {}
     return TokenSet(
         access_token=data["access_token"],
         refresh_token=data["refresh_token"],
@@ -218,7 +220,8 @@ def token_set(data: dict) -> TokenSet:
             if exp
             else datetime.now(timezone.utc) + timedelta(hours=1)
         ),
-        account_id=claims["account_id"] or parse_jwt_claims(data["access_token"])["account_id"],
+        account_id=claims["account_id"] or access["account_id"],
+        subject=claims["subject"] or access.get("subject"),
         email=claims["email"],
         plan_type=claims["plan_type"],
     )

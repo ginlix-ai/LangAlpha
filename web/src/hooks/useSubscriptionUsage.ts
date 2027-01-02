@@ -8,8 +8,11 @@ import { useOAuthStatus } from './useConfiguredProviders';
 export function useSubscriptionUsage(provider: SubscriptionProvider) {
   const { data: status, isPending } = useOAuthStatus(provider);
   const accountId = status?.account_id ?? null;
-  return useQuery({
-    queryKey: queryKeys.oauth.usage(subscriptionKey(provider), accountId),
+  const computer = status?.computer_id;
+  const codex = status?.relay_method === 'codex';
+  const scope = computer ? JSON.stringify([computer, status?.relay_method, accountId]) : accountId;
+  const usageQuery = useQuery({
+    queryKey: queryKeys.oauth.usage(subscriptionKey(provider), scope),
     queryFn: async () => {
       const usage = await getSubscriptionUsage(provider);
       // The server answers for the account connected now, which a status read
@@ -17,9 +20,10 @@ export function useSubscriptionUsage(provider: SubscriptionProvider) {
       if (usage && accountId !== null && usage.account_id !== accountId) throw new Error('usage of another account');
       return usage;
     },
-    enabled: !isPending && status?.state !== 'disconnected',
+    enabled: !isPending && (!computer || codex) && status?.state !== 'disconnected',
     // As long as the server serves one answer (`subscription_usage.FRESH_S`).
     staleTime: 30_000,
     retry: false,
   });
+  return computer && !codex ? { ...usageQuery, data: null } : usageQuery;
 }

@@ -12,6 +12,7 @@ import { queryKeys } from '@/lib/queryKeys';
 const h = vi.hoisted(() => ({
   mutateAsync: vi.fn(async (_payload: unknown) => ({})),
   deleteUserApiKey: vi.fn(async (_provider: string) => ({})),
+  changeComputer: vi.fn(),
   disconnectOAuth: vi.fn(async (_provider: string) => undefined),
   preferences: null as Record<string, unknown> | null,
   manifest: {} as Record<string, { provider: string }>,
@@ -24,6 +25,7 @@ vi.mock('@/api/model', () => ({ deleteUserApiKey: h.deleteUserApiKey }));
 vi.mock('@/api/oauth', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/oauth')>()),
   disconnectOAuth: h.disconnectOAuth,
+  changeChatGPTComputer: h.changeComputer,
 }));
 vi.mock('@/hooks/useModels', () => ({
   useModels: () => ({
@@ -251,4 +253,38 @@ describe('usePruneReplacedRegions', () => {
 
     expect(h.mutateAsync).not.toHaveBeenCalled();
   });
+});
+
+it('leaves a ChatGPT computer without deleting the server login or pruning its models', async () => {
+  const { result, queryClient } = renderHookWithProviders(() => useRemoveAccess());
+  // The test client normally discards unobserved lists on the next tick.
+  queryClient.setQueryDefaults(queryKeys.providerModels.all, { gcTime: Infinity });
+  const models = queryKeys.providerModels.available('codex-oauth', 'mini');
+  const other = queryKeys.providerModels.available('grok-oauth');
+  queryClient.setQueryData(models, ['previous account']);
+  queryClient.setQueryData(other, ['other provider']);
+  await act(async () => {
+    await result.current({ provider: 'codex-oauth', display_name: 'ChatGPT', access_type: 'oauth', computer_id: 'vm', account_id: 'member', relay_revision: 'first' });
+  });
+  expect(queryClient.getQueryData(models)).toBeUndefined();
+  expect(queryClient.getQueryState(other)?.isInvalidated).toBe(false);
+  expect(h.changeComputer.mock.calls[0][0]).toEqual({ action: 'server', computerId: 'vm', accountId: 'member', expectedRevision: 'first' });
+  expect(h.disconnectOAuth).not.toHaveBeenCalled();
+  expect(h.mutateAsync).not.toHaveBeenCalled();
+});
+
+it('refreshes a stale Setup connection when a different account was selected elsewhere', async () => {
+  const { result, queryClient } = renderHookWithProviders(() => useRemoveAccess());
+  const status = queryKeys.oauth.status('codex');
+  queryClient.setQueryDefaults(status, { gcTime: Infinity });
+  queryClient.setQueryData(status, { account_id: 'old' });
+  const conflict = { response: { data: { error: { code: 'connection_changed' } } } };
+  h.changeComputer.mockRejectedValueOnce(conflict);
+  await act(async () => {
+    await expect(result.current({
+      provider: 'codex-oauth', display_name: 'ChatGPT', access_type: 'oauth', computer_id: 'vm', account_id: 'old',
+    })).rejects.toBe(conflict);
+  });
+  expect(queryClient.getQueryState(status)?.isInvalidated).toBe(true);
+  expect(h.mutateAsync).not.toHaveBeenCalled();
 });

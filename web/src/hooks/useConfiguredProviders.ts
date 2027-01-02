@@ -37,6 +37,8 @@ export interface ConfiguredProvider {
   masked_key?: string | null;
   /** Subscriptions: the account signed in. */
   email?: string | null;
+  computer_id?: string | null;
+  relay_revision?: string | null;
   account_id?: string | null;
   /** A provider the user defined (`custom_providers`), not a catalog one. */
   is_custom?: boolean;
@@ -107,6 +109,8 @@ export function useConfiguredProviders({ enabled = true }: { enabled?: boolean }
         plan_name: status.plan_name,
         state: status.state,
         email: status.email,
+        computer_id: status.computer_id,
+        relay_revision: status.relay_revision,
         account_id: status.account_id,
       }];
     });
