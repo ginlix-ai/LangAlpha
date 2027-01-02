@@ -160,7 +160,7 @@ def _seed(view: Mapping[str, Any]) -> tuple[dict[str, Any], str, list[str]]:
         if not (k in INHERITABLE_KEYS and view[k] is None)
     }
     fields["description"] = view["description"]
-    return fields, view["instructions"], list(view["available_to"])
+    return fields, view["instructions"], list(view["available_to"]) or list(ROLE_ORDER)
 
 
 async def _runnable_seed(ctx: SubagentContext, view: Mapping[str, Any]) -> tuple[dict[str, Any], str, list[str]]:

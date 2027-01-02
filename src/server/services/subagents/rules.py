@@ -439,6 +439,10 @@ def changed_fields(current: Mapping[str, Any], values: Mapping[str, Any]) -> dic
     """
     out: dict[str, Any] = {}
     for key, raw in values.items():
+        # As it was, even where no save could set it: a built-in no role calls
+        # has an empty ``available_to``.
+        if raw == current.get(key):
+            continue
         try:
             value = normalize_value(key, raw)
         except _Bad:

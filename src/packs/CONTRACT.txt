@@ -790,6 +790,13 @@ harness.agent.subagents.ceiling.sets_off
 harness.agent.subagents.ceiling.shell_reach
 harness.agent.subagents.ceiling.tool_word_sets
 harness.agent.subagents.ceiling.turn_reach
+harness.agent.subagents.checker: module
+harness.agent.subagents.checker.Answer
+harness.agent.subagents.checker.Check
+harness.agent.subagents.checker.Fact
+harness.agent.subagents.checker.Place
+harness.agent.subagents.checker.redactor
+harness.agent.subagents.checker.run_checker
 harness.agent.subagents.definition: module
 harness.agent.subagents.definition.SubagentDefinition
 harness.agent.tools.turn_tool: module

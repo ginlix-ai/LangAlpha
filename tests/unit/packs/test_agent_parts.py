@@ -299,6 +299,7 @@ def test_finances_subagents_and_tool_words_sit_where_they_always_have():
             "data-prep",
             "equity-analyst",
             "report-builder",
+            "checker",
         ],
         ["web", "market_data", "code", "shell"],
         ["execute_code", "filesystem", "bash", "finance", "web_search"],
@@ -316,7 +317,7 @@ def test_with_no_part_installed_the_subagents_are_the_agents_own(installing):
     installing(())
 
     assert _orders() == (
-        ["research", "general-purpose", "report-builder"],
+        ["research", "general-purpose", "report-builder", "checker"],
         ["web", "code", "shell"],
         ["execute_code", "filesystem", "bash", "web_search"],
     )

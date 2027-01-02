@@ -218,7 +218,7 @@ def _collapse(text: str) -> str:
 
 def _same(key: str, written: Any, current: Any) -> bool:
     try:
-        return normalize_value(key, written) == current
+        return written == current or normalize_value(key, written) == current
     except ValueError:
         return False
 
@@ -633,7 +633,7 @@ model, and change only what they asked for.
 | `memory` | `on` or `off`. |
 | `preferred_connectors` | Connectors to reach for first: {connectors}. |
 | `preferred_skills` | Skills whose SKILL.md is put into its prompt, by skill name. |
-| `available_to` | `analyst` (the agent in a workspace), `chief_of_staff` (the agent in Home), or both. |
+| `available_to` | `analyst` (the agent in a workspace), `chief_of_staff` (the agent in Home), or both. Empty on `checker`, which only a wakeup's check runs. |
 | `enabled` | `true` or `false`. |
 
 Presets for `tools`: Research `[web]`, Analyst `[web, market_data, code, shell]`,

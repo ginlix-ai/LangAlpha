@@ -486,6 +486,7 @@ def test_memory_is_on_for_finances_analyst_and_off_for_its_data_prep():
         "data-prep": False,
         "equity-analyst": True,
         "report-builder": False,
+        "checker": False,
     }
 
 

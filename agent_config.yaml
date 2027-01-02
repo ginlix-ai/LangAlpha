@@ -308,13 +308,15 @@ agent:
 
 # Subagent configuration
 subagents:
-  # List of enabled subagents (available: research, general-purpose, data-prep, equity-analyst, report-builder, plus user-defined)
+  # List of enabled subagents (available: research, general-purpose, data-prep, equity-analyst, report-builder, checker, plus user-defined)
+  # The main agent never dispatches checker: it takes a wakeup's checks.
   enabled:
     - general-purpose
     - research
     - data-prep
     - equity-analyst
     - report-builder
+    - checker
 
   # User-defined subagents (optional). Each key becomes a subagent name.
   # definitions:

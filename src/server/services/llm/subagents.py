@@ -21,6 +21,7 @@ from harness.agent.subagents.merge import (
     turn_roster,
 )
 from harness.agent.roles import AgentRole
+from harness.agent.subagents.definition import SubagentDefinition
 from harness.config.agent import RunModel, SubagentsConfig
 from src.llms.claude_code import is_claude_code_model
 from src.llms.llm import LLM
@@ -87,6 +88,19 @@ async def pinned_to_claude_code(user_id: str, name: str, role: AgentRole) -> boo
     rows, bases, offered = await read_user_subagents(user_id, None)
     resolved = merge_subagents(bases, offered, rows)
     return any(d.name == name and is_claude_code_model(d.model) for d in resolved.for_role(role))
+
+
+async def builtin_for(user_id: str, name: str, *, shared: bool) -> SubagentDefinition | None:
+    """The built-in subagent ``name`` with the user's settings over it, None
+    where they or the deployment have it off: for work that runs one by name
+    with no turn to merge it. A subagent of the user's own by that name is not
+    it. ``shared`` work carries nothing of any one person's, as its turns do."""
+    reads = await (builtin_subagent_reads(None) if shared else read_user_subagents(user_id, None))
+    rows, bases, offered = reads
+    resolved = merge_subagents(
+        bases, offered, [r for r in rows if r["name"] == name and r.get("kind") == "override"]
+    )
+    return resolved.definitions[name] if name in resolved.enabled else None
 
 
 async def resolve_user_subagents(
