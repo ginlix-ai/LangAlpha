@@ -11,8 +11,8 @@ predecessor, no start pin. What is pinned here:
 - task rows with zero surviving runs are deleted, not left as ghosts;
 - the guard finds live runs whose dispatching response sits at or past the
   fork cut, so the truncation can refuse before it cascades;
-- the global sweep does the same work thread-agnostically, age-scoped because
-  it runs unfenced alongside live START transactions.
+- the global sweep does the same for tasks left with an empty pointer in any
+  thread, age-scoped because it runs unfenced alongside live START transactions.
 
 SQL is asserted by substring against the mocked cursor — the house pattern for
 this layer; whole-query equality is whitespace-brittle.
@@ -194,6 +194,8 @@ async def test_sweep_ignores_rows_younger_than_the_age_floor(
         await repair_dangling_task_chains(min_age_seconds=900)
 
     for index in (0, 1):
+        # What keeps the sweep off every healthy task in the ledger.
+        assert "t.latest_run_id IS NULL" in _sql_at(mock_cursor, index)
         assert "t.updated_at <" in _sql_at(mock_cursor, index)
         assert "MAKE_INTERVAL" in _sql_at(mock_cursor, index)
         assert 900 in _params_at(mock_cursor, index)

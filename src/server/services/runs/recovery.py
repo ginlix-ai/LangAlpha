@@ -868,8 +868,8 @@ class RecoveryScanner:
 
         The truncation paths repair their own thread transactionally; this
         catches damage from before that existed and from any path that ever
-        escapes the guard. An anti-join over a small table, so running it
-        every cycle costs nothing on a healthy ledger.
+        escapes the guard. It reads only tasks with no run to point at, so
+        running it every cycle costs nothing on a healthy ledger.
         """
         try:
             healed = await subagent_repair.repair_dangling_task_chains()
