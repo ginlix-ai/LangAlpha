@@ -208,7 +208,7 @@ async def record_handoff(
     A thread archived while the call still waited had no row for the
     archive's stop to mark, so the row is written marked by it, and the
     watcher ends the job at once. A command launched on the computer is a
-    read of it, so its other commands are no longer away (``away_since``)."""
+    read of it, so its other running commands are no longer away (``away_since``)."""
     async with pool.get_db_connection() as conn:
         async with conn.cursor(row_factory=dict_row) as cur:
             await cur.execute(
@@ -252,7 +252,8 @@ async def record_handoff(
             if row is not None:
                 await cur.execute(
                     "UPDATE command_runs SET away_since = NULL"
-                    " WHERE computer_id = %s AND away_since IS NOT NULL",
+                    " WHERE computer_id = %s AND away_since IS NOT NULL"
+                    " AND status = 'running'",
                     (computer_id,),
                 )
             if row is None:
