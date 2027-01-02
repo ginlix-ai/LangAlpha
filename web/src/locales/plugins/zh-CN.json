@@ -956,6 +956,7 @@
     "emptyOwn": "你编写的子 Agent 会显示在这里。可以从空白表单开始，也可以复制一个内置子 Agent。",
     "edited": "已修改",
     "threadsModel": "对话的模型",
+    "backgroundModel": "后台模型",
     "threadsSetting": "对话的设置",
     "modelsSetting": "模型的设置",
     "modelsSettingNamed": "模型的设置（{{effort}}）",
@@ -1037,7 +1038,8 @@
       "analyst": "工作区分析师",
       "chiefOfStaff": "Chief of Staff Agent（Home）",
       "analystFact": "工作区分析师",
-      "chiefOfStaffFact": "CoS Agent"
+      "chiefOfStaffFact": "CoS Agent",
+      "checksFact": "唤醒检查"
     },
     "source": {
       "custom": "你添加的",
@@ -1093,6 +1095,7 @@
     "modelAria": "{{name}} 的模型",
     "modelHint": "保持“对话的模型”即可跟随对话所用的模型。",
     "modelUnavailableHint": "保存的模型目前对你不可用，因此它会使用对话的模型。选择其他模型即可清除这条提示。",
+    "modelUnavailableHintChecks": "保存的模型目前对你不可用，因此它会使用你的后台模型。选择其他模型即可清除这条提示。",
     "claudeCodePinHint": "对话所在的工作区能运行 Claude Code 时，使用你的 Claude 套餐运行；其他情况下使用对话的模型。",
     "modelUnavailableOption": "{{model}}（不可用）",
     "unavailableOption": "{{name}}（不可用）",

@@ -21,6 +21,14 @@ def test_wake_lines_are_the_approved_templates():
     assert wording.BUILD_WAKE_LINES == approved.BUILD_WAKE_LINES
 
 
+def test_what_a_check_found_is_said_in_the_approved_words():
+    assert wording.CHECK_FOUND == approved.CHECK_FOUND
+    assert wording.CHECK_SPENT == approved.CHECK_SPENT
+    assert wording.CHECK_EARLIER == approved.CHECK_EARLIER
+    assert wording.CHECK_EARLIER_LINE == approved.CHECK_EARLIER_LINE
+    assert wording.CHECK_IS_DATA == approved.CHECK_IS_DATA
+
+
 def test_cancel_rows_and_quiet_hint_are_the_approved_strings():
     assert wording.CANCEL_ROW_ONE == approved.CANCEL_ROW_ONE
     assert wording.CANCEL_ROW_MANY == approved.CANCEL_ROW_MANY

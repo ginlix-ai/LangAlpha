@@ -292,7 +292,7 @@ class SubagentCompiler:
         withheld = self._withheld_skills(definition)
         sections = self._compute_sections(definition)
         roster = (
-            self._build_tool_summary(definition)
+            self.tool_summary(definition)
             if sections.get("tool_guide", False)
             else None
         )
@@ -483,7 +483,7 @@ class SubagentCompiler:
         )
         return allowed if self._reach is None else allowed & self._reach
 
-    def _build_tool_summary(self, defn: SubagentDefinition) -> str | None:
+    def tool_summary(self, defn: SubagentDefinition) -> str | None:
         """The MCP tool summary this subagent reads, or None when it can reach
         no server this workspace offers. Code is its one way to reach one: a
         shell's limit is empty, and the direct tools stay with the main agent."""

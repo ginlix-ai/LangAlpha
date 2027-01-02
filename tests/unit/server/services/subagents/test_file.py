@@ -10,6 +10,7 @@ import pytest
 
 from src.server.agent_files.db_json_route import UserDataValidationError
 from src.server.agent_files.subagents import SubagentsBackend
+from harness.agent.subagents import builtin_subagents
 from harness.agent.subagents.definition import SubagentDefinition
 from harness.agent.subagents.merge import BaseSubagent
 from harness.core.sandbox.livefs_mount import CallContext
@@ -219,6 +220,19 @@ async def test_a_new_file_naming_another_subagent_is_a_copy_of_it(world, backend
     mine = (await views(world))["mine"]
     assert (mine["kind"], mine["model"], mine["tools"]) == ("custom", model, tools)
     assert (mine["description"], mine["instructions"]) == ("My own take.", "Own body.")
+
+
+async def test_the_checkers_empty_audience_left_as_it_was_is_no_edit(world, backend):
+    world.bases["checker"] = BaseSubagent("builtin:checker", builtin_subagents()["checker"])
+    world.offered = (*world.offered, "checker")
+    content = render_subagent((await views(world))["checker"])
+    assert "available_to: []" in content
+
+    change = await _plan("checker", _set(content, "memory", "on"))
+    assert (set(change.fields), change.notes) == ({"memory"}, [])
+
+    await backend.awrite_versioned(_path("mine"), content, None)
+    assert (await views(world))["mine"]["available_to"] == ["analyst", "chief_of_staff"]
 
 
 @pytest.mark.parametrize("under_the_lock", [False, True])

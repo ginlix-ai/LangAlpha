@@ -60,6 +60,7 @@ import {
   problemText,
   removalCopy,
   resetLabel,
+  runsChecks,
   untouchedNote,
 } from './subagentText';
 import '../pluginsPage/pluginsPage.css';
@@ -398,10 +399,12 @@ function SubagentListCell({
                 <Power className="h-3.5 w-3.5" />
                 {view.enabled ? t('plugins:pluginsPage.switchOff') : t('plugins:pluginsPage.switchOn')}
               </DropdownMenuItem>
-              <DropdownMenuItem onSelect={onDuplicate}>
-                <Copy className="h-3.5 w-3.5" />
-                {t('plugins:subagents.duplicate')}
-              </DropdownMenuItem>
+              {!runsChecks(view) && (
+                <DropdownMenuItem onSelect={onDuplicate}>
+                  <Copy className="h-3.5 w-3.5" />
+                  {t('plugins:subagents.duplicate')}
+                </DropdownMenuItem>
+              )}
               <DropdownMenuSeparator />
             </>
           )}

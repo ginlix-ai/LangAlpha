@@ -299,6 +299,7 @@ def test_finances_subagents_and_tool_words_sit_where_they_always_have():
             "data-prep",
             "equity-analyst",
             "report-builder",
+            "checker",
         ],
         ["web", "market_data", "code", "shell"],
         ["execute_code", "filesystem", "bash", "finance", "web_search"],
@@ -316,7 +317,7 @@ def test_with_no_part_installed_the_subagents_are_the_agents_own(installing):
     installing(())
 
     assert _orders() == (
-        ["research", "general-purpose", "report-builder"],
+        ["research", "general-purpose", "report-builder", "checker"],
         ["web", "code", "shell"],
         ["execute_code", "filesystem", "bash", "web_search"],
     )
@@ -401,6 +402,8 @@ def test_finances_skills_sit_where_the_model_has_always_read_them():
         "knowledge-base",
         "org-catalog",
         "org-admin",
+        "check-script",
+        "setup-checker",
         "pdf",
         "docx",
         "pptx",
@@ -439,7 +442,9 @@ def test_finances_skills_sit_where_the_model_has_always_read_them():
     assert subagent_withheld_skills() == {
         "chart-annotation",
         "chart-layout",
+        "check-script",
         "order-execution",
+        "setup-checker",
     }
 
 
@@ -457,8 +462,8 @@ def test_the_servers_own_part_places_the_catalog_skills_after_the_knowledge_base
 
     names = list(builtin_skills())
 
-    assert names[names.index("knowledge-base") :][:4] == [
-        "knowledge-base", "org-catalog", "org-admin", "pdf",
+    assert names[names.index("knowledge-base") :][:6] == [
+        "knowledge-base", "org-catalog", "org-admin", "check-script", "setup-checker", "pdf",
     ]
 
 

@@ -41,7 +41,7 @@ from src.server.database.runs.hook_jobs import (
     RESTART_RESUME_HOOK,
 )
 from src.server.database.thread_posts import MENTION_HOOK
-from src.server.database.wakeups.contract import WAKEUP_OWED_SQL, owed_sql
+from src.server.database.wakeups.contract import CHECK_HOOK_TYPE, WAKEUP_OWED_SQL, owed_sql
 from src.server.database.wakeups.contract import ordering_key as wakeup_key
 
 #: The report-backs that are not alerts: a task's, an analyst's, a command's,
@@ -105,7 +105,10 @@ HOOK_TYPE_WIDTH = 50
 # Types every alert list sits beside, so an alert named one would be read as
 # both.
 _RESERVED = frozenset(
-    {"steer", RESTART_RESUME_HOOK, MENTION_FALLBACK_HOOK, CALL_FALLBACK_HOOK, *REPORT_HOOK_TYPES}
+    {
+        "steer", CHECK_HOOK_TYPE, RESTART_RESUME_HOOK, MENTION_FALLBACK_HOOK, CALL_FALLBACK_HOOK,
+        *REPORT_HOOK_TYPES,
+    }
 )
 
 

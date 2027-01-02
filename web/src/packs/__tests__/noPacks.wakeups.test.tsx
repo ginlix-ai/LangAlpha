@@ -73,7 +73,7 @@ describe('a listed wakeup of a pack kind, with no pack', () => {
     ));
     const rows = [...container.querySelectorAll('li[data-wakeup-state]')];
     expect(rows.map((row) => row.getAttribute('data-wakeup-state'))).toEqual(['armed', 'armed']);
-    expect(rows[0].firstElementChild!.firstElementChild!.textContent).toBe('price');
+    expect(rows[0].querySelector('.font-medium')!.textContent).toBe('price');
     expect(rows[1].textContent).toContain('ACME breakout');
     expect(rows[1].textContent).toContain('price');
     expect(container.textContent).not.toContain('ACME ≥');

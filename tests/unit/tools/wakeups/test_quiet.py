@@ -1,9 +1,12 @@
 """When ``quiet`` may end a turn, and what the call reports about it."""
 
+from unittest.mock import AsyncMock
+
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 from harness.agent.middleware.direct_mcp import METADATA_KEY
+from src.server.services.wakeups.message import check_still_fails
 from src.tools.wakeups import tool as tool_mod
 from src.tools.wakeups.quiet import quiet_refusal
 from tests.unit.tools.wakeups.conftest import configurable
@@ -209,3 +212,29 @@ async def test_quiet_must_be_a_line_of_text(db):
     )
     assert text == "Not done:\n- quiet: one short line of text."
     assert artifact["quiet"] is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("failing", "quiet"), [(True, False), (False, True)])
+async def test_a_turn_told_of_a_check_still_failing_may_not_end_quietly(db, monkeypatch, failing, quiet):
+    told = AsyncMock(return_value=failing)
+    monkeypatch.setattr(tool_mod.read_db, "failing_check_told", told)
+    text, artifact, error = await quiet_call({"quiet": "nothing"}, messages=[wake_input()], wake_turn=True, run_id="r1")
+    assert (artifact["quiet"], error) == (quiet, not quiet)
+    assert ("a check that failed is still set" in text) is failing
+    assert told.await_args.args[1] == "r1"
+
+
+@pytest.mark.parametrize(
+    ("notice", "fails"),
+    [
+        ({"check": {"state": "failed"}}, True),
+        # Nothing is left to fix once the series is over.
+        ({"check": {"state": "failed"}, "last": True}, False),
+        ({"check": {"state": "wake"}}, False),
+        ({"check": None}, False),
+        ({}, False),
+    ],
+)
+def test_a_failed_check_counts_only_while_it_will_run_again(notice, fails):
+    assert check_still_fails([{"check": None}, notice]) is fails

@@ -7,6 +7,17 @@ A variant bringing itself onto a newer base runs `python scripts/variant/contrac
 Each version from 2 on has a `## <version>` section with at least one line in it: what changed in the contract, and what a pack does about it.
 One sentence per line.
 
+## 9
+
+A wakeup on a timer may carry a check, a look taken before it wakes the agent.
+`src.server.pack_api.wakeup_rows.WAKEUP_COLUMNS` now ends with `check_spec` and `check_log`: what the check looks at, NULL for a wakeup with none, and what each look found.
+A pack that reads its rows by name changes nothing.
+One that reads them by position takes two more columns where it unpacks a whole row, counts from the end, or selects columns of its own after `WAKEUP_COLUMNS`.
+`WakeupOut.state` in `src.server.pack_api.wakeup_listing` may now be `checking`, while a check runs: a pack that handles every state adds it, as one still pending.
+The outbox hook type `wakeup_check` is now the base's.
+A pack whose alerts or report kinds used that name renames its own before it runs on this base, which refuses the pack at load otherwise.
+So is the subagent name `checker`, which a wakeup's check runs: a pack with a subagent of that name renames its own.
+
 ## 8
 
 Five names the base had no need of are gone from the public harness modules.

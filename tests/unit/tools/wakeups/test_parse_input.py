@@ -26,7 +26,7 @@ async def test_tool_node_hands_the_tool_the_arguments_unparsed(monkeypatch):
     triggers = [
         {"label": "NVDA breakdown", "price": {"symbol": "NVDA", "below": 198}},
         {
-            "title": "not a field",
+            "name": "not a field",
             "at": "2026-10-21T08:30",
         },  # strict schema would reject this
     ]

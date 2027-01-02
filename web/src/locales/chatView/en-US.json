@@ -822,7 +822,37 @@
       "summaryCancelled_one": "cancelled 1",
       "summaryCancelled_other": "cancelled {{count}}",
       "summaryCancelledAll": "cancelled all",
-      "summaryEnded": "ended the check"
+      "summaryEnded": "ended the check",
+      "stateChecking": "Checking now",
+      "checkWeb": "Checks the web before waking",
+      "checkAgent": "A checker looks into it before waking",
+      "checkScript": "Runs {{file}} before waking",
+      "checkLast": "Checked {{time}} · {{found}}",
+      "checkField": {
+        "question": "Question",
+        "script": "Script",
+        "task": "Looks for",
+        "data": "Data",
+        "steps": "Steps",
+        "model": "Model"
+      },
+      "checkSteps_one": "1",
+      "checkSteps_other": "Up to {{count}}",
+      "glance": {
+        "quiet": "nothing new yet",
+        "wake": "last check woke the agent",
+        "unsure": "last check was unsure",
+        "failed": "last check failed",
+        "not_run": "last check didn't run"
+      },
+      "look": {
+        "quiet": "nothing new",
+        "wake": "woke the agent",
+        "unsure": "unsure, woke the agent",
+        "failed": "failed",
+        "failed_woke": "failed, woke the agent",
+        "not_run": "didn't run"
+      }
     },
     "missingWorkspaceOrThread": "Missing workspace or thread information",
     "accessDeniedTitle": "You don't have access to this conversation",

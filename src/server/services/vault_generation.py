@@ -33,6 +33,17 @@ async def read(user_id: str) -> object:
         return UNKNOWN
 
 
+async def read_vault(
+    user_id: str,
+) -> tuple[dict[str, str], Callable[[], Awaitable[Mapping[str, str] | None]]]:
+    """The person's whole vault, and its ``follower``, for leak detection:
+    every workspace can read every secret, and the sandbox's cached copy is
+    process-local, so a rotation handled by another worker leaves it stale."""
+    # The generation first, so a write landing between the two reads is read again.
+    generation = await read(user_id)
+    return await get_user_secrets_decrypted(user_id), follower(user_id, generation)
+
+
 def follower(
     user_id: str, seen: object
 ) -> Callable[[], Awaitable[Mapping[str, str] | None]]:

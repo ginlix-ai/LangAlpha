@@ -39,6 +39,8 @@ import {
   addableSkills,
   audienceChoice,
   baseSide,
+  runsChecks,
+  unpinnedModel,
   brokerageText,
   effortOrSetting,
   hasProblem,
@@ -79,7 +81,9 @@ export function ModelBlock({ view, models, write }: AsideProps) {
   const base = view.base;
   // Claude Code's models too: a pin runs one where the turn's workspace runs
   // Claude Code, and the thread's model elsewhere.
-  const offered = offerBasePin(models.models, models.lockedModels, base?.model ?? null);
+  // A check runs none of them.
+  const checks = runsChecks(view);
+  const offered = offerBasePin(checks ? models.slotModels : models.models, models.lockedModels, base?.model ?? null);
   const { setup } = useClaudeCodeSetup();
   const hold = accountClaudeCodeHold(setup);
   const pinnedClaudeCode = !!view.model && isClaudeCodeModel(metadata[view.model]);
@@ -97,7 +101,7 @@ export function ModelBlock({ view, models, write }: AsideProps) {
       title={t('plugins:subagents.model')}
       side={
         base
-          ? baseSide(t, view, base.model ? modelName(base.model, metadata) : t('plugins:subagents.threadsModel'))
+          ? baseSide(t, view, base.model ? modelName(base.model, metadata) : unpinnedModel(t, view))
           : undefined
       }
     >
@@ -107,7 +111,7 @@ export function ModelBlock({ view, models, write }: AsideProps) {
         value={view.model ?? ''}
         onChange={pickModel}
         models={offered.models}
-        placeholder={t('plugins:subagents.threadsModel')}
+        placeholder={unpinnedModel(t, view)}
         payers={models.payers}
         metadata={metadata}
         disabledModels={offered.locked}
@@ -120,8 +124,10 @@ export function ModelBlock({ view, models, write }: AsideProps) {
             : modelName(m, metadata)
         }
       />
-      {unavailable ? (
-        <p className="sa-hint is-warn">{t('plugins:subagents.modelUnavailableHint')}</p>
+      {unavailable || (checks && pinnedClaudeCode) ? (
+        <p className="sa-hint is-warn">
+          {checks ? t('plugins:subagents.modelUnavailableHintChecks') : t('plugins:subagents.modelUnavailableHint')}
+        </p>
       ) : pinnedClaudeCode ? (
         <p className="sa-hint">
           {t('plugins:subagents.claudeCodePinHint')}
@@ -197,7 +203,7 @@ export function EffortBlock({ view, models, write }: AsideProps) {
   } else {
     const offered = pinMeta && (pinMeta.reasoning_efforts ?? []);
     efforts = EFFORT_ORDER.filter((lv) => EFFORT_LABELS[lv] && (!offered || offered.includes(lv)));
-    defaultLabel = t('plugins:subagents.threadsSetting');
+    defaultLabel = effortOrSetting(t, null, !runsChecks(view));
     hint =
       unavailablePin && offered && efforts.length === 0
         ? t('plugins:subagents.effortNone', { model: modelName(unavailablePin, metadata) })
@@ -208,7 +214,7 @@ export function EffortBlock({ view, models, write }: AsideProps) {
   return (
     <DetailAsideBlock
       title={t('plugins:subagents.effort')}
-      side={base ? baseSide(t, view, effortOrSetting(t, base.effort, pinned)) : undefined}
+      side={base ? baseSide(t, view, effortOrSetting(t, base.effort, !pinned && !runsChecks(view))) : undefined}
     >
       {hasEffortOptions(efforts, stored) ? (
         <EffortSelect
@@ -398,11 +404,14 @@ export function ToolsBlock(props: AsideProps) {
     write({ tools: next });
   }
   const base = view.base;
-  const hint = !base
-    ? t('plugins:subagents.filesAlwaysOn')
-    : sameTools(view.tools, base.tools)
-      ? t('plugins:subagents.toolsSameAsBase')
-      : t('plugins:subagents.toolsBaseDiffers', { base: baseSide(t, view, toolsSummary(t, base.tools)) });
+  // A check has no file tools, and the line says files are always on.
+  const hint = runsChecks(view)
+    ? null
+    : !base
+      ? t('plugins:subagents.filesAlwaysOn')
+      : sameTools(view.tools, base.tools)
+        ? t('plugins:subagents.toolsSameAsBase')
+        : t('plugins:subagents.toolsBaseDiffers', { base: baseSide(t, view, toolsSummary(t, base.tools)) });
 
   return (
     <DetailAsideBlock title={t('plugins:subagents.tools')} side={<PresetMenu view={view} write={write} />}>
@@ -425,7 +434,7 @@ export function ToolsBlock(props: AsideProps) {
           </ToolRow>
         ))}
       </ul>
-      <p className="sa-hint">{hint}</p>
+      {hint && <p className="sa-hint">{hint}</p>}
     </DetailAsideBlock>
   );
 }

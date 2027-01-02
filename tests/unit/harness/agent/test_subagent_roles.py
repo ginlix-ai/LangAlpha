@@ -11,7 +11,8 @@ from harness.agent.subagents import SubagentDefinition, builtin_subagents
 from harness.agent.subagents.merge import deployment_roster
 from harness.config.agent import SubagentConfig, SubagentsConfig
 
-ALL = list(builtin_subagents())
+#: Every built-in an agent can hand work to, which a check's own is not.
+ALL = [name for name, defn in builtin_subagents().items() if defn.roles]
 
 
 def _roster(role: str, **definitions: SubagentConfig) -> dict[str, SubagentDefinition]:

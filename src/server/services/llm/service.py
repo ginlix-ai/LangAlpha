@@ -53,6 +53,48 @@ class LLMService:
         self._agent_config = agent_config
         self._logger = logger or logging.getLogger(__name__)
 
+    async def client(
+        self,
+        user_id: str,
+        *,
+        slot: Literal["background", "primary"] = "background",
+        request_model: str | None = None,
+        is_byok: bool = True,
+        reasoning_effort: str | None = None,
+        speed: str | None = None,
+    ) -> tuple[Any, Any]:
+        """The model a call of the user's runs on, on the credential a turn of
+        theirs would use, and the config it was resolved with: what ``complete``
+        calls once, for work that makes several calls. Raises the
+        ``HTTPException`` a turn on that model would be refused with."""
+        resolved_config = await resolve_llm_config(
+            base_config=self._agent_config,
+            user_id=user_id,
+            request_model=request_model,
+            is_byok=is_byok,
+            slot=slot,
+            reasoning_effort=reasoning_effort,
+            speed=speed,
+            user_facing=False,
+        )
+        llm = resolved_config.llm_client
+        effective_model = slot_model(resolved_config.llm, slot)
+        if llm is None:
+            # No BYOK / OAuth configured and no reasoning override: fall back
+            # to a platform-keyed client on the resolved model name.
+            llm = create_llm(effective_model, reasoning_effort=reasoning_effort)
+        if resolved_config.credential_source not in (CredentialSource.OAUTH, CredentialSource.BYOK):
+            self._logger.info(
+                "llm_service.platform_key_fallback",
+                extra={
+                    "user_id": user_id,
+                    "model": effective_model,
+                    "slot": slot,
+                    "credential_source": str(resolved_config.credential_source),
+                },
+            )
+        return llm, resolved_config
+
     async def complete(
         self,
         *,
@@ -85,43 +127,18 @@ class LLMService:
             - ``response_schema=MyModel`` → validated pydantic instance.
             - ``return_token_usage=True`` → ``(response, token_usage_dict)`` tuple.
         """
-        if user_id is None:
+        if user_id is not None:
+            llm, _ = await self.client(
+                user_id, slot=slot, request_model=request_model, is_byok=is_byok,
+                reasoning_effort=reasoning_effort, speed="standard" if waited_on else None,
+            )
+        else:
             # Scheduled task / system warmup — no BYOK/OAuth lookup, use
             # platform default. ``resolve_llm_config`` is typed ``user_id: str``
             # and makes a DB lookup via ``get_model_preference``; skipping it
             # keeps system callers DB-free.
             model_name = request_model or slot_model(self._agent_config.llm, slot)
             llm = create_llm(model_name, reasoning_effort=reasoning_effort)
-        else:
-            resolved_config = await resolve_llm_config(
-                base_config=self._agent_config,
-                user_id=user_id,
-                request_model=request_model,
-                is_byok=is_byok,
-                slot=slot,
-                reasoning_effort=reasoning_effort,
-                speed="standard" if waited_on else None,
-                user_facing=False,
-            )
-            llm = resolved_config.llm_client
-            effective_model = slot_model(resolved_config.llm, slot)
-            if llm is None:
-                # No BYOK / OAuth configured and no reasoning override — fall
-                # back to a platform-keyed client on the resolved model name.
-                llm = create_llm(effective_model, reasoning_effort=reasoning_effort)
-            if resolved_config.credential_source not in (
-                CredentialSource.OAUTH,
-                CredentialSource.BYOK,
-            ):
-                self._logger.info(
-                    "llm_service.platform_key_fallback",
-                    extra={
-                        "user_id": user_id,
-                        "model": effective_model,
-                        "slot": slot,
-                        "credential_source": str(resolved_config.credential_source),
-                    },
-                )
 
         async with (
             recorded(between_turns, user_id, traced=not disable_tracing)

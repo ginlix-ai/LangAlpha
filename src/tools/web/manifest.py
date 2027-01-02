@@ -26,6 +26,7 @@ CAPABILITY_SEARCH = "search"
 CAPABILITY_FETCH = "fetch"
 CAPABILITY_CRAWL = "crawl"
 CAPABILITY_MAP = "map"
+CAPABILITY_DECIDE = "decide"
 
 
 @dataclass(frozen=True)

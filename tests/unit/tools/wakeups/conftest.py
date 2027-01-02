@@ -55,6 +55,7 @@ class FakeWakeups:
                 "delivered_seq": 0,
                 "created_at": NOW,
                 "schedule": list(spec.schedule),
+                "check_spec": spec.check,
                 "attempt": self.attempts.get(spec.vendor_order_id or ""),
             }
             for key in (

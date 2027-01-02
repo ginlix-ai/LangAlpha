@@ -9,14 +9,18 @@ generic pydantic error. These models therefore exist to be rendered, and
 
 from __future__ import annotations
 
+import re
 from functools import cache
 from typing import Any, Dict, List, Literal, NotRequired, Optional, Union
 
-from pydantic import BaseModel, ConfigDict, Field, create_model
+from pydantic import BaseModel, ConfigDict, Field, create_model, field_validator
 
 from harness.agent.middleware.wakeups import QuietMark
+from src.server.services.checks import STEPS_MAX
 from src.tools.wakeups.wording import (
     ALL_KINDS,
+    CHECK_DOC,
+    CHECK_FIELDS,
     ORDER_TARGET_FIELDS,
     PRICE_PCT_FROM,
     TRIGGER_FIELDS,
@@ -58,12 +62,32 @@ class OrderTarget(BaseModel):
     account: str = Field(description=ORDER_TARGET_FIELDS["account"])
 
 
+class WakeupCheck(BaseModel):
+    __doc__ = CHECK_DOC
+
+    model_config = ConfigDict(extra="forbid")
+
+    ask: Optional[str] = Field(default=None, min_length=1, max_length=1000, description=CHECK_FIELDS["ask"])
+    script: Optional[str] = Field(default=None, min_length=1, max_length=300, description=CHECK_FIELDS["script"])
+    agent: Optional[str] = Field(default=None, min_length=1, max_length=4000, description=CHECK_FIELDS["agent"])
+    data: Optional[List[str]] = Field(default=None, min_length=1, max_length=10, description=CHECK_FIELDS["data"])
+    steps: Optional[int] = Field(default=None, ge=1, le=STEPS_MAX, description=CHECK_FIELDS["steps"])
+    model: Optional[str] = Field(default=None, min_length=1, max_length=120, description=CHECK_FIELDS["model"])
+
+    @field_validator("script")
+    @classmethod
+    def _path_alone(cls, script: Optional[str]) -> Optional[str]:
+        """The path, where the command that runs it was written."""
+        return script and re.sub(r"^\s*python3?\s+(?=\S)", "", script)
+
+
 _FIELD_TYPES = {
     "label": Optional[str],
     "at": Optional[str],
     "cron": Optional[str],
     "until": Optional[str],
     "timezone": Optional[str],
+    "check": Optional[WakeupCheck],
     "price": Optional[PriceTarget],
     "order": Optional[Union[str, OrderTarget]],
 }

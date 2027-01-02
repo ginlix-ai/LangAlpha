@@ -75,12 +75,29 @@ def _general_purpose(tools: tuple[str, ...]) -> SubagentDefinition:
     )
 
 
+def _checker(tools: tuple[str, ...]) -> SubagentDefinition:
+    return SubagentDefinition(
+        name="checker",
+        description=(
+            "Takes one scheduled look for a wakeup's check and decides whether it should wake the agent. "
+            "It answers in a few steps, from the web, data tools and code."
+        ),
+        custom_prompt_template="subagents/roles/checker.md.j2",
+        # A check has no files to edit and no other agent's work to read.
+        tools=[t for t in tools if t != "filesystem"],
+        brokerages="off",
+        # Run by a check (``checker.run_checker``), never by a Task.
+        roles=frozenset(),
+    )
+
+
 @lru_cache(maxsize=8)
 def _builtins(parts: tuple[AgentPart, ...]) -> Mapping[str, SubagentDefinition]:
     # Keyed on the parts, as the tool words are: every turn merges subagents.
+    order = tool_set_order(parts)
     own = {
         defn.name: defn
-        for defn in (_RESEARCH, _general_purpose(tool_set_order(parts)), _REPORT_BUILDER)
+        for defn in (_RESEARCH, _general_purpose(order), _REPORT_BUILDER, _checker(order))
     }
     added = merge_by_part(
         "subagent",
@@ -98,6 +115,7 @@ def _builtins(parts: tuple[AgentPart, ...]) -> Mapping[str, SubagentDefinition]:
             "general-purpose": own["general-purpose"],
             **added,
             "report-builder": own["report-builder"],
+            "checker": own["checker"],
         }
     )
 

@@ -207,7 +207,7 @@ async def render_wake(
     WakeNotices; a notice whose wakeup is gone is left out."""
     from src.server.database.wakeups.read import get_wakeup
     from src.server.database.wakeups.contract import event_row
-    from src.server.services.wakeups.message import render_notice, user_timezone
+    from src.server.services.wakeups.message import check_still_fails, render_notice, user_timezone
     from src.tools.wakeups.wording import render_wake_block
 
     lines: list[str] = []
@@ -232,7 +232,9 @@ async def render_wake(
         notices.append(payload)
     if not lines:
         return "", []
-    return render_wake_block(lines, started_turn=started_turn), notices
+    # A turn told of a check that will fail again may not end quietly.
+    may_end_quietly = started_turn and not check_still_fails(notices)
+    return render_wake_block(lines, started_turn=may_end_quietly), notices
 
 
 async def execute_wakeup(job: dict) -> None:

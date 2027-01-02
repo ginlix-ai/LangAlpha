@@ -13,7 +13,7 @@ import { currentTimezoneName, deviceTimezone } from '@/lib/deviceTimezone';
 import { epochMs } from '@/lib/elapsed';
 import { cronToHuman } from '../../Automations/utils/cron';
 import { formatDateTimeShort, formatUpcoming, zonedClock } from '../../Automations/utils/time';
-import type { TriggerFields, Wakeup } from '@/types/wakeups';
+import type { TriggerFields, Wakeup, WakeupCheck, WakeupLook } from '@/types/wakeups';
 import type { WakeupChipNote, WakeupListLine } from '@/packs/slots/wakeups';
 import { wakeupKind } from '../utils/wakeupKinds';
 import type { ThreadReadings } from './chatView/threadReadings';
@@ -109,7 +109,7 @@ export function triggerText(w: TriggerFields, t: TFunction, locale: string, now:
 
 /** Wakeups that can still fire, or whose fire has not reached the agent. */
 export function isPending(w: Wakeup): boolean {
-  return w.state === 'armed' || w.state === 'held' || w.state === 'held_usage' || w.state === 'held_plan';
+  return w.state === 'armed' || w.state === 'checking' || w.state === 'held' || w.state === 'held_usage' || w.state === 'held_plan';
 }
 
 /** The pending wakeups the chip counts, in listing order. */
@@ -225,6 +225,8 @@ export function stateLabel(w: Wakeup, t: TFunction, locale: string, now: number,
         ? t('chatView:chat.wakeups.stateProgress', { done: w.fires_done, total: w.fires_total, time })
         : t('chatView:chat.wakeups.stateNext', { time });
     }
+    case 'checking':
+      return t('chatView:chat.wakeups.stateChecking');
     case 'held':
       return t('chatView:chat.wakeups.stateHeld');
     case 'held_usage':
@@ -246,6 +248,17 @@ export function stateLabel(w: Wakeup, t: TFunction, locale: string, now: number,
     default:
       return w.state satisfies never;
   }
+}
+
+/** A timed wakeup in one line, for a quick look: when it is next due and what
+ *  its last check came to, or where it stands. Null for a pack's kind, whose
+ *  own lines say what it waits for. */
+export function glanceLabel(w: Wakeup, t: TFunction, locale: string, now: number, userTimezone: string | null): string | null {
+  if (w.kind !== 'at' && w.kind !== 'cron') return null;
+  if (w.state !== 'armed') return stateLabel(w, t, locale, now, userTimezone);
+  const next = t('chatView:chat.wakeups.stateNext', { time: whenLabel(w.next_fire_at, userTimezone, locale, now) });
+  const last = w.check?.looks[0];
+  return last ? `${next} · ${t(`chatView:chat.wakeups.glance.${last.state}`)}` : next;
 }
 
 /**
@@ -270,6 +283,26 @@ export function nearestChipNote(
 /** The line a wakeup's kind adds under its state in a list, if any. */
 export function wakeupListLine(w: Wakeup, readings: ThreadReadings, t: TFunction, locale: string): WakeupListLine | null {
   return wakeupKind(w.kind)?.listLine?.(w, readings, t, locale) ?? null;
+}
+
+/** What a wakeup's check looks at, for the line that opens it: what the last
+ *  look came to and when, or what it will look at while none has run. */
+export function checkSummary(check: WakeupCheck, t: TFunction, locale: string, now: number, userTimezone: string | null): string {
+  const last = check.looks[0];
+  if (!last) {
+    if (check.kind === 'ask') return t('chatView:chat.wakeups.checkWeb');
+    if (check.kind === 'agent') return t('chatView:chat.wakeups.checkAgent');
+    return t('chatView:chat.wakeups.checkScript', { file: check.target.split('/').at(-1) });
+  }
+  return t('chatView:chat.wakeups.checkLast', {
+    time: whenLabel(last.at, userTimezone, locale, now), found: lookLabel(last, t),
+  });
+}
+
+/** What one look came to. A failure says whether it woke the agent, since the
+ *  first alone may only be logged. */
+export function lookLabel(look: WakeupLook, t: TFunction): string {
+  return t(`chatView:chat.wakeups.look.${look.state === 'failed' && look.woke ? 'failed_woke' : look.state}`);
 }
 
 /** Whether the listing is read again every few minutes while one of these stands. */

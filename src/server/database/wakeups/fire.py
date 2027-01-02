@@ -11,23 +11,33 @@ from src.server.database.pool import get_db_connection
 from src.server.database.runs.hook_jobs import HookJob
 from src.server.database.runs.outbox import enqueue_hooks
 from src.server.database.wakeups.contract import (
+    CHECK_HOOK_TYPE,
     HOOK_TYPE,
+    MAX_WAKES,
+    SPENT,
     Notice,
+    check_job,
+    check_of,
     cols,
     is_uuid,
     normalize,
     notice_job,
     owed_sql,
 )
+from src.server.utils.pg_sanitize import SafeJson
 
 
 async def enqueue_notices(conn, notices: List[Tuple[Dict[str, Any], Notice, int]]) -> None:
     """Enqueue each row's notice in the order the rows were set, so notices
     that come due together reach the thread in that order: each insert is
-    dated by the clock, not by the transaction."""
+    dated by the clock, not by the transaction. A fire with a look to take
+    first enqueues that instead (``check_job``)."""
     for row, notice, seq in sorted(
         notices, key=lambda n: (n[0]["created_at"], str(n[0]["wakeup_id"]))
     ):
+        if row.get("check_spec") and notice == "fire":
+            await enqueue_hooks(conn, thread_id=str(row["conversation_thread_id"]), jobs=[check_job(row, seq)])
+            continue
         job = notice_job(row, notice, seq)
         jobs = [job]
         # A background alert must reach a phone even when the wake turn is
@@ -199,6 +209,74 @@ async def _stamp_fire(cur, wakeup_id: str, seq: int, run_id: Optional[str]) -> b
         (through, sorted(ahead), run_id, wakeup_id),
     )
     return True
+
+
+async def settle_check(wakeup_id: str, seq: int, entry: Dict[str, Any]) -> bool:
+    """Log what the slot ``seq``'s look found (``entry``) and act on its
+    ``woke``: enqueue the slot's notice, or stamp the slot read by nobody.
+    False, changing nothing, when the slot was settled before or its wakeup
+    was cancelled meanwhile, so a look run twice after a crash counts once.
+    The ``MAX_WAKES``th to wake the thread is the series' last: what was left
+    of its schedule is dropped, and a look still running beside it settles
+    nothing.
+
+    The stamp reads every slot up to ``seq``, and passes over no wake still
+    waiting: only a series' last slot fires beside an unread one
+    (``fire_due_slots``), and that one always wakes (``check_job.wakes``)."""
+    async with get_db_connection() as conn:
+        async with conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
+            await cur.execute(f"SELECT {cols()} FROM wakeups WHERE wakeup_id = %s FOR UPDATE", (wakeup_id,))
+            row = await cur.fetchone()
+            if row is None or row["status"] == "cancelled" or seq <= row["delivered_seq"]:
+                return False
+            woken = sum(1 for e in row["check_log"] if e["woke"])
+            if woken >= MAX_WAKES or check_of(row, seq) is not None:
+                return False
+            await cur.execute(
+                "UPDATE wakeups SET check_log = check_log || %s::jsonb, updated_at = NOW() WHERE wakeup_id = %s",
+                (SafeJson([{**entry, "seq": seq}]), wakeup_id),
+            )
+            if entry["woke"]:
+                if woken + 1 == MAX_WAKES:
+                    await cur.execute(
+                        """
+                        UPDATE wakeups SET status = 'finished', stop_reason = %s, next_fire_at = NULL,
+                            schedule = schedule[1:%s], fires_done = %s, last_fired_seq = %s,
+                            last_fired_at = schedule[%s]
+                        WHERE wakeup_id = %s
+                        """,
+                        (SPENT, seq, seq, seq, seq, wakeup_id),
+                    )
+                await enqueue_hooks(
+                    conn, thread_id=str(row["conversation_thread_id"]), jobs=[notice_job(row, "fire", seq)]
+                )
+            else:
+                await _stamp_fire(cur, str(row["wakeup_id"]), seq, None)
+            return True
+
+
+async def dead_checks(*, limit: int = 50) -> List[Dict[str, Any]]:
+    """The wakeups with a slot whose look's job is dead and never settled,
+    each with the ``seq`` of that slot. None of a series whose wakes are
+    spent: nothing settles there any more (``settle_check``)."""
+    async with get_db_connection() as conn:
+        async with conn.cursor(row_factory=dict_row) as cur:
+            await cur.execute(
+                f"""
+                SELECT {cols("w")}, (o.payload->>'seq')::int AS seq
+                FROM hook_outbox o
+                JOIN wakeups w ON w.wakeup_id = (o.payload->>'wakeup_id')::uuid
+                WHERE o.hook_type = '{CHECK_HOOK_TYPE}' AND o.status = 'dead'
+                  AND w.status <> 'cancelled'
+                  AND (o.payload->>'seq')::int > w.delivered_seq
+                  AND w.stop_reason IS DISTINCT FROM '{SPENT}'
+                  AND NOT w.check_log @> jsonb_build_array(jsonb_build_object('seq', (o.payload->>'seq')::int))
+                ORDER BY o.completed_at
+                LIMIT %s
+                """,
+                (limit,),
+            )
+            return [normalize(row) for row in await cur.fetchall()]
 
 
 async def mark_delivered(

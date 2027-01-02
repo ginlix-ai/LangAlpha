@@ -19,6 +19,7 @@ from fastapi import HTTPException
 from harness.agent.backends import (
     InvalidStoreKeyError,
     namespace_write_lock,
+    user_memory_namespace,
     validate_store_key,
     workspace_memory_namespace,
 )
@@ -162,6 +163,11 @@ async def write_text(
         if after is not None:
             await after()
     return value
+
+
+def user_memory(user_id: str) -> tuple[str, ...]:
+    """The namespace of a person's own memory tier."""
+    return user_memory_namespace(user_id)
 
 
 def workspace_memory(owner_id: str, workspace_id: str) -> tuple[str, ...]:

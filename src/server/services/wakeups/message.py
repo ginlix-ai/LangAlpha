@@ -12,14 +12,15 @@ entry, enough for the UI to draw the row without reading the wakeup back.
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Mapping, Optional
 
-from src.server.database.wakeups.contract import as_datetime
+from src.server.database.wakeups.contract import as_datetime, check_of
 from src.tools.wakeups import kinds
 from src.server.contracts.wakeup_clock import clock, zone_name, zone_of
-from src.tools.wakeups.describe import schedule_of
+from src.tools.wakeups.describe import check_lines, schedule_of
 from src.tools.wakeups.kinds import NoticeDetail
 from src.tools.wakeups.wording import (
     BUILD_WAKE_LINES,
@@ -67,6 +68,9 @@ class WakeNotice:
     #: When it was set, and a series' next slot; the line reads both. Not sent.
     set_at: Optional[datetime] = None
     next_at: Optional[datetime] = None
+    #: How the look before it came out (its ``state``); None for a wakeup with
+    #: no check. What it found is in the line alone.
+    check: Optional[dict[str, Any]] = None
 
     def to_json(self) -> dict[str, Any]:
         out: dict[str, Any] = {
@@ -82,6 +86,7 @@ class WakeNotice:
             "fired_at": _iso(self.fired_at),
             "timezone": self.timezone,
             "cron": self.cron,
+            "check": self.check,
         }
         # A key per pack kind on disk, in its fixed order, so the reader finds
         # every kind's key whichever one fired.
@@ -133,6 +138,7 @@ def notice_payload(row: Mapping[str, Any], notice: str, seq: int) -> WakeNotice:
     # The next check is past the slots skipped while this one waited, or it
     # would name a time already gone.
     upcoming = seq + skipped
+    found = check_of(row, seq) if notice == "fire" else None
     return WakeNotice(
         wakeup_id=str(row.get("wakeup_id")),
         short_id=row.get("short_id"),
@@ -149,6 +155,7 @@ def notice_payload(row: Mapping[str, Any], notice: str, seq: int) -> WakeNotice:
         detail=detail,
         set_at=as_datetime(row.get("created_at")),
         next_at=schedule[upcoming] if upcoming < len(schedule) else None,
+        check={"state": found["state"]} if found else None,
     )
 
 
@@ -199,6 +206,11 @@ def wake_line(notice: WakeNotice, *, prefetched: Any = None, user_tz: str = "UTC
     return prefix + f"Your {notice.kind} wakeup {what} at {fire_time}."
 
 
+def check_still_fails(notices: Iterable[Mapping[str, Any]]) -> bool:
+    """Whether one of ``notices`` reports a failed check that will run again."""
+    return any((n.get("check") or {}).get("state") == "failed" and not n.get("last") for n in notices)
+
+
 async def user_timezone(user_id: str) -> str:
     from src.server.database.automation import get_user_timezone
 
@@ -238,6 +250,8 @@ async def render_notice(
         and not await _plan_still_holds(user_id, plan_hold)
     ):
         line = f"{line} {waited}"
+    if notice == "fire":
+        line = "\n".join([line, *check_lines(row, seq, user_tz)])
     return line, wake.to_json()
 
 

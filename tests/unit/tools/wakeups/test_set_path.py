@@ -120,6 +120,34 @@ async def test_a_label_is_stored_as_one_line_that_cannot_close_the_block(db):
     assert [r["label"] for r in db.rows] == ["brief /wakeup now", None]
 
 
+@pytest.mark.asyncio
+async def test_a_title_names_the_wakeup_and_a_long_name_is_cut(db):
+    # Models send `title` for the label, on the entry or in its check, and
+    # names a little over the column's width. Neither is worth a refusal.
+    ask = {"ask": "Has Adobe filed its 10-K for fiscal 2026?"}
+    text = await text_of(
+        {
+            "triggers": [
+                {"at": "2026-10-21T08:30", "title": "Morning brief"},
+                {"at": "2026-10-21T09:30", "check": {**ask, "title": "Adobe 10-K"}},
+                {"at": "2026-10-21T10:30", "label": "Kept", "title": "Dropped"},
+                {"at": "2026-10-21T11:30", "label": "x" * 48},
+            ]
+        }
+    )
+    assert "Not set" not in text
+    assert [r["label"] for r in db.rows] == ["Morning brief", "Adobe 10-K", "Kept", "x" * 39 + "…"]
+    assert db.rows[1]["check_spec"] == ask
+
+
+@pytest.mark.asyncio
+async def test_a_script_written_as_its_command_is_its_path(db):
+    # Run as written, it would name no file, and the first look would fail.
+    said = ["python3 watch/a.py", "python watch/b c.py", "watch/python3 d.py"]
+    await text_of({"triggers": [{"at": "2026-10-21T08:30", "check": {"script": s}} for s in said]})
+    assert [r["check_spec"]["script"] for r in db.rows] == ["watch/a.py", "watch/b c.py", "watch/python3 d.py"]
+
+
 @finance
 @pytest.mark.asyncio
 async def test_a_percent_from_now_names_the_price_it_measures_from(db, monkeypatch):
@@ -271,6 +299,45 @@ async def test_a_series_is_cut_at_24_checks(db):
     text = await text_of({"triggers": [{"cron": "*/10 * * * *", "timezone": "UTC"}]})
     assert "24 checks, stopping at the 24-check limit" in text
     assert len(db.rows[0]["schedule"]) == 24
+
+
+@pytest.mark.asyncio
+async def test_a_series_that_looks_first_may_run_to_100(db):
+    entry = {"cron": "*/10 * * * *", "timezone": "UTC", "check": {"script": "watch/new.py"}}
+    assert "100 checks, stopping at the 100-check limit" in await text_of({"triggers": [entry]})
+    assert len(db.rows[0]["schedule"]) == 100
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("check", "why"),
+    [
+        ({"ask": "Filed?", "script": "a.py"}, "check_one_of"),
+        ({"ask": "Filed?", "agent": "brief"}, "check_one_of"),
+        ({"steps": 4}, "check_one_of"),
+        ({"script": "a.py", "steps": 4}, "check_agents_own"),
+        ({"ask": "Filed?", "model": "m"}, "check_agents_own"),
+    ],
+)
+async def test_a_check_is_one_kind_with_only_its_own_fields(db, check, why):
+    text = await text_of({"triggers": [{"cron": "0 * * * *", "check": check}]})
+    assert approved.BUILD_TOOL_RESULTS[why] in text
+    assert db.rows == []
+
+
+@pytest.mark.asyncio
+async def test_a_checker_is_asked_after_before_it_is_set(db, monkeypatch):
+    """A name it can't use is found now, not at the first look."""
+    async def refusal(spec, user_id, *, shared):
+        return "no data server is named x" if spec.get("data") else None
+
+    monkeypatch.setattr("src.server.services.checks.checker.refusal", refusal)
+    entry = {"cron": "0 * * * *", "check": {"agent": "Any deal?", "script": "a.py", "data": ["x"]}}
+    assert "- check: no data server is named x." in await text_of({"triggers": [entry]})
+    assert db.rows == []
+    del entry["check"]["data"]
+    assert "Sends the checker first: Any deal (up to 8 steps, after a.py)." in await text_of({"triggers": [entry]})
+    assert db.rows[0]["check_spec"]["steps"] == 8
 
 
 @pytest.mark.asyncio

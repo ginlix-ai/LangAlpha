@@ -9,7 +9,29 @@ export type BaseWakeupKind = 'at' | 'cron';
  */
 export type WakeupKind = BaseWakeupKind | keyof PackWakeupKinds | (string & {});
 export type WakeupState =
-  | 'armed' | 'held' | 'held_usage' | 'held_plan' | 'fired' | 'finished' | 'lapsed' | 'expired' | 'cancelled';
+  | 'armed' | 'checking' | 'held' | 'held_usage' | 'held_plan' | 'fired' | 'finished' | 'lapsed' | 'expired' | 'cancelled';
+
+/** What one of a wakeup's checks found. `not_run` was not let to look. */
+export interface WakeupLook {
+  at: string;
+  state: 'quiet' | 'wake' | 'unsure' | 'failed' | 'not_run';
+  note: string;
+  woke: boolean;
+}
+
+/** What a wakeup has looked at before it wakes the agent: `target` is the
+ *  question, the script's path or the checker's brief. `script`, `steps` and
+ *  `data` are a checker's: what runs ahead of it, the most steps it may take
+ *  and the data servers it was given. `looks` come newest first. */
+export interface WakeupCheck {
+  kind: 'ask' | 'script' | 'agent';
+  target: string;
+  script: string | null;
+  steps: number | null;
+  data: string[];
+  model: string | null;
+  looks: WakeupLook[];
+}
 
 /** One wakeup of a thread, as the listing reads it. A legacy row is a
  *  target set before wakeups: `wakeup_id` is its target id and `short_id` null. */
@@ -31,6 +53,8 @@ export interface Wakeup extends PackWakeupFields {
   fired_at: string | null;
   /** When the Claude plan resets that a `held_plan` wakeup waits for. */
   plan_reset_at?: string | null;
+  /** Absent or null for one that wakes the agent without looking first. */
+  check?: WakeupCheck | null;
   cancellable: boolean;
   legacy: boolean;
   created_at: string;

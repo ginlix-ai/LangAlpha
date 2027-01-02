@@ -1,5 +1,5 @@
 import type { ComponentType } from 'react';
-import { ChartCandlestick, Database, FileText, Shapes, Telescope } from 'lucide-react';
+import { ChartCandlestick, Database, FileText, SearchCheck, Shapes, Telescope } from 'lucide-react';
 import { SubagentsRings } from '@/components/ui/subagents-rings';
 
 type Glyph = ComponentType<{ className?: string }>;
@@ -12,6 +12,7 @@ const SUBAGENT_GLYPH: Record<string, Glyph> = {
   'data-prep': Database,
   'equity-analyst': ChartCandlestick,
   'report-builder': FileText,
+  checker: SearchCheck,
 };
 
 /**

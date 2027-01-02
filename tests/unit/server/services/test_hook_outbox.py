@@ -1228,10 +1228,18 @@ class TestDrainerQuotas:
 
 
     @pytest.mark.asyncio
-    async def test_calls_waiting_on_their_turns_hold_up_nothing(self, monkeypatch):
+    @pytest.mark.parametrize(
+        ("ceiling", "kinds"),
+        [
+            ("CALLS_INFLIGHT_MAX", ("bot_call", "bot_mention")),
+            ("CHECKS_INFLIGHT_MAX", ("wakeup_check", "wakeup_check")),
+        ],
+    )
+    async def test_calls_waiting_on_their_turns_hold_up_nothing(self, monkeypatch, ceiling, kinds):
         """Ten calls to slow bots in ten chats all start on one drainer, and
         an agent message and a push still go through. Two calls in one chat
-        stay in order, and past the ceiling no further call is claimed."""
+        stay in order, and past the ceiling no further call is claimed. A
+        wakeup's checks, which wait as long, do the same under their own."""
         import asyncio
 
         from src.server.database.runs import outbox as outbox_db
@@ -1240,12 +1248,13 @@ class TestDrainerQuotas:
         def job(job_id: str, hook_type: str, key: str) -> dict:
             return {**_job(hook_type, ordering_key=key), "hook_outbox_id": job_id}
 
-        monkeypatch.setattr(hook_outbox, "CALLS_INFLIGHT_MAX", 11)
+        monkeypatch.setattr(hook_outbox, ceiling, 11)
+        first, second = kinds
         due = [
-            job(f"call-{n}", "bot_call" if n % 2 else "bot_mention", f"chat-{n}") for n in range(10)
+            job(f"call-{n}", first if n % 2 else second, f"chat-{n}") for n in range(10)
         ]
-        due.append(job("call-0-next", "bot_call", "chat-0"))
-        due += [job(f"late-{n}", "bot_call", f"late-{n}") for n in range(3)]
+        due.append(job("call-0-next", first, "chat-0"))
+        due += [job(f"late-{n}", first, f"late-{n}") for n in range(3)]
         held: dict[str, str] = {}
 
         async def claim(limit, *, excluded_hook_types=None, **_):
@@ -1281,7 +1290,7 @@ class TestDrainerQuotas:
         monkeypatch.setattr(outbox_db, "ack_outbox_job", ack)
         monkeypatch.setattr(hook_outbox, "POLL_INTERVAL", 0.01, raising=False)
         monkeypatch.setattr(outbox_port, "_EXECUTORS", {
-            "bot_call": call, "bot_mention": call, "agent_message": quick, "push": quick,
+            first: call, second: call, "agent_message": quick, "push": quick,
         })
         monkeypatch.setattr(hook_outbox, "_EXECUTORS", outbox_port._EXECUTORS)
 

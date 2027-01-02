@@ -165,6 +165,7 @@ TOOL_TO_SERVICE_MAPPING = {
     "TavilyResearchTool": "tavily_research",
     "ExaResearchTool": "exa_research",
     "ParallelResearchTool": "parallel_research",
+    "ParallelDecideTool": "parallel_decide",
 }
 
 

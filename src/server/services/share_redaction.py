@@ -19,6 +19,7 @@ from src.server.contracts.status import COMPUTER_WAIT_META
 from src.server.contracts.turn_kinds import is_notification_type
 from src.tools.agent_messages.tool import TOOL_NAME as MESSAGE_TOOL_NAME
 from src.tools.secretary._commands import HANDOFF_TOOL_NAME
+from src.tools.thread_status.tool import TOOL_NAME as THREAD_STATUS_TOOL_NAME
 from src.utils.nested import without_keys
 
 # Five things a turn carries name the owner's brokerage account: the provenance
@@ -61,7 +62,9 @@ _PRIVATE_QUERY_METADATA_KEYS = frozenset(
 # calls name the order too, by its id in the arguments, in the answer's
 # listing and in the rows its artifact lists as set or cancelled, so those go
 # as an order call's do.
-_WAKEUP_ORDER_KEYS = frozenset({"order"})
+# A wakeup's check goes the same way from the same places: what it asked, and
+# what it found, which may be anything a script of the owner's printed.
+_WAKEUP_PRIVATE_KEYS = frozenset({"order", "check"})
 # Keys naming the owner's account wherever they sit in an event: no share
 # renders them, and none is the viewer's to read.
 _OWNER_ID_KEYS = frozenset({"workspace_id", "user_id"})
@@ -110,6 +113,8 @@ _USER_ID_PAIR_LAST = re.compile(r"(?:,\s*)?" + _USER_ID_PAIR)
 _ANSWER_RULES: dict[str, Literal["blank", "scrub_user_id"]] = {
     **dict.fromkeys(_USER_DATA_TOOL_NAMES, "scrub_user_id"),
     WAKEUP_TOOL_NAME: "blank",
+    # It lists the same wakeups, each with its order and what its check found.
+    THREAD_STATUS_TOOL_NAME: "blank",
 }
 
 
@@ -199,7 +204,8 @@ def _cleared_call_ids(
 
 
 def _wakeup_args(args: Any) -> Any:
-    """A ``schedule_wakeup`` call's arguments less the order each trigger names.
+    """A ``schedule_wakeup`` call's arguments less the order each trigger names
+    and the check it takes first.
 
     The triggers stay listed, as the view reads a call that sets one as a
     change. A list sent as JSON text is read as the tool reads it, and one
@@ -215,7 +221,7 @@ def _wakeup_args(args: Any) -> Any:
             triggers = None
     if not isinstance(triggers, list):
         return {**args, "triggers": [{}]}
-    return {**args, "triggers": without_keys(triggers, _WAKEUP_ORDER_KEYS)}
+    return {**args, "triggers": without_keys(triggers, _WAKEUP_PRIVATE_KEYS)}
 
 
 def _anonymous_divider(data: dict[str, Any]) -> dict[str, Any]:
@@ -284,7 +290,7 @@ class ShareRedaction:
             )
             if "wakeup" in metadata:
                 metadata["wakeup"] = without_keys(
-                    metadata["wakeup"], _WAKEUP_ORDER_KEYS
+                    metadata["wakeup"], _WAKEUP_PRIVATE_KEYS
                 )
         content = (
             "" if is_notification_type(q.get("type")) else q.get("content")
@@ -311,7 +317,7 @@ class ShareRedaction:
             data = without_keys(data, {"report_source"})
             if isinstance(data.get("messages"), list):
                 data["messages"] = [
-                    {**m, "wakeup": without_keys(m["wakeup"], _WAKEUP_ORDER_KEYS)}
+                    {**m, "wakeup": without_keys(m["wakeup"], _WAKEUP_PRIVATE_KEYS)}
                     if isinstance(m, dict) and "wakeup" in m
                     else m
                     for m in data["messages"]
@@ -407,7 +413,7 @@ class ShareRedaction:
         )
         # An answer no call can be named for may be a wakeup's too.
         if call_name in (None, WAKEUP_TOOL_NAME) and isinstance(data.get("artifact"), dict):
-            data["artifact"] = without_keys(data["artifact"], _WAKEUP_ORDER_KEYS)
+            data["artifact"] = without_keys(data["artifact"], _WAKEUP_PRIVATE_KEYS)
         if call_name in (None, MESSAGE_TOOL_NAME) and isinstance(data.get("artifact"), dict):
             data["artifact"] = without_keys(data["artifact"], _MESSAGE_SLIP_PRIVATE_KEYS)
         content = data.get("content")

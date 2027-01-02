@@ -801,7 +801,37 @@
       "summaryCancelled_one": "取消 1 个",
       "summaryCancelled_other": "取消 {{count}} 个",
       "summaryCancelledAll": "全部取消",
-      "summaryEnded": "结束检查"
+      "summaryEnded": "结束检查",
+      "stateChecking": "正在检查",
+      "checkWeb": "先查网页，有情况再唤醒",
+      "checkAgent": "先由检查 Agent 查看，有情况再唤醒",
+      "checkScript": "先运行 {{file}}，有情况再唤醒",
+      "checkLast": "最近检查 {{time}} · {{found}}",
+      "checkField": {
+        "question": "问题",
+        "script": "脚本",
+        "task": "检查内容",
+        "data": "数据",
+        "steps": "步数",
+        "model": "模型"
+      },
+      "checkSteps_one": "1",
+      "checkSteps_other": "最多 {{count}} 步",
+      "glance": {
+        "quiet": "暂无新情况",
+        "wake": "上次检查已唤醒 Agent",
+        "unsure": "上次检查无法确定",
+        "failed": "上次检查失败",
+        "not_run": "上次检查未能运行"
+      },
+      "look": {
+        "quiet": "无新情况",
+        "wake": "已唤醒 Agent",
+        "unsure": "无法确定，已唤醒 Agent",
+        "failed": "检查失败",
+        "failed_woke": "检查失败，已唤醒 Agent",
+        "not_run": "未能运行"
+      }
     },
     "missingWorkspaceOrThread": "缺少工作区或对话信息",
     "accessDeniedTitle": "你没有权限查看此对话",

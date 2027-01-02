@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import type { TFunction } from 'i18next';
-import type { Wakeup } from '@/types/wakeups';
-import { chipLabel, nextFireAt, triggerText, wakeupsAt, zoneCity } from '../wakeupLabels';
+import type { Wakeup, WakeupCheck, WakeupLook } from '@/types/wakeups';
+import { checkSummary, chipLabel, glanceLabel, isPending, nextFireAt, triggerText, wakeupsAt, zoneCity } from '../wakeupLabels';
 
 function wakeup(over: Partial<Wakeup>): Wakeup {
   return {
@@ -79,5 +79,59 @@ describe('triggerText zone', () => {
       .toBe('labelRepeatZone Tokyo');
     expect(triggerText({ ...fields, timezone: 'America/Indianapolis' }, t, 'en-US', now, 'America/Indiana/Indianapolis'))
       .toBe('labelRepeat');
+  });
+});
+
+describe('checkSummary', () => {
+  // Echoes the key's last part and what it is given.
+  const t = ((key: string, o?: Record<string, string>) => [key.split('.').at(-1), ...Object.values(o ?? {})].join(' ')) as unknown as TFunction;
+  const now = Date.parse('2030-03-06T12:00:00Z');
+  const summary = (over: Partial<WakeupCheck>) =>
+    checkSummary({ kind: 'script', target: 'watch/check.py', script: null, steps: null, data: [], model: null, looks: [], ...over }, t, 'en-US', now, 'UTC');
+  const look = (over: Partial<WakeupLook>): WakeupLook => ({ at: '2030-03-06T09:15:00Z', state: 'quiet', note: '', woke: false, ...over });
+
+  it('says what it will look at until it has looked', () => {
+    expect(summary({})).toBe('checkScript check.py');
+    expect(summary({ kind: 'agent', target: 'Any deal?' })).toBe('checkAgent');
+  });
+
+  it('says what the newest look came to', () => {
+    expect(summary({ looks: [look({}), look({ state: 'wake', woke: true })] })).toBe('checkLast 9:15 AM quiet');
+  });
+
+  it('tells a failure that woke the agent from one only logged', () => {
+    expect(summary({ looks: [look({ state: 'failed' })] })).toBe('checkLast 9:15 AM failed');
+    expect(summary({ looks: [look({ state: 'failed', woke: true })] })).toBe('checkLast 9:15 AM failed_woke');
+  });
+});
+
+describe('glanceLabel', () => {
+  const t = ((key: string, o?: Record<string, string>) => [key.split('.').slice(-2).join('.'), ...Object.values(o ?? {})].join(' ')) as unknown as TFunction;
+  const now = Date.parse('2030-03-06T12:00:00Z');
+  const glance = (over: Partial<Wakeup>) =>
+    glanceLabel(wakeup({ kind: 'cron', next_fire_at: '2030-03-06T15:00:00Z', fires_done: 3, fires_total: 12, ...over }), t, 'en-US', now, 'UTC');
+  const check = (looks: WakeupLook[]): WakeupCheck => ({ kind: 'ask', target: 'Filed?', script: null, steps: null, data: [], model: null, looks });
+
+  it('says when it is next due, and what its last check came to', () => {
+    expect(glance({})).toBe('wakeups.stateNext 3:00 PM');
+    expect(glance({ check: check([]) })).toBe('wakeups.stateNext 3:00 PM');
+    expect(glance({ check: check([{ at: '2030-03-06T09:00:00Z', state: 'quiet', note: 'no', woke: false }]) }))
+      .toBe('wakeups.stateNext 3:00 PM · glance.quiet');
+  });
+
+  it('says where one stands that is not waiting for its time', () => {
+    expect(glance({ state: 'checking' })).toBe('wakeups.stateChecking');
+    expect(glance({ state: 'held_usage' })).toBe('wakeups.stateHeldUsage');
+  });
+
+  it("leaves a pack's kind to its own lines", () => {
+    expect(glance({ kind: 'price' })).toBeNull();
+  });
+});
+
+describe('isPending', () => {
+  it('counts a wakeup whose check is running', () => {
+    expect(isPending(wakeup({ state: 'checking' }))).toBe(true);
+    expect(isPending(wakeup({ state: 'fired' }))).toBe(false);
   });
 });

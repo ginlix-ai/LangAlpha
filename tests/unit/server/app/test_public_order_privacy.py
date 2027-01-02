@@ -394,3 +394,39 @@ async def test_replay_keeps_a_wakeup_on_an_order_to_its_label(public_client):
     assert answer["data"]["artifact"]["set"] == [
         {"wakeup_id": "w_ab12", "kind": "order", "label": "AAPL buy fill"}
     ]
+
+
+async def test_replay_keeps_what_a_wakeups_check_asked_and_found_to_the_owner(public_client):
+    """A check's finding may be anything a script of the owner's printed, and
+    reaches a turn by every way a wakeup's order does."""
+    check = {"kind": "script", "target": "holdings.py", "looks": [{"state": "wake", "note": "cash 52,118"}]}
+    notice = {"wakeup_id": "w-1", "label": "Cash", "kind": "cron", "check": {"state": "wake", "note": "cash 52,118"}}
+    row = {"wakeup_id": "w-1", "kind": "cron", "label": "Cash", "check": check}
+    body, _ = await _replay(
+        public_client,
+        [
+            {"event": "steering_delivered", "data": {"messages": [{"content": "", "wakeup": notice, "timestamp": 1.0}]}},
+            _call("schedule_wakeup", {"triggers": [{"cron": "0 9 * * *", "check": {"script": "holdings.py"}}]}),
+            {
+                "event": "tool_call_result",
+                "data": {
+                    "tool_call_id": "call_abc", "content": "Last check 09:00, woke you: cash 52,118",
+                    "artifact": {"quiet": False, "changed": True, "set": [row], "cancelled": [row]},
+                },
+            },
+        ],
+        later_events=[],
+        later_metadata={"wakeup": {"v": 1, "notices": [notice]}},
+        later_query={"type": "wakeup", "content": "<wakeup>cash 52,118</wakeup>"},
+    )
+    assert "52,118" not in body and "holdings.py" not in body
+
+
+async def test_replay_keeps_a_thread_status_answer_to_the_owner(public_client):
+    answer = {"tool_call_id": "call_abc", "content": "w_3fa9  wakeup · Cash. Last check 09:00, quiet: cash 52,118"}
+    body, _ = await _replay(
+        public_client,
+        [_call("ThreadStatus", {"id": "w_3fa9"}), {"event": "tool_call_result", "data": answer}],
+        later_events=[],
+    )
+    assert "52,118" not in body
