@@ -30,7 +30,7 @@ async def test_filters_map_to_the_api(vendor):
         {"search_type": "fast"},
     )
     body = api.body
-    assert api.calls[0]["headers"] == {"Authorization": "Bearer test-key"}
+    assert api.calls[0]["headers"] == {"Authorization": "Bearer test-key", "X-Pplx-Integration": "langalpha"}
     assert body["search_type"] == "fast"
     assert body["max_results"] == 20
     assert body["search_after_date_filter"] == "09/01/2026"
