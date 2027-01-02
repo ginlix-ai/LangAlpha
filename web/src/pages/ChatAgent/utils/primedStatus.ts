@@ -36,10 +36,12 @@ export function primeWorkflowStatus(threadId: string): void {
  * whose primed read failed, asks again with `ask`, the caller's own read.
  *
  * A primed answer is asked again when the user feed has reported anything
- * about the thread since it was sent. A run another tab or an automation
- * started, or started and finished, between boot and the view's mount is one
- * the view's catch-up takes as seen, so this read is the only one that would
- * show it, with the token totals and the rest the status carries.
+ * about the thread since it was sent, unless that only names the completed run
+ * the answer names, as the feed's first snapshot does for an unread thread. A
+ * run another tab or an automation started, or started and finished, between
+ * boot and the view's mount is one the view's catch-up takes as seen, so this
+ * read is the only one that would show it, with the token totals and the rest
+ * the status carries.
  */
 export async function readWorkflowStatus(
   threadId: string,
@@ -50,7 +52,7 @@ export async function readWorkflowStatus(
   if (entry && Date.now() - entry.sentAt <= PRIMED_MAX_AGE_MS) {
     try {
       const status = await entry.status;
-      if (feedMark(threadId) === entry.feed) return { status, sentAt: entry.sentAt };
+      if (feedMark(threadId) === entry.feed || matchesCompletedRun(threadId, status)) return { status, sentAt: entry.sentAt };
     } catch {
       // Asked again below, as a load with nothing primed would.
     }
@@ -62,4 +64,13 @@ export async function readWorkflowStatus(
 function feedMark(threadId: string): string {
   const seen = threadFeedObservation(threadId);
   return seen ? `${seen.runId ?? ''}:${seen.runSeq ?? ''}:${seen.status}` : '';
+}
+
+/** Whether the feed's last word is the completed run the status already names.
+ *  One whose messages wait is asked for again: they can change with no new run. */
+function matchesCompletedRun(threadId: string, status: WorkflowStatusResponse): boolean {
+  const seen = threadFeedObservation(threadId);
+  return status.status === 'completed' && !status.can_reconnect
+    && !status.waiting_for_computer && !status.pending_steers?.length
+    && !!seen?.runId && seen.runId === status.latest_run_id && seen.status === status.status;
 }
