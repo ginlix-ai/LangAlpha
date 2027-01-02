@@ -47,10 +47,18 @@ async def _standing(
 
 
 @asynccontextmanager
-async def _session(
-    user_id: str, workspace: dict[str, Any], server: str, connector: str
+async def host_session(
+    user_id: str,
+    workspace: dict[str, Any],
+    server: str,
+    connector: str,
+    *,
+    lane: str | None = None,
+    refusals: list[str] | None = None,
 ) -> AsyncIterator[Any]:
-    """One relay session on the user's own grant, bounded as a whole.
+    """One relay session on the user's own grant, bounded as a whole. ``lane``
+    is whose budget it spends there (``relay_jwt``), ``refusals`` what the
+    relay refused it with (``relay_http_client``).
 
     The grant has to dial ``connector`` too: an organization's connector takes
     a name over from the user's own, whose row stays as it was.
@@ -73,9 +81,12 @@ async def _session(
         sandbox_id=None,
         computer_id=str(computer_id),
         caller=CALLER_HOST,
+        lane=lane,
     )
     async with asyncio.timeout(CALL_TIMEOUT_S):
-        async with relay_mcp_client(grant_id, token=minted.token, check_results=False) as client:
+        async with relay_mcp_client(
+            grant_id, token=minted.token, check_results=False, refusals=refusals
+        ) as client:
             yield client
 
 
@@ -90,7 +101,7 @@ async def read_page(
     the chat, and nothing on the list is more than its own server can do.
     """
     await _standing(user_id, workspace, server, tool, connector)
-    async with _session(user_id, workspace, server, connector) as client:
+    async with host_session(user_id, workspace, server, connector) as client:
         contents, tools = await asyncio.gather(client.read_resource(uri), client.list_tools())
     page = next((c for c in contents if c.mime_type == APP_MIME), None)
     if page is None:
@@ -128,7 +139,7 @@ async def call_tool(
     standing = await _standing(user_id, workspace, server, tool, connector)
     if connector_families.governed_action(standing.vendor, tool) is not None:
         raise AppRefused(f"{tool} runs only from the chat, where you can approve it")
-    async with _session(user_id, workspace, server, connector) as client:
+    async with host_session(user_id, workspace, server, connector) as client:
         result = await client.call_tool_mcp(tool, arguments)
     return result.model_dump(mode="json", by_alias=True, exclude_none=True)
 
@@ -138,6 +149,6 @@ async def read_resource(
 ) -> dict[str, Any]:
     """One resource of its own server the page asked for, as the server gives it."""
     await _standing(user_id, workspace, server, tool, connector)
-    async with _session(user_id, workspace, server, connector) as client:
+    async with host_session(user_id, workspace, server, connector) as client:
         result = await client.read_resource_mcp(uri)
     return result.model_dump(mode="json", by_alias=True, exclude_none=True)

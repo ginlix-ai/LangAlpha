@@ -96,7 +96,7 @@ function PreviewPane({ tab, entry, active, workspaceId, onRefresh }: PreviewPane
       reloadToken={entry?.reloadToken}
       onRefresh={onRefresh}
       bridge={workspaceId
-        ? { grantKey: link && entry?.url ? appGrantKey({ code: link.code, command_key: entry.commandKey }) : null, active }
+        ? { grantKey: link && entry?.url ? appGrantKey({ code: link.code, command_key: entry.commandKey }) : null, active, workspaceId }
         : undefined}
     />
   );

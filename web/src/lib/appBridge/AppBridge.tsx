@@ -6,12 +6,15 @@ import { useTheme } from '@/contexts/ThemeContext';
 import { useLocale } from '@/hooks/useLocale';
 import { useServerPacks } from '@/hooks/useServerPacks';
 import { messageOrigin } from '@/pages/ChatAgent/components/viewers/frameHost';
+import { accessItems, itemGranted } from './accessItems';
 import { ConsentBar } from './ConsentBar';
 import { kitStrings, readTheme } from './hostContext';
 import { BadRequest } from './entries';
 import { methodEntry } from './methods';
+import { callPageTool, parseToolCall, TOOL_METHOD, toolAllowed, ToolCallError, useToolVerdicts } from './pageTools';
 import {
   ASK_FIRST,
+  isToolScope,
   offeredScopes,
   PROTOCOL_VERSION,
   parseAppMessage,
@@ -72,10 +75,15 @@ function userActive(): boolean {
   return activation ? activation.isActive : false;
 }
 
+/** Before a document says what it reads; one value, so nothing derived from it changes by itself. */
+const NOTHING: readonly Scope[] = [];
+
 /** How a frame is answered, whichever surface frames it. */
 export interface BridgeOptions {
   /** What the user's grants to the frame are kept under (`appGrantKey`); null answers it but keeps none. */
   grantKey: string | null;
+  /** The workspace the frame's document is in, whose connectors it may read. Without one it reads none. */
+  workspaceId?: string | null;
   /** What the consent bar calls the frame. */
   subject?: 'app' | 'page';
   /**
@@ -139,7 +147,7 @@ interface Session {
 type Phase = 'open' | 'gone' | 'unmounted';
 
 function Bridge({
-  frameRef, src, loaded = false, grantKey, subject = 'app', active = true, consent, onAsked,
+  frameRef, src, loaded = false, grantKey, workspaceId = null, subject = 'app', active = true, consent, onAsked,
 }: AppBridgeProps): React.ReactElement | null {
   const { i18n } = useTranslation();
   const locale = useLocale();
@@ -175,7 +183,8 @@ function Bridge({
   // for in one task both count.
   const held = useRef(new Set<string>());
   const [takeToken] = useState(tokenBucket);
-  const allowed = (s: Scope) => !ASK_FIRST.has(s) || granted.has(s);
+  const verdicts = useToolVerdicts(workspaceId, asked ?? NOTHING);
+  const allowed = (s: Scope) => (isToolScope(s) ? toolAllowed(s, verdicts.get(s), granted) : !ASK_FIRST.has(s) || granted.has(s));
 
   const post = useCallback((msg: Unversioned<PageMessage>) => {
     const win = frameRef.current?.contentWindow;
@@ -278,10 +287,37 @@ function Bridge({
     });
   };
 
+  const failWith = (id: string, e: unknown) => {
+    const code = e instanceof ToolCallError ? e.code : e instanceof BadRequest ? 'bad_request' : 'failed';
+    fail(id, code, (e instanceof Error && e.message) || 'Request failed');
+  };
+
+  /** A connector's tool: gated by the tool itself, and by the server, which says what a page may call. */
+  const callTool = async (msg: Call, mine: Session) => {
+    const { id } = msg;
+    const told = (scope: Scope) => mine.sent.grant.split(',').includes(scope);
+    try {
+      if (msg.type === 'sub') throw new BadRequest(`${msg.method} cannot be streamed.`);
+      const tool = parseToolCall(msg.params);
+      if (!mine.asked.includes(tool.scope)) throw new ToolCallError('scope', `Add ${tool.scope} to this page's la-scopes to read it.`);
+      if (!workspaceId) throw new ToolCallError('unavailable', 'Connectors are not available here.');
+      if (!takeToken()) throw new ToolCallError('rate', 'Too many requests; slow down.');
+      const before = told(tool.scope);
+      const data = await callPageTool(tool, { workspaceId, asked: mine.asked, granted, queryClient });
+      if (session.current !== mine) return;
+      // Taken back while the call was under way.
+      if (before && !told(tool.scope)) throw new ToolCallError('scope', `This app has no access to ${tool.scope}.`);
+      post({ type: 'res', id, ok: true, data });
+    } catch (e) {
+      if (session.current === mine) failWith(id, e);
+    }
+  };
+
   /** A read or a subscription: scope and rate are checked before any data is. */
   const call = async (msg: Call, mine: Session) => {
     const { id } = msg;
     const live = () => session.current === mine;
+    if (msg.method === TOOL_METHOD) return callTool(msg, mine);
     const entry = methodEntry(msg.method, offered);
     if (!entry) return fail(id, 'bad_request', `Unknown method ${msg.method}`);
     const refused = () => fail(id, 'scope', `This app has no access to ${entry.scope}.`);
@@ -320,8 +356,7 @@ function Bridge({
         throw e;
       }
     } catch (e) {
-      if (!live()) return;
-      fail(id, e instanceof BadRequest ? 'bad_request' : 'failed', (e instanceof Error && e.message) || 'Request failed');
+      if (live()) failWith(id, e);
     }
   };
 
@@ -400,7 +435,7 @@ function Bridge({
       post({ type: 'locale', locale, strings: kitStrings(i18n, locale) });
     }
   });
-  useEffect(() => { sync(); }, [granted, theme, locale]);
+  useEffect(() => { sync(); }, [granted, verdicts, theme, locale]);
 
   // A pack the server stops running takes back what it gave the page: its
   // scopes leave what the session asked for (the next grant says so) and its
@@ -425,7 +460,7 @@ function Bridge({
     if (active) reportAsked();
   }, [asked, active]);
 
-  const pending = (asked ?? []).filter((s) => !allowed(s));
+  const pending = accessItems(asked ?? NOTHING, verdicts).filter((item) => !itemGranted(item, granted));
   const dismissed = consent ? consent.dismissed : dismissedHere;
   const showBar = pending.length > 0 && !dismissed && !!grantKey;
 
@@ -437,7 +472,7 @@ function Bridge({
           subject={subject}
           pending={pending}
           visible={active}
-          onAllow={() => grant(pending)}
+          onAllow={() => grant(pending.flatMap((item) => item.grants))}
           onDismiss={consent ? consent.onDismiss : () => setDismissedHere(true)}
         />
       )}

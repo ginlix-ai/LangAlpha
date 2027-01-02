@@ -74,6 +74,8 @@ export type SharedFileMetadata = SharedPublicFileMetadata | SharedOwnerFileMetad
 export interface SharedAppMetadata {
   kind: 'app';
   title: string;
+  /** The workspace the app runs in. Absent from an older server. */
+  workspace_id?: string;
   url: string;
   /** The fingerprint of the command behind `url`, which the owner's grant is kept under beside the code. */
   command_key?: string | null;

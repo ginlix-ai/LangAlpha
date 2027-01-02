@@ -141,7 +141,7 @@ export function ArtifactFrames({
             groundKey={filePath}
             onBridge={live.onBridge}
             // The owner's own view: a page built on the kit shows their data.
-            kit={{ grantKey: record?.code ?? null, active: liveShown }}
+            kit={{ grantKey: record?.code ?? null, active: liveShown, workspaceId }}
             overlay={(bridge, frameView) => (
               // Its own boundary: the layer's chunk loading must not hide the frame.
               <Suspense fallback={null}>

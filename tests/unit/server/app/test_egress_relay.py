@@ -2847,7 +2847,7 @@ class TestPaidCallDispatch:
         budgets: dict[str, float] = {}
 
         @asynccontextmanager
-        async def _grant_slot(grant_id, *, budget_s=0.0):
+        async def _grant_slot(grant_id, *, budget_s=0.0, lane=None):
             from src.server.services.egress.limits import HeldSlot
 
             budgets["grant"] = budget_s

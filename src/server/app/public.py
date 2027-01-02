@@ -239,6 +239,8 @@ async def _link_metadata(
         return {
             "kind": "app",
             "title": link.display_title,
+            # Whose connectors the app may read through the page framing it.
+            "workspace_id": str(link.workspace_id),
             # With the URL, so the page keys the owner's grant by the command
             # this URL's app was started with and by no earlier one.
             "command_key": preview.command_key,

@@ -78,6 +78,13 @@ CALLER_SANDBOX = "sandbox"
 CALLER_HOST = "host"
 _CALLERS = frozenset({CALLER_SANDBOX, CALLER_HOST})
 
+# Whose share of a grant's budget a request spends (``limits.acquire_slot``).
+# A page the agent wrote polls for as long as it is open, so its calls are
+# counted apart: however it loops, the agent's own calls and orders on the same
+# connection keep their whole budget. A token that names no lane is the agent's.
+LANE_PAGE = "page"
+_LANES = frozenset({LANE_PAGE})
+
 
 @dataclass(frozen=True)
 class RelayClaims:
@@ -88,6 +95,7 @@ class RelayClaims:
     expires_at: int
     caller: str = CALLER_SANDBOX
     computer_id: str | None = None
+    lane: str | None = None
 
     @property
     def identity(self) -> str | None:
@@ -128,10 +136,13 @@ def mint_relay_jwt(
     computer_id: str | None = None,
     ttl_seconds: int = DEFAULT_TTL_SECONDS,
     caller: str = CALLER_SANDBOX,
+    lane: str | None = None,
 ) -> MintedJwt:
     """Raises ``RelaySecretError`` when the secret is too short to sign with."""
     if caller not in _CALLERS:
         raise ValueError(f"unknown relay caller {caller!r}")
+    if lane is not None and lane not in _LANES:
+        raise ValueError(f"unknown relay lane {lane!r}")
     key = relay_jwt_signing_key(secret)
     now = int(time.time())
     expires_at = now + ttl_seconds
@@ -146,6 +157,8 @@ def mint_relay_jwt(
         "exp": expires_at,
         "jti": uuid.uuid4().hex,
     }
+    if lane is not None:
+        payload["lane"] = lane
     for name, value in (("sandbox_id", sandbox_id), ("computer_id", computer_id)):
         claim = identity_claim(value)
         if claim is not None:
@@ -203,6 +216,9 @@ def validate_relay_jwt(secret: str, token: str) -> RelayClaims:
     caller = payload.get("caller", CALLER_SANDBOX)
     if caller not in _CALLERS:
         raise RelayJwtError("invalid relay token")
+    lane = payload.get("lane")
+    if lane is not None and lane not in _LANES:
+        raise RelayJwtError("invalid relay token")
     return RelayClaims(
         user_id=payload["sub"],
         workspace_id=payload["workspace_id"],
@@ -211,6 +227,7 @@ def validate_relay_jwt(secret: str, token: str) -> RelayClaims:
         expires_at=int(payload["exp"]),
         caller=caller,
         computer_id=identities["computer_id"],
+        lane=lane,
     )
 
 

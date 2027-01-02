@@ -4271,7 +4271,7 @@ async function bridgeTables() {
       const words: Record<string, string> = {};
       for (const locale of ['en-US', 'zh-CN']) {
         await act(async () => { await i18n.changeLanguage(locale); });
-        const bar = render(createElement(ConsentBar, { subject: 'app', pending: [scope], visible: true, onAllow: () => {}, onDismiss: () => {} }));
+        const bar = render(createElement(ConsentBar, { subject: 'app', pending: [{ kind: 'scope' as const, id: scope, grants: [scope], scope }], visible: true, onAllow: () => {}, onDismiss: () => {} }));
         words[locale] = bar.container.textContent ?? '';
         cleanup();
       }

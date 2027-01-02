@@ -47,6 +47,8 @@
     "label": "Data access",
     "title": "What this dashboard can read",
     "hint": "Market data is always available. These are yours, so it reads them only while you allow it.",
+    "connector": "{{name}} data",
+    "tool": "{{tool}} in {{name}} (may change things there)",
     "scope": {
       "portfolio": "Portfolio",
       "threads": "Recent threads"

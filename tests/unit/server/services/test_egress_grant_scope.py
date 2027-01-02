@@ -145,9 +145,9 @@ class TestHeaderKind:
         assert refs == []
 
     @pytest.mark.asyncio
-    async def test_a_row_with_no_directly_bound_tool_earns_none(self):
-        # The sandbox reaches a header row with the row's own headers and needs
-        # no grant, so only a directly bound tool spends one.
+    async def test_a_row_with_no_directly_bound_tool_still_earns_one(self):
+        # No model call spends it, but a page the agent wrote may read the
+        # server with no turn behind it.
         server = _server()
         refs = await grant_refs(
             _resolved(_entry(server, bound=False)),
@@ -155,7 +155,7 @@ class TestHeaderKind:
             snapshots=_snapshots((server, "ok")),
         )
 
-        assert refs == []
+        assert [ref.server_name for ref in refs] == [server.name]
 
     @pytest.mark.asyncio
     async def test_a_stdio_row_never_earns_one(self):

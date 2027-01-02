@@ -6,6 +6,7 @@ the shape: a tool reachable from a group the user declined, a group nobody
 declared, or a write filed where a reader belongs.
 """
 
+import re
 from dataclasses import replace
 from itertools import combinations
 
@@ -26,7 +27,7 @@ from src.server.services.brokerage_capabilities import (
     order_tool,
     required_groups,
 )
-from src.packs.finance.brokerage_curation import CURATION, UNCURATED
+from src.packs.finance.brokerage_curation import CURATION, READS, UNCURATED
 from src.server.services.brokerage_orders import ibkr, moomoo, robinhood, webull
 from src.server.services.brokerages import brokerage_names
 
@@ -446,3 +447,25 @@ def test_robinhood_advanced_orders_and_approvals_are_gated_orders():
     for tool in ("get_advanced_orders", "get_trade_approvals", "get_trade_approval_setting"):
         assert curated("robinhood").group_of_tool(tool) == "account"
     assert curated("robinhood").group_of_tool("review_advanced_order") == "order_preview"
+
+
+@pytest.mark.parametrize("vendor", VENDORS)
+def test_a_page_reads_no_order_tool_and_nothing_uncurated(vendor: str) -> None:
+    """A page's call has nobody watching it, so a tool marked as a read must be
+    one we classified, and never one that places, changes or cancels an order."""
+    policy = curated(vendor)
+    named = {t for tools in CURATION[vendor].values() for t in tools}
+    assert set(READS.get(vendor, ())) <= named
+    assert not [t for t in _ORDER_TOOLS.get(vendor, {}) if policy.reads(t)]
+    assert not [t for t in UNCURATED.get(vendor, ()) if policy.reads(t)]
+    assert not policy.reads("a_tool_the_vendor_added_since")
+
+
+def test_what_a_page_may_read_unattended_is_named_as_a_read():
+    """A tool filed under a group of reads is open to a page at once, so one
+    that is not named as a read has to be looked at here first."""
+    groups = {g.key for g in GROUPS if g.reads}
+    open_to_pages = {t for tools in CURATION.values() for g in groups & tools.keys() for t in tools[g]}
+    named = re.compile(r"(get|list|quote|account|search|crypto_account|sim_trade|run_saved)(_|$)")
+    checked = {"news_search", "trading_margin_ratio", "whats_new"}
+    assert {t for t in open_to_pages.union(*READS.values()) if not named.match(t)} == checked

@@ -26,6 +26,7 @@ from dataclasses import dataclass
 
 from harness.config.core import MAX_RELAY_TIMEOUT_S
 from src.server.services.egress.errors import RelayError, RelayRejection
+from src.server.services.egress.relay_jwt import LANE_PAGE
 from src.utils.cache.slot_guard import (
     SlotAdmission,
     acquire_slot_member,
@@ -39,6 +40,11 @@ logger = logging.getLogger(__name__)
 # most a handful of concurrent tool calls.
 RATE_LIMIT_RPM = 120
 CONCURRENCY_LIMIT = 4
+
+#: A lane's own budget on a grant, counted apart from the agent's above:
+#: requests a minute, and in flight. One tool call from a page opens a session
+#: of its own, so it is two to four requests.
+LANE_BUDGETS: dict[str, tuple[int, int]] = {LANE_PAGE: (90, 2)}
 
 #: The longest a request waits for its slots (a grant's, then a shared
 #: key's), counted from its start, before it is refused as limited. The
@@ -138,12 +144,13 @@ class HeldSlot:
 
 
 @asynccontextmanager
-async def acquire_slot(grant_id: str, *, budget_s: float = 0.0):
+async def acquire_slot(grant_id: str, *, budget_s: float = 0.0, lane: str | None = None):
     """Hold one concurrency slot for the duration of a relayed request. With
     every slot taken the request waits for one, polling cheaply, at most
     ``SLOT_WAIT_S`` or ``budget_s``, whichever is less (none by default), then
     is refused as limited. It waits before the grant read, so a waiting
-    request costs no database or key work."""
+    request costs no database or key work. ``lane`` spends that lane's own
+    budget on the grant (``LANE_BUDGETS``) rather than the agent's."""
     from src.utils.cache.redis_cache import get_cache_client
 
     cache = get_cache_client()
@@ -153,9 +160,14 @@ async def acquire_slot(grant_id: str, *, budget_s: float = 0.0):
         return
     redis = cache.client
 
+    per_minute, in_flight = RATE_LIMIT_RPM, CONCURRENCY_LIMIT
+    spender = grant_id
+    if lane is not None:
+        per_minute, in_flight = LANE_BUDGETS[lane]
+        spender = f"{grant_id}:{lane}"
     minute = int(time.time() // 60)
-    rate_key = f"egress:rate:{grant_id}:{minute}"
-    conc_key = f"egress:conc:{grant_id}"
+    rate_key = f"egress:rate:{spender}:{minute}"
+    conc_key = f"egress:conc:{spender}"
 
     try:
         async with redis.pipeline(transaction=True) as pipe:
@@ -166,7 +178,7 @@ async def acquire_slot(grant_id: str, *, budget_s: float = 0.0):
         logger.warning("[egress_limits] rate check failed; failing open", exc_info=True)
         yield HeldSlot()
         return
-    if int(count) > RATE_LIMIT_RPM:
+    if int(count) > per_minute:
         raise RelayLimited("rate")
 
     deadline = time.monotonic() + max(0.0, min(SLOT_WAIT_S, budget_s))
@@ -175,7 +187,7 @@ async def acquire_slot(grant_id: str, *, budget_s: float = 0.0):
             admitted = await _take_member(
                 redis,
                 conc_key,
-                limit=CONCURRENCY_LIMIT,
+                limit=in_flight,
                 stale_after=_CONC_STALE_AFTER,
                 ttl=_CONC_KEY_TTL,
             )

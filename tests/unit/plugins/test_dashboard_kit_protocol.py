@@ -38,6 +38,8 @@ def _host():
     version = int(re.search(r"PROTOCOL_VERSION = (\d+);", protocol).group(1))
     scopes = _scopes(protocol, "const BASE_SCOPES: readonly Omit<PackBridgeScope, 'place'>[] = [")
     names = _methods((BRIDGE / "methods.ts").read_text(), "const BASE_METHODS = {")
+    # The connectors' call is answered by the bridge itself, outside the table.
+    names.add(re.search(r"TOOL_METHOD = '([\w.]+)'", (BRIDGE / "pageTools.ts").read_text()).group(1))
     for slot in sorted(PACKS.glob("*/slots/bridgeProtocol.ts")):
         scopes |= _scopes(slot.read_text(), "scopes: [")
     for slot in sorted(PACKS.glob("*/slots/bridge.ts")):

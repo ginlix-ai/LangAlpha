@@ -342,6 +342,7 @@ src.server.pack_api.connectors.Curation.allow_unclassified: field #6 bool = True
 src.server.pack_api.connectors.Curation.always_denied: field #2 frozenset[str] = frozenset()
 src.server.pack_api.connectors.Curation.oauth_scopes: field #5 Mapping[str, tuple[str, ...]] = ...
 src.server.pack_api.connectors.Curation.overlays: field #3 Mapping[str, Mapping[str, str]] = ...
+src.server.pack_api.connectors.Curation.reads: field #7 frozenset[str] = frozenset()
 src.server.pack_api.connectors.Curation.tools: field #1 Mapping[str, tuple[str, ...]] = ...
 src.server.pack_api.connectors.GovernedFrame: protocol
 src.server.pack_api.connectors.GovernedFrame.audit: implement method def (self, machine: str, status: int) -> None
@@ -351,6 +352,7 @@ src.server.pack_api.connectors.Group.allowed_bindings: field #7 frozenset[Bindin
 src.server.pack_api.connectors.Group.default_binding: field #6 Binding = 'computer'
 src.server.pack_api.connectors.Group.key: required field #1 str
 src.server.pack_api.connectors.Group.order: required field #2 int
+src.server.pack_api.connectors.Group.reads: field #8 bool = False
 src.server.pack_api.connectors.Group.requires: field #3 tuple[str, ...] = ()
 src.server.pack_api.connectors.Group.rule_gated: field #5 bool = False
 src.server.pack_api.connectors.Group.words: field #4 str = ''

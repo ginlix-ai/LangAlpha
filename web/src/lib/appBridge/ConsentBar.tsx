@@ -2,7 +2,8 @@ import React, { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ShieldCheck } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { scopeLabelKey, type Scope } from './protocol';
+import type { AccessItem } from './accessItems';
+import { scopeLabelKey } from './protocol';
 
 /**
  * How long Allow stays off once the bar, or what it asks for, appears: the
@@ -14,8 +15,8 @@ const ARM_MS = 600;
 interface ConsentBarProps {
   /** How the bar names the frame: a running app, or a page. */
   subject: 'app' | 'page';
-  /** The ask-first scopes the frame declared and the user has not allowed. */
-  pending: Scope[];
+  /** What the frame declared that is the user's to allow and is not allowed yet. */
+  pending: AccessItem[];
   /** On screen; a bar in a layer out of sight never arms. */
   visible: boolean;
   onAllow: () => void;
@@ -26,7 +27,7 @@ interface ConsentBarProps {
 export function ConsentBar({ subject, pending, visible, onAllow, onDismiss }: ConsentBarProps): React.ReactElement {
   const { t } = useTranslation();
   // Armed per showing: the bar on screen asking for this set.
-  const showing = visible ? pending.join(',') : '';
+  const showing = visible ? pending.flatMap((item) => item.grants).join(',') : '';
   const [arm, setArm] = useState({ showing: '', ready: false });
   if (arm.showing !== showing) setArm({ showing, ready: false });
   useEffect(() => {
@@ -35,7 +36,20 @@ export function ConsentBar({ subject, pending, visible, onAllow, onDismiss }: Co
     return () => clearTimeout(timer);
   }, [showing]);
   const armed = arm.showing === showing && arm.ready;
-  const scopes = pending.map((s) => t(scopeLabelKey(s))).join(t('appBridge.and'));
+  const page = subject === 'page';
+  const reads = pending.flatMap((item) =>
+    item.kind === 'scope' ? [t(scopeLabelKey(item.scope))] : item.kind === 'connector' ? [t('appBridge.connector', { name: item.label })] : []);
+  // A tool nothing says only reads is asked for by its own name.
+  const named = new Map<string, string[]>();
+  for (const item of pending) if (item.kind === 'tool') named.set(item.label, [...(named.get(item.label) ?? []), item.tool]);
+  const sentences = [
+    ...(reads.length ? [t(page ? 'appBridge.asksPage' : 'appBridge.asksApp', { scopes: reads.join(t('appBridge.and')) })] : []),
+    ...[...named].map(([name, tools], i) => {
+      const first = i === 0 && !reads.length;
+      const key = !first ? 'appBridge.asksAlsoTool' : page ? 'appBridge.asksPageTool' : 'appBridge.asksAppTool';
+      return t(key, { name, tools: tools.join(t('appBridge.and')) });
+    }),
+  ];
 
   return (
     <div
@@ -45,9 +59,7 @@ export function ConsentBar({ subject, pending, visible, onAllow, onDismiss }: Co
       aria-label={t('appBridge.accessLabel')}
     >
       <ShieldCheck className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--color-icon-muted)' }} />
-      <span className="min-w-0 flex-1 truncate">
-        {t(subject === 'page' ? 'appBridge.asksPage' : 'appBridge.asksApp', { scopes })}
-      </span>
+      <span className="min-w-0 flex-1">{sentences.join('')}</span>
       <Button variant="ghost" size="xs" onClick={onDismiss}>
         {t('appBridge.notNow')}
       </Button>

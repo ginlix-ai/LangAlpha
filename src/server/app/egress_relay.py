@@ -181,7 +181,7 @@ async def relay(grant_id: str, request: Request) -> Response:
         return held
 
     def _grant_slot(budget: float):
-        return acquire_slot(grant_id, budget_s=budget)
+        return acquire_slot(grant_id, budget_s=budget, lane=claims.lane)
 
     # A paid call's hold, owned from admission: released if the call provably
     # never left, else settled from whatever came back. Its place in a shared

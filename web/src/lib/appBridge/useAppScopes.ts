@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import * as z from 'zod/mini';
 import { toast } from '@/components/ui/use-toast';
 import { usePreferenceKey } from '@/hooks/usePreferenceKey';
-import { isScope, type Scope } from './protocol';
+import { isScope, isToolGrant } from './protocol';
 
 /** Ask-first scopes the user allowed, by grant key (`appGrantKey`). */
 const KEY = 'app_scopes';
@@ -38,16 +38,17 @@ export function appGrantKey(link: { code: string; command_key?: string | null })
  * the file panel to the dashboard. With no key nothing is stored.
  */
 export function useAppScopes(grantKey: string | null): {
-  granted: ReadonlySet<Scope>;
+  /** Scopes, and connector tools as `toolGrant` writes them. */
+  granted: ReadonlySet<string>;
   /** Both answer whether the change was saved, having told the user when it was not. */
-  grant: (scopes: Scope[]) => Promise<boolean>;
+  grant: (scopes: string[]) => Promise<boolean>;
   /** Take a grant back. The frame is refused from the moment it is saved. */
-  revoke: (scopes: Scope[]) => Promise<boolean>;
+  revoke: (scopes: string[]) => Promise<boolean>;
 } {
   const { t } = useTranslation();
   const { value: all, write } = usePreferenceKey(KEY, readGrants);
   const mine = grantKey ? all[grantKey] : undefined;
-  const granted = useMemo(() => new Set((mine ?? []).filter(isScope)), [mine]);
+  const granted = useMemo(() => new Set((mine ?? []).filter((s) => isScope(s) || isToolGrant(s))), [mine]);
 
   // The preference merge is shallow, so the whole map is written back, from
   // the server's latest rather than this render's copy.

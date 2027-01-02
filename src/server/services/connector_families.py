@@ -97,6 +97,9 @@ class Group:
     rule_gated: bool = False
     default_binding: Binding = "computer"
     allowed_bindings: frozenset[Binding] = ALL_BINDINGS
+    #: Every tool a member has in this group only reads, so a page may call it
+    #: unattended (``Curated.reads``).
+    reads: bool = False
 
     def __post_init__(self) -> None:
         # A word the binder does not know never matches a row's, so the group
@@ -148,6 +151,8 @@ class Curation:
     # unmapped member keeps using the provider's advertised scopes.
     oauth_scopes: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
     allow_unclassified: bool = True
+    # The tools that only read in a group that also writes, by name.
+    reads: frozenset[str] = frozenset()
 
     def __post_init__(self) -> None:
         if self.oauth_scopes and (
@@ -172,6 +177,12 @@ class Curation:
         from src.server.services.egress.naming import fold_tool_name
 
         return frozenset(fold_tool_name(t) for t in self.always_denied)
+
+    @cached_property
+    def reads_folded(self) -> frozenset[str]:
+        from src.server.services.egress.naming import fold_tool_name
+
+        return frozenset(fold_tool_name(t) for t in self.reads)
 
     @cached_property
     def actions_folded(self) -> Mapping[str, GovernedAction]:
@@ -487,6 +498,19 @@ class Curated:
         if self.curation is None:
             return None
         return self.curation.actions_folded.get(fold_tool_name(tool))
+
+    def reads(self, tool: str) -> bool:
+        """Whether we know ``tool`` only reads: its group does, or it is named
+        as one that does. False for a tool nobody classified, which may still
+        say so itself (the vendor's read-only hint)."""
+        from src.server.services.egress.naming import fold_tool_name
+
+        if self.curation is None or self.governed_action(tool) is not None:
+            return False
+        group = self.groups.get(self.group_of_tool(tool) or "")
+        return (group is not None and group.reads) or (
+            fold_tool_name(tool) in self.curation.reads_folded
+        )
 
     def rule_withholds(self, tool: str) -> bool:
         """Whether the family's policy rule covers this tool: one of a

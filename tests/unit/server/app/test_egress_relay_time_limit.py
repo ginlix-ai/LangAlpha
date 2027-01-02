@@ -288,7 +288,7 @@ def _queued_for(seconds: float):
     budgets: list[float] = []
 
     @asynccontextmanager
-    async def _slot(grant_id, *, budget_s=0.0):
+    async def _slot(grant_id, *, budget_s=0.0, lane=None):
         budgets.append(budget_s)
         await asyncio.sleep(seconds)
         yield HeldSlot()

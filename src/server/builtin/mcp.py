@@ -22,6 +22,7 @@ def _http() -> HttpPart:
     from src.server.app.mcp_icons import router as mcp_icons_router
     from src.server.app.mcp_oauth import router as mcp_oauth_router
     from src.server.app.mcp_org_connectors import router as mcp_org_connectors_router
+    from src.server.app.mcp_page_reads import router as mcp_page_reads_router
     from src.server.app.mcp_servers import router as mcp_servers_router
     from src.server.app.user_vault import router as user_vault_router
 
@@ -36,6 +37,7 @@ def _http() -> HttpPart:
             egress_relay_router,  # /v1/egress/{grant_id} - Sandbox egress relay (relay-JWT auth, not user auth)
             mcp_servers_router,  # /api/v1/workspaces/{id}/mcp/servers - Per-workspace MCP server config
             mcp_apps_router,  # /api/v1/workspaces/{id}/mcp/servers/{name}/app - A connector's page in the chat
+            mcp_page_reads_router,  # /api/v1/workspaces/{id}/mcp/page-reads - What a page the agent wrote reads from the user's connectors
         ),
     )
 
