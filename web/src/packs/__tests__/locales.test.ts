@@ -231,6 +231,24 @@ describe('a pack’s locales folder', () => {
     expect(vitePath('/web/src/locales/en-US.json')).toBe('/web/src/locales/en-US.json');
   });
 
+  it('puts what a fragment holds in the key Vitest saves its catalog under', () => {
+    const src = tree({ 'src/packs/p/locales/+settings/en-US.json': '{"c":"3"}' });
+    const fragment = path.join(src, 'packs/p/locales/+settings/en-US.json');
+    const catalog = vitePath(fs.realpathSync(path.join(src, 'locales/settings/en-US.json')));
+    const keyPart = (id: string) => {
+      const configure = packs(src, ['p']).configureVitest as (context: { defineCacheKeyGenerator: (make: KeyPart) => void }) => void;
+      type KeyPart = (module: { id: string; sourceCode: string }) => unknown;
+      let part: unknown;
+      configure({ defineCacheKeyGenerator: (make) => { part = make({ id, sourceCode: '{"b":"2"}' }); } });
+      return part;
+    };
+    const before = keyPart(catalog);
+    fs.writeFileSync(fragment, '{"c":"4"}');
+    expect([before, keyPart(catalog)]).toEqual(['{"b":"2","c":"3"}', '{"b":"2","c":"4"}']);
+    // Any other module keeps the key Vitest gives it.
+    expect(keyPart(path.join(src, 'locales/en-US.json'))).toBeUndefined();
+  });
+
   it('keys each fragment by the base file in Vite’s spelling of a path, which a module id uses', () => {
     const src = tree({ 'src/packs/p/locales/+translation/en-US.json': '{"z":"added"}' });
     const locales = packLocales(src, ['p']);

@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Plugin, ViteDevServer } from 'vite';
+import type {} from 'vitest/config'; // gives Plugin its `configureVitest`
 import { mergedCatalog, namespacesCode, packLocales, vitePath, type PackLocales } from './packLocales.ts';
 import { DEFAULT_PACK_ROOTS, packFolders, shownPath } from './packRoots.ts';
 
@@ -266,6 +267,16 @@ export function packs(srcDir: string, names: readonly string[], roots: readonly 
       if (!fragments) return null;
       for (const fragment of fragments) this.addWatchFile(fragment);
       return { code: mergedCatalog(srcDir, file, code, fragments, locales.rewords), map: null };
+    },
+    // Vitest keeps each transformed module on disk, under a key made of the
+    // module's own text. A catalog here also holds its fragments', so without
+    // them in the key a changed fragment reads as the copy saved before it.
+    configureVitest({ defineCacheKeyGenerator }) {
+      defineCacheKeyGenerator(({ id, sourceCode }) => {
+        const file = vitePath(id.replace(/\?.*$/, ''));
+        const fragments = locales.fragments.get(file);
+        return fragments && mergedCatalog(srcDir, file, sourceCode, fragments, locales.rewords);
+      });
     },
     // A file added or removed under a selected pack changes what the plugin
     // read at start: a slot's list of parts, or the packs' copy. A copy site's
