@@ -110,6 +110,9 @@ def _grep_answer(found: GrepFound, output_mode: str) -> list[Any]:
     )
 
 
+#: Where a command that starts in a folder of its own finds the workspace's.
+WORKSPACE_ENV = "WORKSPACE"
+
 #: What a write or a command answers on a backend that saves nothing.
 SAVES_NOTHING = "Nothing can be saved or run on the computer in this conversation."
 
@@ -127,6 +130,7 @@ class SandboxBackend(SandboxBackendProtocol):
         history: HistoryFiles | None = None,
         transcript_origin: TranscriptOrigin | None = None,
         saves_nothing: bool = False,
+        starts_in: str | None = None,
     ) -> None:
         """Create a new SandboxBackend.
 
@@ -153,8 +157,12 @@ class SandboxBackend(SandboxBackendProtocol):
                      agent has no tool that writes there; this holds back
                      what the harness itself would leave, such as an
                      oversized result or an image a summary replaces.
+            starts_in: The workspace-relative folder commands and code start
+                     in instead of the workspace folder, which they then find
+                     in ``WORKSPACE_ENV``.
         """
         self.saves_nothing = saves_nothing
+        self._starts_in = starts_in
         self.sandbox = sandbox
         self._pinned_root = root_dir.rstrip("/") if root_dir else None
         self.root_dir = (root_dir or sandbox.config.filesystem.working_directory).rstrip("/")
@@ -740,9 +748,15 @@ class SandboxBackend(SandboxBackendProtocol):
             command,
             working_dir=working_dir,
             wait_s=wait_s,
-            context=context,
+            context=self._placed(context),
             until=until,
         )
+
+    def _placed(self, context: JobContext) -> JobContext:
+        if self._starts_in is None:
+            return context
+        env = {**context.env, WORKSPACE_ENV: self.workspace_dir}
+        return replace(context, starts_in=self._starts_in, env=env)
 
     async def run_foreground(self, spec: JobSpec, timeout: int) -> Ended | Failed:
         """Run a command whose job could not be set up in the foreground."""
@@ -761,7 +775,7 @@ class SandboxBackend(SandboxBackendProtocol):
         return await self.sandbox.start_code_job(
             code,
             wait_s=wait_s,
-            context=context,
+            context=self._placed(context),
             until=until,
         )
 

@@ -109,7 +109,7 @@ async def test_the_graph_redacts_the_owners_vault_and_reads_the_senders_profile_
         patch("src.server.services.agent_build._read_workspace_naming", AsyncMock(return_value=Workspace("A"))),
         patch("src.server.services.agent_build.fetch_user_data_counts", AsyncMock(return_value=None)) as counts,
         patch(
-            "src.server.database.user_vault_secrets.get_user_secrets_decrypted",
+            "src.server.services.vault_generation.get_user_secrets_decrypted",
             AsyncMock(return_value={"KEY": "synthetic-owner-value"}),
         ) as vault,
     ):

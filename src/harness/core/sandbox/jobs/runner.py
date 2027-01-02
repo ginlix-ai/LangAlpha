@@ -181,6 +181,8 @@ class JobContext:
     thread_id: str | None = None
     #: The tool call, tagged on every process the job starts.
     call_id: str | None = None
+    #: The workspace-relative folder it starts in; None for the workspace's own.
+    starts_in: str | None = None
     #: The MCP servers a limited subagent may call; None for all.
     allowed_servers: frozenset[str] | None = None
     #: What the turn adds to the environment (the user's chart views); a name

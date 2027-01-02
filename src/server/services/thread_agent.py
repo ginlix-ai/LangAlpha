@@ -133,8 +133,11 @@ async def resolve_project_context(session: Any, workspace_id: str) -> ProjectCon
     directory and mirrors every sibling's files back as its own.
     """
     sandbox = getattr(session, "sandbox", None)
-    if sandbox is None:
-        return None
+    return None if sandbox is None else await project_on(sandbox, workspace_id)
+
+
+async def project_on(sandbox: Any, workspace_id: str) -> ProjectContext:
+    """``resolve_project_context`` for work that holds the sandbox itself."""
     placement = await resolve_project_placement(workspace_id, root=sandbox.working_dir)
     return ProjectContext(
         workspace_id=workspace_id,

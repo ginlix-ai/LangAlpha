@@ -58,7 +58,7 @@ async def test_two_turns_pass_identical_cached_summary():
     assert summaries[0] is summaries[1]
 
 
-_VAULT_READ = "src.server.database.user_vault_secrets.get_user_secrets_decrypted"
+_VAULT_READ = "src.server.services.vault_generation.get_user_secrets_decrypted"
 
 
 @pytest.mark.asyncio

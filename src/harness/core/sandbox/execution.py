@@ -30,7 +30,7 @@ from harness.core.sandbox.jobs import protocol as _job_protocol
 from harness.core.sandbox.jobs.job_outbox import OUTBOX_FILE_ENV
 from harness.core.sandbox.jobs.job_progress import PROGRESS_FILE_ENV
 from harness.core.sandbox.jobs import runner as _jobs
-from harness.core.sandbox import mcp_setup
+from harness.core.sandbox import livefs_mount, mcp_setup
 from chartkit.protocol import CHART_FILE_ENV, SNAPSHOT_DIR_ENV
 from harness.core.sandbox._shared import (
     ALLOWED_SERVERS_ENV,
@@ -41,6 +41,7 @@ from harness.core.sandbox._shared import (
     WORKSPACE_CONFIG_ENV,
     command_env,
 )
+from harness.core.sandbox.livefs_mount import CallContext
 from harness.core.sandbox.livefs_runtime import protocol as livefs_protocol
 from harness.core.sandbox.retry import RetryPolicy
 from harness.core.sandbox.runtime import ExecResult
@@ -463,7 +464,7 @@ async def start_bash_job(
     script, which the job evals. Raises ``JobNotLaunched`` when the job could
     not be set up, with the command as ``run_foreground`` would run it.
     """
-    working_dir = sandbox.normalize_path(working_dir or ".")
+    working_dir = sandbox.normalize_path(working_dir or context.starts_in or ".")
     await sandbox._wait_ready()
     thread_id = context.thread_id
     ref = _jobs.job_paths(
@@ -655,7 +656,7 @@ async def _run_code(
     )
     code_dir, log_dir = _job_dirs(sandbox, context.thread_id, ref)
     code_abs = f"{code_dir}/{ref.command_id}.py"
-    workspace = sandbox.workspace().workspace
+    folder = sandbox.normalize_path(context.starts_in or ".")
     env = _job_env(
         sandbox,
         ref,
@@ -664,7 +665,7 @@ async def _run_code(
             # A display-less backend for pyplot, chosen without importing
             # matplotlib, and the turn's folder for the shipped sitecustomize.
             "MPLBACKEND": "Agg",
-            TURN_CWD_ENV: workspace,
+            TURN_CWD_ENV: folder,
             # The module the run's own unhandled exception failed to import,
             # apart from its output: all a missing import is read from.
             EXCEPTION_FILE_ENV: f"{ref.state_dir}/{_job_protocol.RAISED_FILE}",
@@ -673,7 +674,7 @@ async def _run_code(
     warnings = " ".join(f"-W {shlex.quote(w)}" for w in _CODE_RUN_WARNINGS)
     spec = _jobs.JobSpec(
         ref=ref,
-        command=f"cd {shlex.quote(workspace)} && python3 {warnings} {shlex.quote(code_abs)}",
+        command=f"cd {shlex.quote(folder)} && python3 {warnings} {shlex.quote(code_abs)}",
         env=env,
         pythonpath=":".join(sandbox.workspace().pythonpath(sandbox.layout)),
         path=sandbox.layout.cli_bin,
@@ -744,6 +745,60 @@ async def read_ended_job(sandbox: "Sandbox", outcome: _jobs.Running) -> _jobs.Jo
     result = await _jobs.continue_job(_JobExec(sandbox), outcome, 0)
     _record_duration(result)
     return result
+
+
+@dataclasses.dataclass(frozen=True)
+class BoundedRun:
+    """How a ``run_bounded`` command ended. One that did not end on its own
+    has no ``exit_code``, and was ``cut`` at its limit or says why in
+    ``output``."""
+
+    exit_code: int | None
+    output: str
+    cut: bool = False
+
+
+async def run_bounded(
+    sandbox: "Sandbox", command: str, *, limit_s: int, workspace_id: str, thread_id: str,
+    allowed_servers: frozenset[str] | None = None,
+) -> BoundedRun:
+    """Run ``command`` for a thread as its agent's Bash runs one, with its data
+    tools and secrets, and wait for its end. It is filed as a turn's call is,
+    which is how a paid data call it makes finds the thread it is charged to,
+    and may call ``allowed_servers``, None for every one. One still running at ``limit_s``, or whose caller is cancelled, is stopped."""
+    launched: list[_jobs.JobRef] = []
+
+    async def on_launch(ref: _jobs.JobRef) -> None:
+        launched.append(ref)
+
+    async def run(call_id: str | None) -> tuple[str, dict[str, Any]]:
+        context = _jobs.JobContext(
+            # A thread's folder goes by the start of its id (``THREAD_DIR_NAME``).
+            thread_id=thread_id[:8],
+            call_id=call_id,
+            on_launch=on_launch,
+            allowed_servers=allowed_servers,
+        )
+        return "", {"outcome": await start_bash_job(sandbox, command, wait_s=limit_s, context=context)}
+
+    try:
+        _, ran = await livefs_mount.run_call(
+            run, command=command, mount=None, drive=sandbox.drive,
+            filer=sandbox.call_filer, context=CallContext(workspace_id=workspace_id, thread_id=thread_id),
+        )
+    except _jobs.JobNotLaunched as e:
+        return BoundedRun(None, str(e))
+    except asyncio.CancelledError:
+        for ref in launched:
+            await asyncio.shield(stop_job(sandbox, ref, discard=True))
+        raise
+    outcome = ran["outcome"]
+    if isinstance(outcome, _jobs.Running):
+        await asyncio.shield(stop_job(sandbox, outcome.ref, discard=True))
+        return BoundedRun(None, "", cut=True)
+    if isinstance(outcome, _jobs.Failed):
+        return BoundedRun(None, outcome.message)
+    return BoundedRun(outcome.exit_code, outcome.output)
 
 
 async def stop_job(sandbox: "Sandbox", ref: _jobs.JobRef, *, discard: bool = False) -> bool:

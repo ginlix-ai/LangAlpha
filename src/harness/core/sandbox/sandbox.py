@@ -1492,6 +1492,15 @@ class Sandbox:
     async def read_ended_job(self, outcome: Running) -> JobOutcome:
         return await _execution.read_ended_job(self, outcome)
 
+    async def run_bounded(
+        self, command: str, *, limit_s: int, workspace_id: str, thread_id: str,
+        allowed_servers: frozenset[str] | None = None,
+    ) -> _execution.BoundedRun:
+        return await _execution.run_bounded(
+            self, command, limit_s=limit_s, workspace_id=workspace_id, thread_id=thread_id,
+            allowed_servers=allowed_servers,
+        )
+
     async def stop_job(self, ref: JobRef, *, discard: bool = False) -> bool:
         return await _execution.stop_job(self, ref, discard=discard)
 
