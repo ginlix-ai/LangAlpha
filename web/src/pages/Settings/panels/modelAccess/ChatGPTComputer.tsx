@@ -149,6 +149,10 @@ function Location({ active, status, children, management, onConnected, removalOn
     } catch (err) {
       const code = readOAuthError(err)?.code;
       if (code === 'connection_changed') return;
+      if (!code && action === 'select') {
+        setNotice(t('switchUnconfirmed'));
+        return;
+      }
       if (code === 'relay_setup_failed') {
         setNotice(t('setupFailed'));
         return;

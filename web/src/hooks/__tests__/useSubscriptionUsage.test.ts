@@ -92,3 +92,24 @@ it.each([
   });
   await waitFor(() => expect(result.current.data?.relay_revision).toBe('second'));
 });
+
+it.each(['select', 'server'] as const)('reads the committed route after a lost %s reply without repeating the write', async action => {
+  const local = { ...signedIn('local'), computer_id: 'vm', relay_method: 'official' };
+  const server = signedIn('server');
+  const [before, after] = action === 'select' ? [server, local] : [local, server];
+  oauth.getOAuthStatus.mockReset().mockResolvedValue(before);
+  oauth.changeChatGPTComputer.mockReset().mockRejectedValueOnce(new Error('lost reply'));
+  const { result } = renderHookWithProviders(() => ({
+    status: useOAuthStatus('codex-oauth'), change: useChatGPTConnection(),
+  }));
+  await waitFor(() => expect(result.current.status.data).toEqual(before));
+  oauth.getOAuthStatus.mockResolvedValue(after);
+  await act(async () => {
+    const request = result.current.change.mutateAsync(action === 'select'
+      ? { action, computerId: 'vm', method: 'official', expectedRevision: null }
+      : { action, computerId: 'vm', accountId: 'local', expectedRevision: 'first' });
+    await expect(request).rejects.toThrow('lost reply');
+  });
+  await waitFor(() => expect(result.current.status.data).toEqual(after));
+  expect(oauth.changeChatGPTComputer).toHaveBeenCalledOnce();
+});

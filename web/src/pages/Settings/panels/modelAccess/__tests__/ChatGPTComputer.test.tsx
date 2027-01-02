@@ -57,7 +57,8 @@ it('keeps the current route until the chosen SSH computer confirms a sign-in', a
   renderWithProviders(<ChatGPTComputer />);
   await pick(/Linux VM/, 'Official ChatGPT');
   expect(h.post).not.toHaveBeenCalled();
-  h.post.mockResolvedValueOnce({ data: { command: 'sh login' } }).mockRejectedValueOnce(new Error());
+  h.post.mockResolvedValueOnce({ data: { command: 'sh login' } })
+    .mockRejectedValueOnce({ response: { data: { error: { code: 'relay_login_required' } } } });
   click('Set up sign-in');
   expect(await screen.findByText('sh login')).toBeInTheDocument();
   expect(screen.getByText(/ssh -L/)).toBeInTheDocument();
@@ -65,6 +66,15 @@ it('keeps the current route until the chosen SSH computer confirms a sign-in', a
   expect(await screen.findByRole('status')).toHaveTextContent('Your previous choice is still active');
   expect(h.post).toHaveBeenLastCalledWith('/api/v1/oauth/codex/relay', { computer_id: 'vm', action: 'select', method: 'official', expected_revision: null });
   expect(h.remove).not.toHaveBeenCalled();
+});
+
+it('does not claim the old connection is active when a switch cannot be confirmed', async () => {
+  renderWithProviders(<ChatGPTComputer />);
+  await pick(/Linux VM/, 'Official ChatGPT');
+  h.post.mockRejectedValueOnce(new Error('lost reply'));
+  click('Use computer');
+  expect(await screen.findByRole('status')).toHaveTextContent('Couldn’t confirm the switch');
+  expect(screen.queryByText(/previous choice is still active/)).toBeNull();
 });
 
 it('lets the user leave an unavailable machine without needing a connection to it', async () => {

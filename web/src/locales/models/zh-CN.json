@@ -40,6 +40,7 @@
     "useServer": "使用服务器",
     "signedOut": "已在这台电脑上退出登录。",
     "revocation": "已在本机退出登录。请在 ChatGPT 设置中断开应用连接以确认撤销授权。",
+    "switchUnconfirmed": "无法确认是否已切换。发送消息前，请检查当前连接。",
     "checkFailed": "请检查电脑是否在线并在电脑上完成登录。之前的选择仍然有效。",
     "failed": "无法连接电脑。请启动后重试。",
     "local": "电脑上的 ChatGPT 账号 {{account}}"

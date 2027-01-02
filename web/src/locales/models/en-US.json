@@ -40,6 +40,7 @@
     "useServer": "Use server",
     "signedOut": "Signed out on this computer.",
     "revocation": "Signed out locally. Disconnect the app in ChatGPT settings to confirm revocation.",
+    "switchUnconfirmed": "Couldn’t confirm the switch. Check the current connection before sending a message.",
     "checkFailed": "Check that the computer is online and finish signing in there. Your previous choice is still active.",
     "failed": "Could not reach the computer. Start it and try again.",
     "local": "ChatGPT account {{account}} on your computer"
