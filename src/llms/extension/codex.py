@@ -198,7 +198,15 @@ class ChatCodexOpenAI(ChatOpenAI):
 class ChatGPTPlan(ChatOpenAI):
     """Official Sign in with ChatGPT. The host supplies auth and keeps the session."""
 
+    @model_validator(mode="after")
+    def _stateless_history(self) -> Self:
+        # Chaining would discard messages before the most recent response ID.
+        self.use_previous_response_id = False
+        return self
+
     def _get_request_payload(self, input_, *, stop=None, **kwargs):
+        # LangChain needs this before it serializes reasoning and message IDs.
+        kwargs["store"] = False
         payload = super()._get_request_payload(input_, stop=stop, **kwargs)
         for key in (
             "background", "conversation", "max_output_tokens", "max_tool_calls", "metadata",
@@ -206,7 +214,7 @@ class ChatGPTPlan(ChatOpenAI):
             "temperature", "top_logprobs", "top_p", "truncation", "user", "previous_response_id",
         ):
             payload.pop(key, None)
-        payload.update(store=False, stream=True)
+        payload["stream"] = True
         for item in payload["input"]:
             if item.get("role") == "system":
                 item["role"] = "developer"

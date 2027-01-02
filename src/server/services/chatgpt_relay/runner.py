@@ -215,6 +215,22 @@ class LoginRequired(ValueError):
     pass
 
 
+def api_request(path, token, **kwargs):
+    try:
+        return request(API + path, token=token, **kwargs)
+    except urllib.error.HTTPError as exc:
+        if exc.code == 401:
+            # The next call refreshes. A delayed refusal must leave any
+            # newer login or refresh untouched.
+            with (HOME / "lock").open("a") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                current = json.loads(SESSION.read_bytes()) if SESSION.exists() else {}
+                if current.get("access_token") == token:
+                    current["expires_at"] = 0
+                    save(current)
+        raise
+
+
 def run(action, expected=None):
     with (HOME / "lock").open("a+") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
@@ -284,7 +300,7 @@ def run(action, expected=None):
         identity = account_id(session)
         token = session["access_token"]
     if action == "check":
-        with request(API + "/models", token=token) as response:
+        with api_request("/models", token) as response:
             models = [
                 m["slug"]
                 for m in json.load(response)["models"]
@@ -296,7 +312,7 @@ def run(action, expected=None):
         raise ValueError("Changed account")
     body = sys.stdin.buffer.read()
     try:
-        response = request(API + "/responses", body=body, token=token, timeout=600)
+        response = api_request("/responses", token, body=body, timeout=600)
     except urllib.error.HTTPError as exc:
         response = exc
     with response:

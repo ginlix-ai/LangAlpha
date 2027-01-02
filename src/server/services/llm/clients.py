@@ -454,7 +454,7 @@ async def resolve_oauth_llm_client(
             api_key="local", base_url=CODEX_API if local.method == "codex" else "https://api.openai.com/v1",
             reasoning_effort=reasoning_effort, cache_key=cache_key,
             chatgpt_route=local.method, egress_transport=lambda _: RelayTransport(user_id, local),
-            **speed_kwargs(speed, provider, model_info),
+            **speed_kwargs(speed, provider, model_info if custom_entry is None else None),
         )
 
     try:
