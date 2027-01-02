@@ -15,9 +15,9 @@ from src.server.database import pool
 logger = logging.getLogger(__name__)
 
 # The lazy global sweep runs unfenced, so it ignores rows younger than this.
-# A task row is born without runs for the width of the START transaction; the
-# FK from subagent_runs already makes deleting a run-bearing task impossible,
-# and this makes the sweep's zero-run read stale-proof as well.
+# A task row is born without runs for the width of the START transaction, and
+# deleting a task takes its runs with it, so a task that only just looked empty
+# must not be removed.
 SWEEP_MIN_AGE_SECONDS = 300
 
 # A task's latest_run_id is dangling when nothing in subagent_runs answers to
@@ -95,11 +95,15 @@ async def repair_dangling_task_chains(
     """The global, thread-agnostic form of repair_task_chains.
 
     Heals damage that predates the transactional rewind — the shadow-deploy
-    window, and any truncation path that ever escapes the guard. Drives off
-    the dangling-pointer anti-join so a healthy ledger scans a small table and
-    updates nothing.
+    window, and any truncation path that ever escapes the guard. The pointer's
+    foreign key leaves a committed task either a run or an empty pointer, and
+    every writer points a task at a run of its own, so only the empty ones are
+    read, by index, and a healthy ledger has none.
     """
     async with pool.get_db_connection() as conn:
         return await _rechain(
-            conn, "t.updated_at < NOW() - MAKE_INTERVAL(secs => %s)", min_age_seconds
+            conn,
+            "t.latest_run_id IS NULL"
+            " AND t.updated_at < NOW() - MAKE_INTERVAL(secs => %s)",
+            min_age_seconds,
         )

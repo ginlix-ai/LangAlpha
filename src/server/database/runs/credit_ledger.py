@@ -232,9 +232,6 @@ async def list_credit_stopped_for_resume(
                 SELECT s.task_id
                 FROM subagent_runs s
                 JOIN resumed r ON s.parent_run_id = r.conversation_response_id
-                -- Redundant against the join, but it is what makes this an
-                -- index scan: parent_run_id carries no index of its own, so
-                -- without the thread the join drives off a full table scan.
                 WHERE s.thread_id = %s
                   AND r.status = 'interrupted'
                   AND r.interrupt_reason = %s
