@@ -264,11 +264,11 @@ it('leaves a ChatGPT computer without deleting the server login or pruning its m
   queryClient.setQueryData(models, ['previous account']);
   queryClient.setQueryData(other, ['other provider']);
   await act(async () => {
-    await result.current({ provider: 'codex-oauth', display_name: 'ChatGPT', access_type: 'oauth', computer_id: 'vm', account_id: 'member' });
+    await result.current({ provider: 'codex-oauth', display_name: 'ChatGPT', access_type: 'oauth', computer_id: 'vm', account_id: 'member', relay_revision: 'first' });
   });
   expect(queryClient.getQueryData(models)).toBeUndefined();
   expect(queryClient.getQueryState(other)?.isInvalidated).toBe(false);
-  expect(h.changeComputer.mock.calls[0][0]).toEqual({ action: 'server', computerId: 'vm', accountId: 'member' });
+  expect(h.changeComputer.mock.calls[0][0]).toEqual({ action: 'server', computerId: 'vm', accountId: 'member', expectedRevision: 'first' });
   expect(h.disconnectOAuth).not.toHaveBeenCalled();
   expect(h.mutateAsync).not.toHaveBeenCalled();
 });

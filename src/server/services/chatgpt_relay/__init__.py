@@ -91,12 +91,14 @@ async def _store(user_id: str, patch: dict, conn):
     )
 
 
-async def use_server(user_id: str, computer_id: UUID, account_id: str):
+async def use_server(
+    user_id: str, computer_id: UUID, account_id: str, expected_revision: str | None
+):
     async with connection_change(user_id, _RELAY_LOCK) as conn:
-        route = await _route(user_id, conn)
+        route = await _require_revision(user_id, expected_revision, conn)
         if (
             not route
-            or route["computer_id"] != str(computer_id)
+            or route.get("computer_id") != str(computer_id)
             or route["account_id"] != account_id
         ):
             raise OAuthRefusal(
@@ -235,7 +237,10 @@ mv "$tmp" {folder}/login
 
 
 async def _logout(user_id, change, link, computer, conn):
-    current = await get_oauth_connection(user_id, CODEX_PROVIDER, conn=conn)
+    if change.action == "remove":
+        current = await _require_revision(user_id, change.expected_revision, conn)
+    else:
+        current = await get_oauth_connection(user_id, CODEX_PROVIDER, conn=conn)
     active = (
         current is not None
         and current.get("computer_id") == str(change.computer_id)
@@ -274,23 +279,13 @@ async def _logout(user_id, change, link, computer, conn):
     return {"revoked": not result.stderr}
 
 
-async def _route(user_id, conn=None):
-    row = await get_oauth_connection(
-        user_id, CODEX_PROVIDER, conn=conn, include_disabled=True
-    )
-    if row and row.get("computer_id"):
-        return {
-            key: row.get(key) for key in ("computer_id", "relay_method", "account_id")
-        }
-    return None
-
-
 async def _require_revision(user_id: str, expected: str | None, conn=None):
-    _, revision = await get_oauth_snapshot(user_id, CODEX_PROVIDER, conn=conn)
+    row, revision = await get_oauth_snapshot(user_id, CODEX_PROVIDER, conn=conn)
     if revision != expected:
         raise OAuthRefusal(
             409, "connection_changed", "The active ChatGPT connection changed."
         )
+    return row
 
 
 async def manage(user_id: str, change: Change) -> dict:

@@ -120,7 +120,10 @@ export function useRemoveAccess() {
     const name = provider.provider;
     if (provider.computer_id && name === 'codex-oauth') {
       // The server sign-in and the user's saved models may still be in use.
-      await changeChatGPT({ action: 'server', computerId: provider.computer_id, accountId: provider.account_id });
+      await changeChatGPT({
+        action: 'server', computerId: provider.computer_id, accountId: provider.account_id,
+        expectedRevision: provider.relay_revision ?? null,
+      });
       return;
     }
     if (isSubscriptionProvider(name)) await disconnectOAuth(name);

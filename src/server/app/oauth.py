@@ -305,9 +305,11 @@ async def change_chatgpt_computer(user_id: CurrentUserId, change: ChatGPTRelayCh
 
 
 @router.delete("/codex/relay")
-async def use_chatgpt_server(user_id: CurrentUserId, computer_id: UUID, account_id: str):
+async def use_chatgpt_server(
+    user_id: CurrentUserId, computer_id: UUID, account_id: str, expected_revision: str | None = None,
+):
     """Restore the server route without signing out on the machine."""
-    await chatgpt_relay.use_server(user_id, computer_id, account_id)
+    await chatgpt_relay.use_server(user_id, computer_id, account_id, expected_revision)
     return {"success": True}
 
 

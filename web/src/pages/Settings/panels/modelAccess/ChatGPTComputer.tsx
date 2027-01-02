@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { type OAuthStatus, readOAuthError } from '@/api/oauth';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
@@ -32,8 +32,11 @@ export function ChatGPTComputer({ children, management, onConnected, removalOnly
   if (!status?.relay_enabled && !status?.computer_id) return management ?? children;
   const active = status.computer_id ?? '';
   const route = active && status.relay_method === 'codex' ? 'codex:' + active : active;
+  // A server sign-in refreshes its own account before DeviceConnect finishes.
+  // Keep it mounted. A restricted sign-out must confirm the exact revision.
+  const key = active ? JSON.stringify([route, status.account_id, removalOnly && status.relay_revision]) : 'server';
   return (
-    <Location key={JSON.stringify([route, status.account_id])} active={route} status={status}
+    <Location key={key} active={route} status={status}
       management={management} removalOnly={removalOnly} onConnected={onConnected}
     >
       {children}
@@ -67,7 +70,15 @@ function Location({ active, status, children, management, onConnected, removalOn
   const [waiting, setWaiting] = useState(false);
   const busy = changing || waiting;
   const [code, setCode] = useState('');
-  useEffect(() => () => attempt.current?.abort(), []);
+  const cancelSignIn = useCallback(() => {
+    if (!attempt.current) return;
+    attempt.current.abort();
+    attempt.current = null;
+    reset();
+    setWaiting(false);
+    setCode('');
+  }, [reset]);
+  useEffect(() => cancelSignIn, [cancelSignIn, activeAccount, status.relay_revision]);
   if (!active && !computers.length) return management ?? children;
 
   async function signIn() {
@@ -113,10 +124,10 @@ function Location({ active, status, children, management, onConnected, removalOn
     try {
       const restore = action === 'select' && (removalOnly || !computerId);
       const result = await changeChatGPT(restore
-        ? { action: 'server', computerId: activeId, accountId: activeAccount }
+        ? { action: 'server', computerId: activeId, accountId: activeAccount, expectedRevision: status.relay_revision ?? null }
         : {
             action, computerId, method, expectedAccount: account,
-            expectedRevision: action === 'select' ? status.relay_revision ?? null : undefined,
+            expectedRevision: action === 'select' || action === 'remove' ? status.relay_revision ?? null : undefined,
           });
       if (action === 'prepare') setCommand(result.command ?? '');
       if (action === 'logout') {
@@ -219,13 +230,7 @@ function Location({ active, status, children, management, onConnected, removalOn
         {code && <div className="flex items-center gap-2">
           <code className="select-all font-mono text-lg">{code}</code><CopyButton text={code} />
         </div>}
-        <Button size="sm" className="ml-auto" variant="outline" onClick={() => {
-          attempt.current?.abort();
-          attempt.current = null;
-          reset();
-          setWaiting(false);
-          setCode('');
-        }}>{t('cancel')}</Button>
+        <Button size="sm" className="ml-auto" variant="outline" onClick={cancelSignIn}>{t('cancel')}</Button>
       </div>}
       {!waiting && native && canPrepare && !command && !confirm && (
         <div className="flex flex-wrap items-center gap-2">

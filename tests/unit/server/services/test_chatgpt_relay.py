@@ -227,7 +227,9 @@ async def test_disabled_computer_can_be_deselected_without_contacting_it(
     assert await use_chatgpt_server(
         "user", selection.computer_id, selection.account_id
     ) == {"success": True}
-    save.assert_awaited_once_with("user", selection.computer_id, selection.account_id)
+    save.assert_awaited_once_with(
+        "user", selection.computer_id, selection.account_id, None
+    )
 
 
 @pytest.fixture
@@ -565,11 +567,17 @@ async def test_switch_invalidates_preferences_after_committing(
         "src.server.services.oauth_health.connection_changed", AsyncMock()
     )
     with pytest.raises(relay.OAuthRefusal, match="changed"):
-        await relay.use_server("user", uuid4(), selection.account_id)
+        await relay.use_server("user", uuid4(), selection.account_id, "a" * 32)
     with pytest.raises(relay.OAuthRefusal, match="changed"):
-        await relay.use_server("user", selection.computer_id, "a" * 64)
+        await relay.use_server("user", selection.computer_id, "a" * 64, "a" * 32)
+    with pytest.raises(relay.OAuthRefusal, match="changed"):
+        await relay.use_server(
+            "user", selection.computer_id, selection.account_id, "b" * 32
+        )
     relay._store.assert_not_called()
-    await relay.use_server("user", selection.computer_id, selection.account_id)
+    await relay.use_server(
+        "user", selection.computer_id, selection.account_id, "a" * 32
+    )
     assert events == ["commit", "invalidate"]
 
 
@@ -623,7 +631,12 @@ async def test_restricted_user_can_remove_only_the_confirmed_connection(
         computer_id=selection.computer_id,
         action="remove",
         expected_account=selection.account_id,
+        expected_revision="a" * 32,
     )
+    with pytest.raises(relay.OAuthRefusal, match="changed"):
+        await oauth.change_chatgpt_computer(
+            "user", change.model_copy(update={"expected_revision": "b" * 32})
+        )
     with pytest.raises(relay.OAuthRefusal, match="changed"):
         await oauth.change_chatgpt_computer(
             "user", change.model_copy(update={"method": "codex"})
@@ -871,6 +884,7 @@ async def test_lost_channel_never_confirms_a_change(
                 computer_id=selection.computer_id,
                 action=action,
                 method="codex" if action == "logout" else "official",
+                expected_revision="a" * 32,
                 expected_account=selection.account_id,
             ),
         )
@@ -928,7 +942,7 @@ async def test_returning_to_server_without_a_login_keeps_the_revision(monkeypatc
 async def test_server_sign_in_is_independent_of_choosing_a_computer(active_connection):
     current, _ = active_connection
     current.return_value = {"account_id": "server"}
-    assert await relay._route("user") is None
+    assert await relay._require_revision("user", None) == {"account_id": "server"}
 
 
 @pytest.mark.asyncio

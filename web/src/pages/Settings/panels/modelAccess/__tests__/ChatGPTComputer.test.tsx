@@ -1,5 +1,5 @@
 import { beforeEach, expect, it, vi } from 'vitest';
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { queryKeys } from '@/lib/queryKeys';
 import { useRefreshAvailableModels } from '@/hooks/useProviderModels';
@@ -34,6 +34,7 @@ vi.mock('@/pages/ChatAgent/hooks/useComputers', () => ({
   ] } }),
 }));
 
+import { DeviceConnect } from '@/components/modelAccess/DeviceConnect';
 import { SubscriptionSummary } from '@/components/modelAccess/SubscriptionSummary';
 import { ChatGPTComputer } from '../ChatGPTComputer';
 
@@ -66,12 +67,12 @@ it('keeps the current route until the chosen SSH computer confirms a sign-in', a
 });
 
 it('lets the user leave an unavailable machine without needing a connection to it', async () => {
-  h.status = { account_id: 'member', computer_id: 'gone', relay_enabled: false, connected: true };
+  Object.assign(h.status, { computer_id: 'gone', relay_enabled: false, relay_revision: 'shown' });
   renderWithProviders(<ChatGPTComputer />);
   expect(screen.getByText(/ChatGPT requests are paused/)).toBeInTheDocument();
   await pick(/server/);
   click('Use server');
-  await waitFor(() => expect(h.remove).toHaveBeenCalledWith('/api/v1/oauth/codex/relay', { params: { computer_id: 'gone', account_id: 'member' } }));
+  await waitFor(() => expect(h.remove).toHaveBeenCalledWith('/api/v1/oauth/codex/relay', { params: { computer_id: 'gone', account_id: 'member', expected_revision: 'shown' } }));
   expect(h.post).not.toHaveBeenCalled();
 });
 
@@ -138,7 +139,7 @@ it('discards a late model list from the previous ChatGPT account', async () => {
 });
 
 it('allows sign-out after permission is withdrawn without offering a new connection', async () => {
-  h.status.computer_id = 'vm';
+  Object.assign(h.status, { computer_id: 'vm', relay_revision: 'confirmed' });
   const close = vi.fn();
   renderWithProviders(<ChatGPTComputer removalOnly onConnected={close} />);
   expect(screen.queryByRole('button', { name: /Connection/ })).toBeNull();
@@ -148,7 +149,7 @@ it('allows sign-out after permission is withdrawn without offering a new connect
   h.post.mockResolvedValueOnce({ data: { revoked: true } });
   click('Confirm sign out');
   await waitFor(() => expect(close).toHaveBeenCalledOnce());
-  expect(h.post).toHaveBeenCalledWith('/api/v1/oauth/codex/relay', { computer_id: 'vm', action: 'remove', method: 'official', expected_account: 'member' });
+  expect(h.post).toHaveBeenCalledWith('/api/v1/oauth/codex/relay', { computer_id: 'vm', action: 'remove', method: 'official', expected_account: 'member', expected_revision: 'confirmed' });
 });
 
 it('opens the paired desktop and selects only the identity that completed sign-in', async () => {
@@ -182,8 +183,10 @@ it('cancels the local device approval and ignores a late answer', async () => {
   await screen.findByText('TEST-ONLY');
   click('Cancel');
   expect(h.cancel).toHaveBeenCalledOnce();
-  approval.resolve('late');
-  await approval.promise;
+  await act(async () => {
+    approval.resolve('late');
+    await approval.promise;
+  });
   expect(screen.queryByText('TEST-ONLY')).toBeNull();
   expect(h.post).toHaveBeenCalledTimes(1);
 });
@@ -228,8 +231,10 @@ it('allows a retry immediately after cancelling a slow preparation', async () =>
   click('Cancel');
   click('Sign in with ChatGPT');
   expect(await screen.findByText('sh retry')).toBeInTheDocument();
-  first.resolve({ data: { machine_id: 'old' } });
-  await first.promise;
+  await act(async () => {
+    first.resolve({ data: { machine_id: 'old' } });
+    await first.promise;
+  });
   expect(h.signIn).not.toHaveBeenCalled();
 });
 
@@ -238,4 +243,55 @@ it.each([true, false])('shows a disabled relay as unavailable (compact %s)', com
   renderWithProviders(<SubscriptionSummary provider="codex-oauth" compact={compact} />);
   expect(screen.getByText('Unavailable')).toBeInTheDocument();
   expect(h.get).not.toHaveBeenCalled();
+});
+
+it('finishes server sign-in when status arrives before the remaining refreshes', async () => {
+  const user = userEvent.setup();
+  const connected = vi.fn();
+  const view = () => (
+    <ChatGPTComputer>
+      <DeviceConnect provider="codex-oauth" onConnected={connected} onCancel={vi.fn()} />
+    </ChatGPTComputer>
+  );
+  h.status.connected = false;
+  const { queryClient, rerender } = renderWithProviders(view());
+  const pending = deferred<void>();
+  const refresh = vi.spyOn(queryClient, 'invalidateQueries').mockReturnValueOnce(pending.promise);
+  h.post.mockResolvedValueOnce({ data: { user_code: 'TEST', interval: 0.001 } })
+    .mockResolvedValueOnce({ data: { status: 'success', account_id: 'new' } });
+  await user.click(screen.getByRole('checkbox'));
+  await user.click(screen.getByRole('button', { name: 'Get my code' }));
+  await waitFor(() => expect(refresh).toHaveBeenCalled());
+  h.status = { ...h.status, connected: true, account_id: 'new' };
+  rerender(view());
+  await act(async () => pending.resolve());
+  expect(connected).toHaveBeenCalledOnce();
+});
+
+it('cancels a pending desktop approval when the server account changes', async () => {
+  h.local = true;
+  const { rerender } = renderWithProviders(<ChatGPTComputer />);
+  await pick(/Linux VM/, 'Codex OAuth');
+  h.post.mockResolvedValueOnce({ data: { machine_id: 'local' } });
+  const approval = deferred<string>();
+  h.signIn.mockReturnValueOnce(approval.promise);
+  click('Sign in with ChatGPT');
+  await waitFor(() => expect(h.signIn).toHaveBeenCalledOnce());
+  h.status = { ...h.status, account_id: 'new' };
+  rerender(<ChatGPTComputer />);
+  expect(h.cancel).toHaveBeenCalledOnce();
+  await act(async () => approval.resolve('late'));
+  expect(h.post).toHaveBeenCalledOnce();
+  expect(screen.getByRole('button', { name: 'Sign in with ChatGPT' })).toBeEnabled();
+});
+
+it('asks again if the active connection changed and came back before confirmation', () => {
+  Object.assign(h.status, { computer_id: 'vm', relay_revision: 'first' });
+  const { rerender } = renderWithProviders(<ChatGPTComputer removalOnly />);
+  click('Sign out on computer');
+  expect(screen.getByRole('button', { name: 'Confirm sign out' })).toBeInTheDocument();
+  Object.assign(h.status, { relay_revision: 'second' });
+  rerender(<ChatGPTComputer removalOnly />);
+  expect(screen.getByRole('button', { name: 'Sign out on computer' })).toBeInTheDocument();
+  expect(h.post).not.toHaveBeenCalled();
 });
