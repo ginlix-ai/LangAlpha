@@ -13,6 +13,7 @@ import json
 import logging
 import secrets
 from datetime import datetime, timedelta, timezone
+from uuid import UUID
 
 from fastapi import APIRouter, HTTPException
 
@@ -288,6 +289,8 @@ async def oauth_status(key: str, user_id: CurrentUserId) -> OAuthStatus:
     provider = _device_flow(key).provider
     status = OAuthStatus.from_row(await get_oauth_connection(user_id, provider, include_disabled=True), provider)
     status.relay_enabled = key == "codex" and settings.chatgpt_relay_enabled()
+    if status.computer_id and not status.relay_enabled:
+        status.state = "disconnected"
     return status
 
 
@@ -299,9 +302,9 @@ async def change_chatgpt_computer(user_id: CurrentUserId, change: chatgpt_relay.
 
 
 @router.delete("/codex/relay")
-async def use_chatgpt_server(user_id: CurrentUserId):
+async def use_chatgpt_server(user_id: CurrentUserId, computer_id: UUID, account_id: str):
     """Restore the server route without signing out on the machine."""
-    await chatgpt_relay.use_server(user_id)
+    await chatgpt_relay.use_server(user_id, computer_id, account_id)
     return {"success": True}
 
 

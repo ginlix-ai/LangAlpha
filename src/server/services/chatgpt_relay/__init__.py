@@ -66,6 +66,7 @@ class Account(BaseModel):
 
 
 class Change(Target):
+    expected_account: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
     action: Literal["prepare", "select", "logout", "remove"]
 
 
@@ -100,8 +101,17 @@ async def _store(user_id: str, selection: Selection | None, conn):
     )
 
 
-async def use_server(user_id: str):
+async def use_server(user_id: str, computer_id: UUID, account_id: str):
     async with connection_change(user_id, _RELAY_LOCK) as conn:
+        route = await _route(user_id, conn)
+        if (
+            not route
+            or route["computer_id"] != str(computer_id)
+            or route["account_id"] != account_id
+        ):
+            raise OAuthRefusal(
+                409, "connection_changed", "The active ChatGPT connection changed."
+            )
         await _store(user_id, None, conn)
     await _changed(user_id)
 
@@ -134,7 +144,8 @@ def require_enabled():
 
 
 @asynccontextmanager
-async def channel(user_id: str, computer_id: UUID):
+async def channel(user_id: str, computer_id: UUID, *, cleanup: bool = False):
+    from src.server.services.account import refuse_machine_use
     from src.server.services.workspace_manager import WorkspaceManager
 
     require_enabled()
@@ -143,6 +154,8 @@ async def channel(user_id: str, computer_id: UUID):
         raise OAuthRefusal(
             404, "computer_not_found", "Choose an available computer in Model settings."
         )
+    if not cleanup:
+        await refuse_machine_use(computer["kind"], user_id)
     try:
         async with asyncio.timeout(25):
             machine = await WorkspaceManager.get_instance().machine_link(computer)
@@ -184,7 +197,8 @@ def codex_bundle() -> str:
 def command(computer, method: Method, action: str, account_id: str = ""):
     prefix = bootstrap(computer) + 'exec "$r/venv/bin/python" -IB '
     if method == "official":
-        return prefix + "chatgpt/runner.py " + shlex.quote(account_id or action)
+        args = [action, account_id] if action == "logout" else [account_id or action]
+        return prefix + "chatgpt/runner.py " + shlex.join(args)
     from src.llms.extension.codex import codex_client_version, codex_identity_headers
 
     config = {"headers": codex_identity_headers(), "version": codex_client_version()}
@@ -223,7 +237,7 @@ mv "$tmp" {folder}/{file}
 tmp=$(mktemp {folder}/login.XXXXXXXX)
 cat > "$tmp" <<'LANGALPHA_LOGIN'
 {prefix}
-{login}
+{login} "${{1:-}}"
 LANGALPHA_LOGIN
 mv "$tmp" {folder}/login
 """,
@@ -239,7 +253,11 @@ async def _logout(user_id, change, link, computer, conn):
     )
     # A restricted account can still remove its current sign-in. Never
     # clear another connection selected since the confirmation opened.
-    if change.action == "remove" and not active:
+    if change.action == "remove" and (
+        not active
+        or not change.expected_account
+        or current["account_id"] != change.expected_account
+    ):
         raise OAuthRefusal(
             409, "connection_changed", "The active ChatGPT connection changed."
         )
@@ -249,8 +267,15 @@ async def _logout(user_id, change, link, computer, conn):
             "computer_in_use",
             "Switch connections before signing out of the active account.",
         )
-    result = await _run(link, command(computer, change.method, "logout"), timeout=25)
-    if result.exit_code:
+    result = await _run(
+        link,
+        command(computer, change.method, "logout", change.expected_account or ""),
+        timeout=25,
+        long=True,
+    )
+    if result.exit_code == 4:
+        raise OAuthRefusal(409, "connection_changed", "The signed-in account changed.")
+    if result.exit_code != 0:
         raise OAuthRefusal(
             409, "relay_setup_failed", "Start the computer and try again."
         )
@@ -259,17 +284,36 @@ async def _logout(user_id, change, link, computer, conn):
     return {"revoked": not result.stderr}
 
 
+async def _route(user_id, conn=None):
+    row = await get_oauth_connection(
+        user_id, CODEX_PROVIDER, conn=conn, include_disabled=True
+    )
+    if row and row.get("computer_id"):
+        return {
+            key: row.get(key) for key in ("computer_id", "relay_method", "account_id")
+        }
+    return None
+
+
 async def manage(user_id: str, change: Change) -> dict:
-    async with channel(user_id, change.computer_id) as (link, computer):
+    # SSH may take seconds. Compare only the route, not unrelated changes
+    # like a new plan reading, before committing a choice across workers.
+    previous = await _route(user_id) if change.action == "select" else None
+    cleanup = change.action in ("logout", "remove")
+    async with channel(user_id, change.computer_id, cleanup=cleanup) as (
+        link,
+        computer,
+    ):
         if change.action == "prepare":
             folder, script = await asyncio.to_thread(setup, computer, change.method)
             result = await _run(link, script, timeout=20)
-            if result.exit_code:
+            if result.exit_code != 0:
                 raise OAuthRefusal(
                     409, "relay_setup_failed", "Start the computer and try again."
                 )
             return {
-                "command": f"sh ~/.langalpha/computers/{_machine_id(computer)}/{folder}/login"
+                "machine_id": _machine_id(computer),
+                "command": f"sh ~/.langalpha/computers/{_machine_id(computer)}/{folder}/login",
             }
 
         # Serialize the remote check with logout across workers. Open SSH
@@ -281,7 +325,20 @@ async def manage(user_id: str, change: Change) -> dict:
                 result = await _logout(user_id, change, link, computer, conn)
                 await _store(user_id, None, conn)
             else:
+                if await _route(user_id, conn) != previous:
+                    raise OAuthRefusal(
+                        409,
+                        "connection_changed",
+                        "The active ChatGPT connection changed.",
+                    )
                 data = await check(link, computer, change.method)
+                if (
+                    change.expected_account
+                    and change.expected_account != data.account_id
+                ):
+                    raise OAuthRefusal(
+                        409, "relay_account_changed", "The signed-in account changed."
+                    )
                 selection = Selection(
                     computer_id=change.computer_id,
                     account_id=data.account_id,
@@ -301,11 +358,19 @@ async def check(link, computer, method: Method = "official"):
         timeout=30,
         long=True,
     )
-    if result.exit_code != 0:
+    if result.exit_code in (2, 127):
+        raise OAuthRefusal(
+            409, "relay_setup_failed", "Start the computer and set up ChatGPT again."
+        )
+    if result.exit_code == 3:
         raise OAuthRefusal(
             409,
             "relay_login_required",
             "Finish signing in on the computer and try again.",
+        )
+    if result.exit_code != 0:
+        raise OAuthRefusal(
+            503, "relay_unavailable", "Could not read ChatGPT models. Try again."
         )
     try:
         return Account.model_validate_json(result.stdout)
@@ -352,9 +417,12 @@ async def usage(user_id: str, selection: Selection):
         raise ValueError("Only Codex reports plan usage")
     async with channel(user_id, selection.computer_id) as (link, computer):
         result = await _run(
-            link, command(computer, "codex", "usage", selection.account_id), timeout=30
+            link,
+            command(computer, "codex", "usage", selection.account_id),
+            timeout=30,
+            long=True,
         )
-    if result.exit_code:
+    if result.exit_code != 0:
         raise ValueError("Usage unavailable")
     data = json.loads(result.stdout)
     if data.get("account_id") != selection.account_id or not isinstance(

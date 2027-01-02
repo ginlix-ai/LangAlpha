@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import secrets
+import select
 import sys
 import tempfile
 import time
@@ -75,12 +76,17 @@ def exchange(session, **grant):
     session["expires_at"] = time.time() + int(tokens["expires_in"])
 
 
-def login(session, name):
+def account_id(session):
+    return hashlib.sha256(
+        (session["client_id"] + ":" + session["sub"]).encode()
+    ).hexdigest()
+
+
+def login(session, name, desktop):
     import jwt
 
     state, nonce, verifier = (secrets.token_urlsafe(48) for _ in range(3))
     host = session.setdefault("host", uuid.uuid4().urn)
-    save(session)
     callback = {}
 
     class Handler(BaseHTTPRequestHandler):
@@ -101,42 +107,48 @@ def login(session, name):
                 f"Return to the {name} terminal to check your sign-in.".encode()
             )
 
-    with HTTPServer(("127.0.0.1", 14563), Handler) as server:
-        challenge = (
-            base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest())
-            .decode()
-            .rstrip("=")
+    challenge = (
+        base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest())
+        .decode()
+        .rstrip("=")
+    )
+    registration = (
+        {"client_id": session["client_id"]}
+        if "client_id" in session
+        else {"client_id": "dynamic_agent_client", "agent_name_hint": name}
+    )
+    url = (
+        AUTH
+        + "/authorize?"
+        + urllib.parse.urlencode(
+            {
+                **registration,
+                "ext_agent_host_id": host,
+                "state": state,
+                "nonce": nonce,
+                "response_type": "code",
+                "redirect_uri": CALLBACK,
+                "resource": API,
+                "scope": "openid profile email offline_access resource.invoke " + USE,
+                "code_challenge": challenge,
+                "code_challenge_method": "S256",
+            }
         )
-        registration = (
-            {"client_id": session["client_id"]}
-            if "client_id" in session
-            else {"client_id": "dynamic_agent_client", "agent_name_hint": name}
-        )
-        print(
-            "Open this URL in your browser:\n"
-            + AUTH
-            + "/authorize?"
-            + urllib.parse.urlencode(
-                {
-                    **registration,
-                    "ext_agent_host_id": host,
-                    "state": state,
-                    "nonce": nonce,
-                    "response_type": "code",
-                    "redirect_uri": CALLBACK,
-                    "resource": API,
-                    "scope": "openid profile email offline_access resource.invoke "
-                    + USE,
-                    "code_challenge": challenge,
-                    "code_challenge_method": "S256",
-                }
-            ),
-            flush=True,
-        )
-        deadline = time.monotonic() + 300
-        server.timeout = 2
-        while not callback and time.monotonic() < deadline:
-            server.handle_request()
+    )
+    if desktop:
+        # The browser is on Windows even when this process is in WSL.
+        # The desktop binds the same redirect and passes it over local stdin.
+        print(json.dumps({"url": url}), flush=True)
+        callback = json.loads(sys.stdin.readline(16384))
+        if callback.get("state") != state:
+            raise ValueError("Wrong state")
+    else:
+        with HTTPServer(("127.0.0.1", 14563), Handler) as server:
+            print("Open this URL in your browser:\n" + url, flush=True)
+            deadline = time.monotonic() + 300
+            server.timeout = 2
+            while not callback and time.monotonic() < deadline:
+                server.handle_request()
     client = callback.get("client_id", session.get("client_id"))
     if (
         "error" in callback
@@ -147,7 +159,6 @@ def login(session, name):
         raise ValueError("Invalid registration")
     previous = session.get("sub")
     session["client_id"] = client
-    save(session)
     exchange(
         session,
         grant_type="authorization_code",
@@ -168,8 +179,6 @@ def login(session, name):
     if claims["nonce"] != nonce or (previous and previous != claims["sub"]):
         raise ValueError("Wrong identity")
     session["sub"] = claims["sub"]
-    save(session)
-    print(f"Signed in. Return to {name} and select this computer.")
 
 
 def logout(session):
@@ -202,14 +211,52 @@ def clear_tokens(session):
     save({k: session[k] for k in ("host", "client_id", "sub") if k in session})
 
 
-def run(action):
-    with (HOME / "lock").open("a") as lock:
+class LoginRequired(ValueError):
+    pass
+
+
+def run(action, expected=None):
+    with (HOME / "lock").open("a+") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        session = json.loads(SESSION.read_bytes()) if SESSION.exists() else {}
+        try:
+            session = json.loads(SESSION.read_bytes()) if SESSION.exists() else {}
+            if not isinstance(session, dict):
+                raise ValueError("Invalid session")
+        except ValueError:
+            if action != "login":
+                raise LoginRequired("Unreadable session") from None
+            session = {}
         if action == "login":
-            return login(session, sys.argv[2])
+            # Keep serving the previous account while the browser is open.
+            # A later login or sign-out supersedes this attempt.
+            desktop = sys.argv[3:] == ["--desktop"]
+            attempt = secrets.token_hex(16)
+            lock.truncate(0)
+            lock.write(attempt)
+            lock.flush()
+            fcntl.flock(lock, fcntl.LOCK_UN)
+            login(session, sys.argv[2], desktop)
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            lock.seek(0)
+            if lock.read() != attempt:
+                raise ValueError("Sign-in superseded")
+            # WSL can keep running after the desktop cancels the exchange.
+            if desktop and select.select([sys.stdin], [], [], 0)[0]:
+                raise ValueError("Sign-in cancelled")
+            save(session)
+            lock.truncate(0)
+            if desktop:
+                print(json.dumps({"account": account_id(session)}))
+            else:
+                print(f"Signed in. Return to {sys.argv[2]} and select this computer.")
+            return
         if action == "logout":
+            if expected and session.get("sub") and account_id(session) != expected:
+                sys.exit(4)
+            lock.truncate(0)
             return logout(session)
+        if not session.get("refresh_token"):
+            raise LoginRequired("No saved sign-in")
         if session.get("expires_at", 0) < time.time() + 90:
             try:
                 exchange(
@@ -231,11 +278,10 @@ def run(action):
                         "refresh_token_reused",
                     }:
                         clear_tokens(session)
+                        raise LoginRequired("Sign in again") from exc
                 raise
             save(session)
-        identity = hashlib.sha256(
-            (session["client_id"] + ":" + session["sub"]).encode()
-        ).hexdigest()
+        identity = account_id(session)
         token = session["access_token"]
     if action == "check":
         with request(API + "/models", token=token) as response:
@@ -263,6 +309,8 @@ def run(action):
 if __name__ == "__main__":
     os.umask(0o077)
     try:
-        run(sys.argv[1])
+        run(sys.argv[1], sys.argv[2] if len(sys.argv) > 2 else None)
+    except LoginRequired:
+        sys.exit(3)
     except Exception:
         sys.exit("ChatGPT connection failed. Check the network and sign in again.")

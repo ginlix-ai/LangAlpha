@@ -286,7 +286,7 @@ async def available_models(user_id: str, provider: str, *, refresh: bool = False
             try:
                 listed = await chatgpt_relay.models(user_id, selection)
             except OAuthRefusal as exc:
-                login = exc.error["code"] in {"relay_login_required", "relay_account_changed"}
+                login = exc.error["code"] in {"relay_login_required", "relay_account_changed", "relay_setup_failed"}
                 raise ListFetchError(NEEDS_REAUTH if login else UNREACHABLE, exc.status_code) from exc
             if selection.plan_type != cred.plan_type:
                 fingerprint = replace(cred, plan_type=selection.plan_type).fingerprint(provider, extra)

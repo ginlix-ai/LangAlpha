@@ -13,6 +13,8 @@ from src.llms.codex_wire import CODEX_API, LIMIT_HEADERS, REQUEST_HEADERS
 from src.llms.error_classification import UnfinishedReplyError
 from src.llms.llm import STREAM_CHUNK_TIMEOUT_S
 
+from src.server.services.policy import PolicyDenied
+
 from . import Selection, channel, command, observe_plan
 
 logger = logging.getLogger(__name__)
@@ -120,6 +122,16 @@ class RelayTransport(httpx2.AsyncBaseTransport, httpx2.BaseTransport):
                     if not 200 <= status <= 599:
                         raise ValueError("Invalid status on the ChatGPT computer")
             except Exception as exc:
+                if isinstance(exc, PolicyDenied):
+                    return httpx2.Response(
+                        403,
+                        json={
+                            "error": {
+                                "code": "chatgpt_computer_policy",
+                                "message": "Your account policy does not allow this computer.",
+                            }
+                        },
+                    )
                 logger.warning("ChatGPT computer unavailable (%s)", type(exc).__name__)
                 return httpx2.Response(
                     422,
