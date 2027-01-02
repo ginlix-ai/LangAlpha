@@ -3,10 +3,11 @@ import { act, waitFor } from '@testing-library/react';
 import { renderHookWithProviders } from '@/test/utils';
 import { queryKeys } from '@/lib/queryKeys';
 
-const oauth = vi.hoisted(() => ({ getOAuthStatus: vi.fn(), getSubscriptionUsage: vi.fn() }));
+const oauth = vi.hoisted(() => ({ getOAuthStatus: vi.fn(), getSubscriptionUsage: vi.fn(), changeChatGPTComputer: vi.fn() }));
 vi.mock('@/api/oauth', async (original) => ({ ...(await original<typeof import('@/api/oauth')>()), ...oauth }));
 
 import { useOAuthStatus } from '../useConfiguredProviders';
+import { useChatGPTConnection } from '../useModelAccessActions';
 import { useSubscriptionUsage } from '../useSubscriptionUsage';
 
 const signedIn = (account_id: string) => ({ connected: true, state: 'connected', account_id });
@@ -64,7 +65,10 @@ it('reads local Codex usage and clears it when the same machine uses official si
   const { result, queryClient } = renderHookWithProviders(() => useSubscriptionUsage('codex-oauth'));
   await waitFor(() => expect(result.current.data).toEqual(reading));
   oauth.getOAuthStatus.mockResolvedValue({ ...local, relay_method: 'official' });
-  await act(() => queryClient.invalidateQueries({ queryKey: queryKeys.oauth.status('codex'), exact: true }));
+  const change = renderHookWithProviders(useChatGPTConnection, { queryClient });
+  await act(async () => {
+    await change.result.current.mutateAsync({ action: 'select', computerId: 'vm', method: 'official' });
+  });
   await waitFor(() => expect(result.current.data).toBeNull());
   expect(oauth.getSubscriptionUsage).toHaveBeenCalledTimes(1);
 });

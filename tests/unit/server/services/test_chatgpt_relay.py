@@ -13,6 +13,7 @@ import httpx2
 import pytest
 from fastapi import HTTPException
 
+from src.server.models.chatgpt_relay import Change
 from src.server.services import chatgpt_relay as relay
 from src.server.services.chatgpt_relay import runner, transport
 from src.server.services.llm.clients import resolve_oauth_llm_client
@@ -91,6 +92,7 @@ async def test_sdk_streams_only_through_the_picked_computer(
     model = await resolve_oauth_llm_client(
         "user",
         "gpt-6-luna-oauth",
+        speed="fast" if custom else "standard",
         model_pref={relay.KEY: selection.model_dump(mode="json")},
         custom_entry={
             "name": "listed",
@@ -121,6 +123,8 @@ async def test_sdk_streams_only_through_the_picked_computer(
     assert sent["input"][0]["type"] == "additional_tools"
     assert sent["input"][1]["role"] == "developer"
     assert sent["store"] is False and sent["stream"] is True
+    if custom:
+        assert sent["service_tier"] == "priority"
     assert "tools" not in sent
     process.close.assert_called_once()
 
@@ -237,9 +241,16 @@ def active_connection(monkeypatch, selection):
         "account_id": selection.account_id,
     }
     current = AsyncMock(return_value=row)
+
+    async def snapshot(*args, **kwargs):
+        stored = await current(*args, **kwargs)
+        return stored, stored.get("revision") if stored else None
+
+    row["revision"] = "a" * 32
     for module in (oauth, relay):
         monkeypatch.setattr(module, "connection_change", lambda *_: nullcontext(conn))
         monkeypatch.setattr(module, "get_oauth_connection", current)
+        monkeypatch.setattr(module, "get_oauth_snapshot", snapshot)
     monkeypatch.setattr(
         relay,
         "channel",
@@ -261,7 +272,7 @@ async def test_switch_routes_before_removing_either_sign_in(
     current, conn = active_connection
     with pytest.raises(relay.OAuthRefusal) as exc:
         if action == "logout":
-            change = relay.Change(computer_id=selection.computer_id, action="logout")
+            change = Change(computer_id=selection.computer_id, action="logout")
             await oauth.change_chatgpt_computer("user", change)
         else:
             await oauth.oauth_disconnect("codex", "user")
@@ -308,6 +319,7 @@ async def test_codex_uses_existing_client_and_preserves_large_request_and_limit_
     model = await resolve_oauth_llm_client(
         "user",
         "gpt-6-luna-oauth",
+        speed="fast" if custom else "standard",
         cache_key="relay-thread",
         model_pref={relay.KEY: local.model_dump(mode="json")},
         custom_entry={
@@ -346,6 +358,8 @@ async def test_codex_uses_existing_client_and_preserves_large_request_and_limit_
     assert "authorization" not in meta and "x-test" not in meta
     assert meta["session-id"] and meta["content-encoding"] == "zstd"
     payload = json.loads(zstandard.decompress(sent))
+    if custom:
+        assert payload["service_tier"] == "priority"
     assert payload["tools"][0]["name"] == "lookup"
     assert payload["input"][0]["role"] == "developer"
 
@@ -358,9 +372,7 @@ async def test_two_methods_on_same_host_have_independent_sign_out(
 
     run = AsyncMock(return_value=SimpleNamespace(exit_code=0))
     monkeypatch.setattr(relay, "_run", run)
-    change = relay.Change(
-        computer_id=selection.computer_id, method="codex", action="logout"
-    )
+    change = Change(computer_id=selection.computer_id, method="codex", action="logout")
     assert await oauth.change_chatgpt_computer("user", change) == {"removed": True}
     assert "codex/runner.pyz logout" in run.await_args.args[1]
 
@@ -603,7 +615,7 @@ async def test_restricted_user_can_remove_only_the_confirmed_connection(
     monkeypatch.setattr(relay, "_run", run)
     monkeypatch.setattr(relay, "_store", store)
     monkeypatch.setattr(relay, "_changed", changed)
-    change = relay.Change(
+    change = Change(
         computer_id=selection.computer_id,
         action="remove",
         expected_account=selection.account_id,
@@ -651,6 +663,30 @@ async def test_stalled_stream_counts_as_cut_and_terminates_the_runner(monkeypatc
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("revision", [None, "b" * 32])
+async def test_late_desktop_approval_preserves_the_newer_route(
+    monkeypatch, active_connection, selection, revision
+):
+    current, conn = active_connection
+    # Another tab chose a computer, or switched away and back to the same one.
+    check = AsyncMock()
+    monkeypatch.setattr(relay, "check", check)
+    with pytest.raises(relay.OAuthRefusal) as exc:
+        await relay.manage(
+            "user",
+            Change(
+                computer_id=uuid4(),
+                action="select",
+                expected_revision=revision,
+                expected_account=selection.account_id,
+            ),
+        )
+    assert exc.value.error["code"] == "connection_changed"
+    assert current.await_args.kwargs["conn"] is conn
+    check.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 async def test_desktop_select_requires_the_approved_account(
     monkeypatch, active_connection, selection
 ):
@@ -664,7 +700,7 @@ async def test_desktop_select_requires_the_approved_account(
     with pytest.raises(HTTPException) as error:
         await relay.manage(
             "user",
-            relay.Change(
+            Change(
                 computer_id=selection.computer_id,
                 action="select",
                 expected_account=selection.account_id,
@@ -746,7 +782,8 @@ async def test_policy_blocks_using_an_existing_computer_before_ssh(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "new_route", [None, {"computer_id": "other", "relay_method": "codex"}]
+    "new_route",
+    [None, {"computer_id": "other", "relay_method": "codex", "revision": "b" * 32}],
 )
 async def test_a_slow_dial_cannot_overwrite_a_newer_route(
     monkeypatch, active_connection, selection, new_route
@@ -766,7 +803,7 @@ async def test_a_slow_dial_cannot_overwrite_a_newer_route(
     store = AsyncMock()
     monkeypatch.setattr(relay, "_store", store)
     old = asyncio.create_task(
-        relay.manage("user", relay.Change(computer_id=uuid4(), action="select"))
+        relay.manage("user", Change(computer_id=uuid4(), action="select"))
     )
     await asyncio.wait_for(started.wait(), 2)
     current.return_value = new_route
@@ -789,7 +826,7 @@ async def test_lost_channel_never_confirms_a_change(
     with pytest.raises(relay.OAuthRefusal):
         await relay.manage(
             "user",
-            relay.Change(
+            Change(
                 computer_id=selection.computer_id,
                 action=action,
                 method="codex" if action == "logout" else "official",
@@ -832,6 +869,18 @@ async def test_disabled_relay_stays_visible_only_for_disconnect(
     monkeypatch.setattr(relay.settings, "chatgpt_relay_enabled", lambda: False)
     status = await oauth.oauth_status("codex", "user")
     assert status.computer_id and status.connected and status.state == "disconnected"
+    assert status.relay_revision == "a" * 32
+
+
+@pytest.mark.asyncio
+async def test_returning_to_server_without_a_login_keeps_the_revision(monkeypatch):
+    from src.server.app import oauth
+
+    monkeypatch.setattr(
+        oauth, "get_oauth_snapshot", AsyncMock(return_value=(None, "a" * 32))
+    )
+    status = await oauth.oauth_status("codex", "user")
+    assert not status.connected and status.relay_revision == "a" * 32
 
 
 @pytest.mark.asyncio
@@ -881,3 +930,59 @@ async def test_computer_policy_is_distinct_from_offline(monkeypatch, selection):
     )
     assert response.status_code == 403
     assert response.json()["error"]["code"] == "chatgpt_computer_policy"
+
+
+@pytest.mark.parametrize("chain", [False, True])
+def test_official_history_is_serialized_without_response_storage(chain):
+    from langchain_core.messages import AIMessage, HumanMessage
+    from src.llms.extension.codex import ChatGPTPlan
+
+    model = ChatGPTPlan(
+        api_key="local",
+        model="gpt-6-luna",
+        use_responses_api=True,
+        use_previous_response_id=chain,
+    )
+    body = model._get_request_payload(
+        [
+            HumanMessage("remember kiwi"),
+            AIMessage(
+                content=[
+                    {
+                        "type": "reasoning",
+                        "id": "rs_a",
+                        "summary": [{"type": "summary_text", "text": "summary"}],
+                    },
+                    {"type": "text", "text": "ok", "id": "msg_a"},
+                ],
+                response_metadata={"id": "resp_a"},
+            ),
+            HumanMessage("what fruit?"),
+        ],
+        store=True,
+    )
+    assert body["store"] is False and "previous_response_id" not in body
+    assert [item["role"] for item in body["input"]] == ["user", "assistant", "user"]
+    assert "id" not in body["input"][1]
+
+
+@pytest.mark.parametrize("path", ["/models", "/responses"])
+@pytest.mark.parametrize("new_login", [False, True])
+def test_official_refusal_expires_only_the_refused_token(
+    monkeypatch, tmp_path, path, new_login
+):
+    from urllib.error import HTTPError
+
+    monkeypatch.setattr(runner, "HOME", tmp_path)
+    monkeypatch.setattr(runner, "SESSION", tmp_path / "session")
+    saved = {
+        "access_token": "new" if new_login else "old",
+        "expires_at": time.time() + 3600,
+    }
+    runner.save(saved)
+    error = HTTPError("url", 401, "Unauthorized", {}, BytesIO())
+    monkeypatch.setattr(runner, "request", MagicMock(side_effect=error))
+    with pytest.raises(HTTPError):
+        runner.api_request(path, "old")
+    current = json.loads(runner.SESSION.read_bytes())
+    assert current == (saved if new_login else {**saved, "expires_at": 0})

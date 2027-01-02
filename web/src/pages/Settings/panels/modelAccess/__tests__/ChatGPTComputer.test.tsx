@@ -34,6 +34,7 @@ vi.mock('@/pages/ChatAgent/hooks/useComputers', () => ({
   ] } }),
 }));
 
+import { SubscriptionSummary } from '@/components/modelAccess/SubscriptionSummary';
 import { ChatGPTComputer } from '../ChatGPTComputer';
 
 beforeEach(() => {
@@ -60,7 +61,7 @@ it('keeps the current route until the chosen SSH computer confirms a sign-in', a
   expect(screen.getByText(/ssh -L/)).toBeInTheDocument();
   click('Use computer');
   expect(await screen.findByRole('status')).toHaveTextContent('Your previous choice is still active');
-  expect(h.post).toHaveBeenLastCalledWith('/api/v1/oauth/codex/relay', { computer_id: 'vm', action: 'select', method: 'official' });
+  expect(h.post).toHaveBeenLastCalledWith('/api/v1/oauth/codex/relay', { computer_id: 'vm', action: 'select', method: 'official', expected_revision: null });
   expect(h.remove).not.toHaveBeenCalled();
 });
 
@@ -83,6 +84,7 @@ it('hides the control when the deployment has not enabled it', () => {
 
 it('sets up device sign-in for Codex and keeps the official login on that computer independent', async () => {
   h.status.computer_id = 'vm';
+  Object.assign(h.status, { relay_revision: 'initial' });
   renderWithProviders(<ChatGPTComputer />);
   expect(screen.getByRole('link', { name: /Manage usage/ })).toBeInTheDocument();
   await pick(/Linux VM/, 'Codex OAuth');
@@ -93,7 +95,10 @@ it('sets up device sign-in for Codex and keeps the official login on that comput
   expect(h.post).toHaveBeenCalledWith('/api/v1/oauth/codex/relay', { computer_id: 'vm', action: 'prepare', method: 'codex' });
   h.post.mockResolvedValueOnce({ data: {} });
   click('Use computer');
-  await waitFor(() => expect(h.post).toHaveBeenLastCalledWith('/api/v1/oauth/codex/relay', { computer_id: 'vm', action: 'select', method: 'codex' }));
+  await waitFor(() => expect(h.post).toHaveBeenLastCalledWith('/api/v1/oauth/codex/relay', {
+    computer_id: 'vm', action: 'select', method: 'codex',
+    expected_revision: 'initial',
+  }));
 });
 
 it('offers local setup before a server account exists and advances only after selection', async () => {
@@ -148,6 +153,7 @@ it('allows sign-out after permission is withdrawn without offering a new connect
 
 it('opens the paired desktop and selects only the identity that completed sign-in', async () => {
   h.local = true;
+  Object.assign(h.status, { relay_revision: 'before-approval' });
   const connected = vi.fn();
   renderWithProviders(<ChatGPTComputer onConnected={connected} />);
   await pick(/Linux VM/, 'Official ChatGPT');
@@ -162,7 +168,7 @@ it('opens the paired desktop and selects only the identity that completed sign-i
   approval.resolve('approved');
   await waitFor(() => expect(connected).toHaveBeenCalledOnce());
   expect(h.post).toHaveBeenLastCalledWith('/api/v1/oauth/codex/relay',
-    { computer_id: 'vm', action: 'select', method: 'official', expected_account: 'approved' });
+    { computer_id: 'vm', action: 'select', method: 'official', expected_account: 'approved', expected_revision: 'before-approval' });
 });
 
 it('cancels the local device approval and ignores a late answer', async () => {
@@ -209,4 +215,27 @@ it('directs the user back to setup if the runner is missing', async () => {
   h.post.mockRejectedValueOnce({ response: { data: { error: { code: 'relay_setup_failed' } } } });
   click('Use computer');
   expect(await screen.findByText(/set up ChatGPT there again/)).toHaveAttribute('role', 'status');
+});
+
+it('allows a retry immediately after cancelling a slow preparation', async () => {
+  h.local = true;
+  renderWithProviders(<ChatGPTComputer />);
+  await pick(/Linux VM/, 'Official ChatGPT');
+  const first = deferred<{ data: { machine_id: string } }>();
+  h.post.mockReturnValueOnce(first.promise).mockResolvedValueOnce({ data: { command: 'sh retry' } });
+  click('Sign in with ChatGPT');
+  await waitFor(() => expect(h.post).toHaveBeenCalledOnce());
+  click('Cancel');
+  click('Sign in with ChatGPT');
+  expect(await screen.findByText('sh retry')).toBeInTheDocument();
+  first.resolve({ data: { machine_id: 'old' } });
+  await first.promise;
+  expect(h.signIn).not.toHaveBeenCalled();
+});
+
+it.each([true, false])('shows a disabled relay as unavailable (compact %s)', compact => {
+  Object.assign(h.status, { computer_id: 'vm', state: 'disconnected', relay_enabled: false });
+  renderWithProviders(<SubscriptionSummary provider="codex-oauth" compact={compact} />);
+  expect(screen.getByText('Unavailable')).toBeInTheDocument();
+  expect(h.get).not.toHaveBeenCalled();
 });
