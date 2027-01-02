@@ -1,10 +1,10 @@
 /* What a bot hands the person in its chat: files, the threads it handed work
    to, a widget, a card asking for a decision. A bot's words are bubbles at the
-   start of the column, so what it hands over keeps their
-   left edge and never runs wider than one, on the same surface
-   (botSurface.css). Rows of files and threads take a little less than a
-   bubble's cap, as an attachment under a message does; a card or a widget
-   takes the whole cap, since it carries controls or a picture. */
+   start of the column, so what it hands over keeps their left edge, on the
+   same surface (botSurface.css). Rows of files and threads take a little less
+   than a bubble's cap, as an attachment under a message does; a card takes the
+   whole cap, since it carries controls. Only a widget runs wider than a
+   bubble (.bot-media). */
 .bot-att {
   width: min(100%, 30rem);
   overflow: hidden;
@@ -236,11 +236,14 @@
   flex: 1;
 }
 
-/* A widget the bot shows: a bubble of its own at the bubble's cap, in the
-   turn's order between its messages, with the widget inside and a caption
-   line under it. The gap above and below is the transcript's, as between two
-   bubbles, so the frame's own margin goes. */
+/* A widget the bot shows: a bubble of its own, in the turn's order between its
+   messages, with the widget inside and a caption line under it. It fills the
+   chat column as a widget in a thread does, not a bubble's cap: the agent lays
+   every widget out, and is shown it, at that one width (widget_render.py). The
+   gap above and below is the transcript's, as between two bubbles, so the
+   frame's own margin goes. */
 .bot-media {
+  width: 100%;
   padding: 6px;
 }
 .bot-media .inline-widget-container {

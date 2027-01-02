@@ -1,8 +1,9 @@
 /* The one surface a bot's chat draws in: its words (below), what
    it hands over (BotAttachment.css) and the line around a turn (BotTurn.css).
-   One cap, a bubble's, and one corner and outline, so the three read as one
-   hand. The words and what is handed over are filled; the turn's line is not,
-   so it never reads as something the bot said. */
+   One cap, a bubble's (a widget alone fills the column), and one corner and
+   outline, so the three read as one hand. The words and what is handed over
+   are filled; the turn's line is not, so it never reads as something the bot
+   said. */
 :root {
   --bot-cap: 36rem;
 }

@@ -3,10 +3,10 @@
  * app by `vite.widget-render.config.js`). The backend loads it in headless
  * Chromium after a ShowWidget call and runs one widget in it, framed as the
  * chat frames it: the same srcDoc builder, sandbox tokens and permissions, in
- * the light theme, at the widest chat column. It reports what the widget did
- * (errors, refused and failed loads, what the document holds) so the agent
- * learns about a broken widget before the user does, and measures it again at
- * a phone's width, since the same widget is shown that narrow too.
+ * the light theme, at the width a full desktop chat gives it. It reports what
+ * the widget did (errors, refused and failed loads, what the document holds)
+ * so the agent learns about a broken widget before the user does, and measures
+ * it again at a phone's width, since the same widget is shown that narrow too.
  */
 import { buildWidgetSrcDoc } from '@/pages/ChatAgent/components/viewers/html/buildHtmlSrcDoc';
 import { LIGHT_PALETTE } from '@/pages/ChatAgent/components/viewers/html/frameTheme';

@@ -346,7 +346,7 @@ def create_show_widget_tool(backend: SandboxBackend) -> BaseTool:
             data_files: Workspace files to embed as `window.__WIDGET_DATA__["<file name>"]`: a text file as a string, any other file as a data: URL. Up to 500 KB in all, a binary file counted at its base64 size; past that the call is refused.
 
         Returns:
-            A render report at 768 px wide, with a check at phone width (errors, failed loads, size, the __WIDGET_DATA__ keys received), and a screenshot in the light theme.
+            A render report at 754 px wide, with a check at phone width (errors, failed loads, size, the __WIDGET_DATA__ keys received), and a screenshot in the light theme.
 
         The user sees the widget as soon as the call runs, so a fix is a new call, which shows a second widget.
         """

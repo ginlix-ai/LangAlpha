@@ -21,6 +21,7 @@ from harness.agent.middleware.runtime_context.profile import (
 from src.server.contracts.group_chat import GroupBot
 from src.server.handlers.chat import request_prep
 from src.server.services.bots import profile as bot_profile
+from src.server.services.widget_render import WIDGET_WIDTH
 from src.server.services.bots.profile import (
     BOT_KEY,
     ONE_ANSWER_ROW,
@@ -577,8 +578,8 @@ DESKTOP_MESSAGES = (
     "Surface web, on a desktop: this is your chat with the user in the app; "
     "they read what you send with send_message, drawn as chat bubbles up to "
     "576 px wide. Markdown renders in a bubble; a widget or chart you show "
-    "appears as its own bubble, and a file you link is attached under your "
-    "message. Link a conversation you name as [its title](/chat/t/<handle or "
+    f"appears as its own bubble up to {WIDGET_WIDTH} px wide, and a file you "
+    "link is attached under your message. Link a conversation you name as [its title](/chat/t/<handle or "
     "thread_id>), which opens it in the app."
 )
 
@@ -596,8 +597,8 @@ def test_the_paragraph_sizes_the_bubbles_for_the_device():
         "Surface web: this is your chat with the user in the app; they read "
         "what you send with send_message, drawn as chat bubbles. Markdown"
     )
-    # Past the width, every variant reads the same.
-    tail = DESKTOP_MESSAGES.partition(" Markdown")[2]
+    # Past the widths, every variant reads the same.
+    tail = DESKTOP_MESSAGES.partition(" Markdown")[2].replace(f" up to {WIDGET_WIDTH} px wide", "")
     assert phone.endswith(tail) and unknown.endswith(tail)
 
 
@@ -606,7 +607,8 @@ def test_a_bot_that_gives_one_answer_is_not_told_about_send_message():
     assert turn.surface_rules("desktop") == (
         "Surface web, on a desktop: this is your chat with the user in the app, "
         "drawn as chat bubbles up to 576 px wide. Markdown renders in a bubble; "
-        "a widget or chart you show appears as its own bubble, and a file you "
+        f"a widget or chart you show appears as its own bubble up to {WIDGET_WIDTH} "
+        "px wide, and a file you "
         "link is attached under your message. Link a conversation you name as "
         "[its title](/chat/t/<handle or thread_id>), which opens it in the app."
     )

@@ -3,11 +3,11 @@
 The widget runs in the render page (``web/widget-render.html``, built by
 ``pnpm build:widget-render``), which frames it exactly as the chat does: the
 same srcDoc builder, sandbox tokens and permissions, in the light theme at the
-widest chat column. The page hands over what the widget's frame reports
-(errors, CSP refusals, failed loads) as it arrives, waits for it to settle,
-asks it what its document holds, asks again at a phone's width (where the
-same widget is also shown) and puts it back, and this module screenshots the
-frame.
+width a full desktop chat gives it. The page hands over what the widget's
+frame reports (errors, CSP refusals, failed loads) as it arrives, waits for it
+to settle, asks it what its document holds, asks again at a phone's width
+(where the same widget is also shown) and puts it back, and this module
+screenshots the frame.
 
 The browser and the request gate are ``headless_browser``'s: one warm
 Chromium per worker process, a context per render. The page itself is served
@@ -92,8 +92,15 @@ _FILES_ORIGIN = "https://workspace.widget-render.invalid"
 #: count against the render's ``Budget`` with what it fetched from the internet.
 _MAX_FILE_BYTES = 16 * 1024 * 1024
 
-#: The widest column a widget is shown in (the desktop chat); the screenshot's width.
-_VIEWPORT_WIDTH = 768
+#: A widget's frame in a full desktop chat at the default text size, and the
+#: screenshot's width: the 768 px column less the 14 px a bot's chat draws around
+#: it (``.bot-media`` in the web's ``BotAttachment.css``, held to this number by
+#: ``web/e2e/bot-widget-width.spec.js``). A thread gives it the whole column.
+#: Checked at 768, a row of four 180 px cards fitted here and wrapped in the
+#: bot's chat. The agent reads this number in ShowWidget's description, the
+#: inline-widget skill and a bot's surface line (``bots/profile.py``); a turn
+#: sent from no known device has only the first two.
+WIDGET_WIDTH = 754
 #: The narrowest (a phone's chat, the market view panel): measured, not shot.
 _NARROW_WIDTH = 360
 #: What the screenshot covers at most; a taller widget is shown from the top.
@@ -657,7 +664,7 @@ def _close_other_windows(context, page) -> None:
 
 _RUN_JS = "(payload) => window.__LA_WIDGET_RENDER_RUN__(payload)"
 _CONTEXT_OPTIONS: dict[str, Any] = {
-    "viewport": {"width": _VIEWPORT_WIDTH, "height": 900},
+    "viewport": {"width": WIDGET_WIDTH, "height": 900},
     "device_scale_factor": 1,
     "color_scheme": "light",
     "service_workers": "block",
@@ -782,7 +789,7 @@ async def _run(
         "html": html,
         "data": data or None,
         "base": serve_base,
-        "width": _VIEWPORT_WIDTH,
+        "width": WIDGET_WIDTH,
         "narrowWidth": _NARROW_WIDTH,
         "settleMs": _SETTLE_MS,
         "maxWaitMs": int(wait_s * 1000),
@@ -824,10 +831,10 @@ async def _screenshot(page, height: int, timeout_s: float) -> tuple[bytes | None
     """The frame from the top, as a PNG, or the smaller JPEG past
     ``_PNG_SOFT_CAP``, never past ``_SCREENSHOT_HARD_CAP``; None when the page
     cannot paint in time (a widget that hangs it)."""
-    clip = {"x": 0, "y": 0, "width": _VIEWPORT_WIDTH, "height": height}
+    clip = {"x": 0, "y": 0, "width": WIDGET_WIDTH, "height": height}
 
     async def shoot() -> tuple[bytes | None, str]:
-        await page.set_viewport_size({"width": _VIEWPORT_WIDTH, "height": height})
+        await page.set_viewport_size({"width": WIDGET_WIDTH, "height": height})
         png = await page.screenshot(type="png", clip=clip)
         if len(png) <= _PNG_SOFT_CAP:
             return png, "image/png"

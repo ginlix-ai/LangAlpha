@@ -39,8 +39,9 @@ interface WidgetBlockProps {
  * over the preview, which goes once the fade is done. A widget that arrives
  * whole, as in a replayed thread, draws as it always has.
  *
- * In a bot's chat it is a bubble of its own, at a bubble's width, with a
- * caption line naming it and a way into its full-screen view.
+ * In a bot's chat it is a bubble of its own, as wide as the column a
+ * thread gives it, with a caption line naming it and a way into its
+ * full-screen view.
  */
 export default function WidgetBlock({ widget, preview, widgetId, prompts }: WidgetBlockProps) {
   const { t } = useTranslation();
@@ -85,7 +86,7 @@ export default function WidgetBlock({ widget, preview, widgetId, prompts }: Widg
   );
 
   return (
-    <div className={cn('widget-block', bot && 'bot-att bot-att-wide bot-media')} data-bot-media={bot ? '' : undefined}>
+    <div className={cn('widget-block', bot && 'bot-att bot-media')} data-bot-media={bot ? '' : undefined}>
       {drawingPreview && base !== undefined && (
         <WidgetStreamFrame
           html={preview?.html ?? null}

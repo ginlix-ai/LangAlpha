@@ -34,11 +34,11 @@ A widget cannot read the app's cookies, storage or session, or navigate the chat
 
 ## After the call
 
-The user sees the widget as soon as the call runs. If the report or screenshot shows an error, a failed load, a blank widget or a layout problem, fix it and call `ShowWidget` again, and say in your text that the new widget replaces the first. The check renders at 768 px in the light theme and measures the widget again at phone width, so the dark theme depends on the theme variables below.
+The user sees the widget as soon as the call runs. If the report or screenshot shows an error, a failed load, a blank widget or a layout problem, fix it and call `ShowWidget` again, and say in your text that the new widget replaces the first. The check renders at 754 px in the light theme and measures the widget again at phone width, so the dark theme depends on the theme variables below.
 
 ## Layout
 
-The widget sits on the chat surface in a frame that grows to fit its content and fills the chat column: up to 768 px wide on a desktop, and about 350 px on a phone, in the phone app and in the market view's chat panel. Lay it out first for the device this turn's surface line names, and keep it working across that whole range, since the user may reopen the thread on another device.
+The widget sits on the chat surface in a frame that grows to fit its content and fills the chat column: up to 768 px wide on a desktop (754 px in a bot's chat), and about 350 px on a phone, in the phone app and in the market view's chat panel. Lay it out first for the device this turn's surface line names, and keep it working across that whole range, since the user may reopen the thread on another device.
 
 - **Fluid widths**: size with `%`, `fr` and `minmax()`. A grid of cards written as `repeat(auto-fit, minmax(150px, 1fr))` wraps to fewer columns as the frame narrows. Keep any fixed width under 320 px.
 - **Wide content**: put a table with many columns in a wrapper with `overflow-x: auto`, and leave out columns a phone reader does not need.
