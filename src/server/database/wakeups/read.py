@@ -78,6 +78,26 @@ async def list_pending(thread_id: str) -> List[Dict[str, Any]]:
             return [normalize(r) for r in await cur.fetchall()]
 
 
+async def failing_check_told(thread_id: str, run_id: Any) -> bool:
+    """Whether the run was told of a wakeup whose check failed and is still
+    set, which would go on failing unseen if the run ended with no reply."""
+    if not is_uuid(run_id):
+        return False
+    async with get_db_connection() as conn:
+        async with conn.cursor(row_factory=dict_row) as cur:
+            await cur.execute(
+                """
+                SELECT EXISTS (
+                    SELECT 1 FROM wakeups
+                    WHERE conversation_thread_id = %s AND status = 'armed'
+                      AND delivered_run_id = %s AND check_log->-1->>'state' = 'failed'
+                ) AS failing
+                """,
+                (str(thread_id), str(run_id)),
+            )
+            return bool((await cur.fetchone())["failing"])
+
+
 async def list_thread_wakeups(
     thread_id: str, *, ended_since: Optional[datetime], ended_limit: int = 20
 ) -> List[Dict[str, Any]]:

@@ -14,6 +14,11 @@ running turn or a wake turn, stamps it delivered on the row, and a job whose
 notice is delivered, or whose wakeup a forced cancel ended, is not owed
 (``owed_sql``).
 
+A timer with a ``check_spec`` enqueues a ``wakeup_check`` job instead, on a
+key of its own so a slow look holds up no other notice of the thread. The
+slot's look is settled once (``fire.settle_check``): it is logged, and
+either enqueues the slot's notice or stamps the slot delivered to no run.
+
 Lock order, everywhere a statement takes more than one: wakeup rows in id
 order, then their notice jobs, heads before riders and each in id order
 (``ORDER BY (payload ? 'rides'), hook_outbox_id``). A statement that holds,
@@ -33,6 +38,12 @@ from src.server.database.runs.hook_jobs import HookJob
 from src.server.utils.pg_sanitize import normalize_uuid
 
 HOOK_TYPE = "wakeup"
+# The look a wakeup with a ``check_spec`` takes before its notice exists.
+CHECK_HOOK_TYPE = "wakeup_check"
+#: How often the looks of one series may wake its thread; the last of them
+#: ends it (``fire.settle_check``), with this as its ``stop_reason``.
+MAX_WAKES = 24
+SPENT = "woke"
 
 Kind = Literal["at", "cron", "price", "order"]
 Notice = Literal["fire", "lapse"]
@@ -62,6 +73,7 @@ _COLUMN_NAMES = (
     "status", "cancelled_by", "cancelled_at", "created_at", "updated_at",
     # Last, so a pack that reads the row by position finds the rest where they were.
     "price_unit",
+    "check_spec", "check_log",
 )
 
 
@@ -217,6 +229,7 @@ def lapse_key(wakeup_id: str) -> str:
 
 
 def notice_job(row: Dict[str, Any], notice: Notice, seq: int) -> HookJob:
+    """The job a notice is put in front of the model by."""
     thread_id = str(row["conversation_thread_id"])
     wakeup_id = str(row["wakeup_id"])
     snapshot = {}
@@ -244,6 +257,28 @@ def notice_job(row: Dict[str, Any], notice: Notice, seq: int) -> HookJob:
         },
         ordering_key=ordering_key(thread_id),
     )
+
+
+def check_job(row: Mapping[str, Any], seq: int) -> HookJob:
+    """The look owed before the notice of the slot ``seq``."""
+    wakeup_id = str(row["wakeup_id"])
+    return HookJob(
+        hook_type=CHECK_HOOK_TYPE,
+        idempotency_key=f"{CHECK_HOOK_TYPE}:{wakeup_id}:{seq}",
+        payload={"wakeup_id": wakeup_id, "seq": seq, "user_id": row["user_id"]},
+        ordering_key=f"{CHECK_HOOK_TYPE}:{wakeup_id}",
+    )
+
+
+def check_of(row: Mapping[str, Any], seq: int) -> Optional[Dict[str, Any]]:
+    """What the slot ``seq``'s look found, or None while it has not settled."""
+    return next((e for e in row.get("check_log") or () if e.get("seq") == seq), None)
+
+
+def being_checked(row: Mapping[str, Any]) -> bool:
+    """Whether the wakeup's latest fire still waits on its look."""
+    seq = int(row.get("last_fired_seq") or 0)
+    return bool(row.get("check_spec")) and seq > int(row.get("delivered_seq") or 0) and check_of(row, seq) is None
 
 
 def event_row(row: Mapping[str, Any], payload: Mapping[str, Any]) -> Mapping[str, Any]:

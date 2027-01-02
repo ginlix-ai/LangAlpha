@@ -387,6 +387,32 @@ class TestATaskById:
         assert message.content.startswith("w_3fa9  wakeup · Look again · fired")
 
     @pytest.mark.asyncio
+    async def test_an_ended_wakeup_says_what_its_check_last_found(self, db):
+        at = datetime.now(UTC) - timedelta(hours=1)
+        db.get_thread_wakeup.return_value = {
+            "short_id": "w_3fa9", "kind": "at", "status": "fired", "label": "Look again",
+            "schedule": [at], "last_fired_at": at, "check_spec": {"ask": "Has X happened?"},
+            "check_log": [{"at": at.isoformat(), "state": "quiet", "note": "no sign of X", "seq": 1, "woke": False}],
+        }
+
+        message = await _call(id="w_3fa9")
+
+        assert "Asks the web first: Has X happened. Last check" in message.content
+        assert "quiet: no sign of X" in message.content
+
+    @pytest.mark.asyncio
+    async def test_a_wakeup_whose_check_runs_has_not_fired_yet(self, db):
+        at = datetime.now(UTC) - timedelta(seconds=5)
+        db.get_thread_wakeup.return_value = {
+            "short_id": "w_3fa9", "kind": "at", "status": "fired", "label": "Look again", "schedule": [at],
+            "last_fired_at": at, "last_fired_seq": 1, "delivered_seq": 0, "check_spec": {"ask": "X?"}, "check_log": [],
+        }
+
+        message = await _call(id="w_3fa9")
+
+        assert "checking now" in message.content and "fired" not in message.content
+
+    @pytest.mark.asyncio
     async def test_a_running_task_shows_this_workers_progress_once_started(self, db):
         """A task registered but not started has no progress of its own yet
         (a resume keeps the earlier round's counts until it starts)."""

@@ -22,6 +22,8 @@
       "skills": {
         "onboarding": { "needs_own_data": true },
         "knowledge-base": { "needs_features": ["org_library", "drive"] },
+        "check-script": { "needs_features": ["wakeups"] },
+        "setup-checker": { "needs_features": ["wakeups"] },
         "org-catalog": { "needs_features": ["org_library"] },
         "org-admin": {
           "needs_features": ["org_library"],

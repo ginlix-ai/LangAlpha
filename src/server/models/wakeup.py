@@ -4,7 +4,8 @@
 still fire and how far its notices got; the panel needs to know what the user
 can do about it, which also turns on where an unread notice sits in the
 outbox (``held`` for one waiting on the next turn, ``held_usage`` for one
-waiting on usage, ``held_plan`` for one waiting for the Claude plan to reset
+waiting on usage, ``checking`` for one whose check is still looking,
+``held_plan`` for one waiting for the Claude plan to reset
 at ``plan_reset_at``, None where Claude named no reset).
 """
 
@@ -19,7 +20,7 @@ from src.server.database.wakeups.contract import Kind as WakeupKind
 from src.server.database.wakeups.contract import Outcome as CancelOutcomeName
 
 WakeupState = Literal[
-    "armed", "held", "held_usage", "held_plan", "fired", "finished", "lapsed", "expired", "cancelled"
+    "armed", "checking", "held", "held_usage", "held_plan", "fired", "finished", "lapsed", "expired", "cancelled"
 ]
 
 
@@ -62,6 +63,31 @@ class WakeupOrderOut(BaseModel):
     currency: Optional[str] = None
 
 
+class WakeupLookOut(BaseModel):
+    """What one of a wakeup's checks found."""
+
+    at: datetime
+    state: Literal["quiet", "wake", "unsure", "failed", "not_run"]
+    note: str
+    woke: bool
+
+
+class WakeupCheckOut(BaseModel):
+    """What a wakeup has looked at before it wakes the thread: ``target`` is
+    the question, the script's path or the checker's brief. The rest is a
+    checker's: the script that runs ahead of it, how many steps it may take
+    and the data servers it may call."""
+
+    kind: Literal["ask", "script", "agent"]
+    target: str
+    script: Optional[str] = None
+    steps: Optional[int] = None
+    data: List[str] = Field(default_factory=list)
+    model: Optional[str] = None
+    # Newest first.
+    looks: List[WakeupLookOut] = Field(default_factory=list)
+
+
 class WakeupOut(BaseModel):
     wakeup_id: str
     short_id: Optional[str] = None
@@ -81,6 +107,7 @@ class WakeupOut(BaseModel):
     plan_reset_at: Optional[datetime] = None
     price: Optional[WakeupPriceOut] = None
     order: Optional[WakeupOrderOut] = None
+    check: Optional[WakeupCheckOut] = None
     cancellable: bool
     # A price target set before wakeups existed; it fires or lapses on its own.
     legacy: bool = False

@@ -402,6 +402,8 @@ def test_finances_skills_sit_where_the_model_has_always_read_them():
         "knowledge-base",
         "org-catalog",
         "org-admin",
+        "check-script",
+        "setup-checker",
         "pdf",
         "docx",
         "pptx",
@@ -440,7 +442,9 @@ def test_finances_skills_sit_where_the_model_has_always_read_them():
     assert subagent_withheld_skills() == {
         "chart-annotation",
         "chart-layout",
+        "check-script",
         "order-execution",
+        "setup-checker",
     }
 
 
@@ -458,8 +462,8 @@ def test_the_servers_own_part_places_the_catalog_skills_after_the_knowledge_base
 
     names = list(builtin_skills())
 
-    assert names[names.index("knowledge-base") :][:4] == [
-        "knowledge-base", "org-catalog", "org-admin", "pdf",
+    assert names[names.index("knowledge-base") :][:6] == [
+        "knowledge-base", "org-catalog", "org-admin", "check-script", "setup-checker", "pdf",
     ]
 
 

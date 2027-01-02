@@ -158,7 +158,7 @@ def test_a_notice_has_a_key_per_pack_kind_in_pack_kinds_order(made_up):
         _pack("alpha", {"comet": WakeupKind()}, "comet"),
     )
     sent = message.notice_payload(base_row(kind="tide"), "fire", 1).to_json()
-    assert list(sent)[-4:] == ["cron", "comet", "tide", "ebb"]
+    assert list(sent)[-4:] == ["check", "comet", "tide", "ebb"]
     assert (sent["comet"], sent["tide"], sent["ebb"]) == (None, {"height": 2.5}, None)
     # A row with no zone of its own reads on the kind's.
     assert sent["timezone"] == "Pacific/Auckland"
@@ -167,7 +167,7 @@ def test_a_notice_has_a_key_per_pack_kind_in_pack_kinds_order(made_up):
 def test_finance_s_notice_keys_are_price_then_order(deploy):
     deploy("finance")
     sent = message.notice_payload(base_row(kind="at", schedule=[NOW]), "fire", 1).to_json()
-    assert list(sent)[-3:] == ["cron", "price", "order"]
+    assert list(sent)[-3:] == ["check", "price", "order"]
 
 
 @pytest.mark.asyncio
@@ -322,5 +322,5 @@ async def test_with_no_pack_the_tool_sets_timers_and_refuses_a_price_as_the_sche
     assert [r["kind"] for r in wakeup_db.rows] == ["at", "cron"]
     assert (await _set_text(_PRICE_ENTRY)).splitlines()[:2] == [
         "Not set:",
-        "- price: not a field; a trigger takes label, at, cron, until, timezone.",
+        "- price: not a field; a trigger takes label, at, cron, until, timezone, check.",
     ]

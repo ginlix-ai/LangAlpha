@@ -13,10 +13,10 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Literal, get_args
 
 from harness.agent.wire import REPORT_BACK_STATUSES
-from src.server.database.wakeups.contract import as_datetime, plan_reset_of
+from src.server.database.wakeups.contract import as_datetime, being_checked, plan_reset_of
 from src.server.services.commands.notice import killed_by
 from src.server.contracts.wakeup_clock import user_zone_of, zone_of
-from src.tools.wakeups.describe import pending_line, schedule_of, short_desc
+from src.tools.wakeups.describe import check_desc, pending_line, schedule_of, short_desc
 from src.utils.durations import format_duration
 
 ItemType = Literal["command", "task", "wakeup", "automation", "analyst"]
@@ -307,6 +307,8 @@ def wakeup_item(row: Mapping[str, Any], now: datetime, user_tz: str) -> Item:
         row.get("last_fired_at") if ended == "fired" else row.get("updated_at")
     ) or now
     how = f"fired {_when(at, now, user_tz)}" if ended == "fired" else ended
+    if ended != "cancelled" and being_checked(row):
+        how = "checking now"
     return Item(
         id=str(row.get("short_id")),
         type="wakeup",
@@ -323,7 +325,8 @@ def wakeup_detail(item: Item, row: Mapping[str, Any], now: datetime, user_tz: st
     """``item`` is ``wakeup_item`` of the same row."""
     if item.status == "pending":
         return _parts(pending_line(row, now, user_tz).removeprefix("- "), _plan_wait(row, now, user_tz))
-    return f"{item.id}  wakeup · {item.text}"
+    # What its check last found may have woken nobody, so nothing else says it.
+    return f"{item.id}  wakeup · {item.text}" + (f".{desc}" if (desc := check_desc(row, user_tz)) else "")
 
 
 # -- Automations ----------------------------------------------------------------

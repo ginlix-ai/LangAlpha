@@ -7,6 +7,7 @@ locks), so only a real database shows each row ends where the contract says.
 
 from __future__ import annotations
 
+import json
 import uuid
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
@@ -190,6 +191,152 @@ async def test_reading_a_fire_lets_the_next_slot_fire(thread, db_conn):
     # A second stamp of the same slot is no news.
     assert await mark_delivered(str(row["wakeup_id"]), "fire", 1, None) is False
     assert (await _row(db_conn, row["wakeup_id"]))["delivered_seq"] == 1
+
+
+# --- the look before a wake --------------------------------------------------
+
+
+async def _checked(thread, ask="Has X happened?"):
+    """A series that looks first, with its first look owed and two slots to come."""
+    from src.server.database.wakeups.fire import fire_due_slots
+
+    now = datetime.now(timezone.utc)
+    row = await _arm(
+        thread, kind="cron", timezone="UTC", cron="*/5 * * * *",
+        schedule=(now - timedelta(minutes=1), now + timedelta(hours=1), now + timedelta(hours=2)),
+        check={"ask": ask},
+    )
+    await fire_due_slots()
+    return str(row["wakeup_id"])
+
+
+async def _jobs(db_conn, wakeup_id: str) -> list[str]:
+    cur = await db_conn.execute(
+        "SELECT hook_type FROM hook_outbox WHERE payload->>'wakeup_id' = %s ORDER BY created_at", (wakeup_id,)
+    )
+    return [r["hook_type"] for r in await cur.fetchall()]
+
+
+def _found(woke: bool) -> dict:
+    return {"at": "2026-12-31T17:00:00+00:00", "state": "wake" if woke else "quiet", "note": "seen", "woke": woke}
+
+
+async def test_a_nul_in_a_checks_text_costs_no_wakeup(thread):
+    from src.server.database.wakeups.read import get_wakeup
+
+    row = await get_wakeup(await _checked(thread, ask="Has X\x00 happened?"))
+    assert row["check_spec"] == {"ask": "Has X happened?"}
+
+
+async def test_a_checked_fire_owes_a_look_and_no_notice(thread, db_conn):
+    wakeup_id = await _checked(thread)
+    assert await _jobs(db_conn, wakeup_id) == ["wakeup_check"]
+
+
+@pytest.mark.parametrize("woke", [True, False])
+async def test_a_look_settles_its_slot_once(thread, db_conn, woke):
+    from src.server.database.wakeups.fire import settle_check
+
+    wakeup_id = await _checked(thread)
+    seq = (await _row(db_conn, wakeup_id))["last_fired_seq"]
+    assert await settle_check(wakeup_id, seq, _found(woke)) is True
+    # A look run again after a crash counts for nothing.
+    assert await settle_check(wakeup_id, seq, _found(not woke)) is False
+
+    row = await _row(db_conn, wakeup_id)
+    assert [(e["seq"], e["woke"]) for e in row["check_log"]] == [(seq, woke)]
+    assert await _jobs(db_conn, wakeup_id) == ["wakeup_check", *(["wakeup"] if woke else [])]
+    # A quiet slot is read by nobody, so the series goes on to its next one.
+    assert row["delivered_seq"] == (0 if woke else seq)
+
+
+@pytest.mark.parametrize(("earlier", "ends"), [(22, False), (23, True)])
+async def test_the_24th_wake_ends_its_series(thread, db_conn, earlier, ends):
+    """Its looks may number 100, but not the turns it starts."""
+    from src.server.database.wakeups.fire import settle_check
+
+    wakeup_id = await _checked(thread)
+    woken = json.dumps([{**_found(True), "seq": -n} for n in range(1, earlier + 1)] + [{**_found(False), "seq": 0}])
+    await db_conn.execute("UPDATE wakeups SET check_log = %s::jsonb WHERE wakeup_id = %s", (woken, wakeup_id))
+    assert await settle_check(wakeup_id, 1, _found(True)) is True
+    row = await _row(db_conn, wakeup_id)
+    left = (row["status"], row["stop_reason"], len(row["schedule"]), row["next_fire_at"] is None)
+    assert left == (("finished", "woke", 1, True) if ends else ("armed", None, 3, False))
+    assert await _jobs(db_conn, wakeup_id) == ["wakeup_check", "wakeup"]
+
+
+@pytest.mark.parametrize("first", [1, 2])
+async def test_two_looks_at_once_start_no_25th_turn(thread, db_conn, first):
+    """A series' last slot comes due beside a look still running, and either may end first."""
+    from src.server.database.wakeups.fire import dead_checks, fire_due_slots, settle_check
+
+    wakeup_id = await _checked(thread)
+    woken = json.dumps([{**_found(True), "seq": -n} for n in range(1, 24)])
+    await db_conn.execute(
+        "UPDATE wakeups SET check_log = %s::jsonb, schedule = ARRAY[schedule[1], NOW() - interval '1 second'], "
+        "next_fire_at = NOW() - interval '1 second' WHERE wakeup_id = %s",
+        (woken, wakeup_id),
+    )
+    await fire_due_slots()
+    assert (await _row(db_conn, wakeup_id))["status"] == "finished"
+    assert await settle_check(wakeup_id, first, _found(True)) is True
+    assert await settle_check(wakeup_id, 3 - first, _found(True)) is False
+    row = await _row(db_conn, wakeup_id)
+    assert (row["last_fired_seq"], len(row["schedule"]), row["stop_reason"]) == (first, first, "woke")
+    assert await _jobs(db_conn, wakeup_id) == ["wakeup_check", "wakeup_check", "wakeup"]
+    await db_conn.execute("UPDATE hook_outbox SET status = 'dead', completed_at = NOW() WHERE hook_type = 'wakeup_check'")
+    assert [r for r in await dead_checks() if str(r["wakeup_id"]) == wakeup_id] == []
+
+
+async def test_a_series_that_looks_first_may_hold_100_slots(thread):
+    now = datetime.now(timezone.utc)
+    row = await _arm(
+        thread, kind="cron", timezone="UTC", cron="0 * * * *", check={"script": "a.py"}, stop_reason="100",
+        schedule=tuple(now + timedelta(hours=n) for n in range(1, 101)),
+    )
+    assert len(row["schedule"]) == 100
+
+
+async def test_a_slot_whose_check_died_is_owed_an_answer_until_it_has_one(thread, db_conn):
+    from src.server.database.wakeups.fire import dead_checks, settle_check
+
+    async def dead() -> list[int]:
+        return [r["seq"] for r in await dead_checks() if str(r["wakeup_id"]) == wakeup_id]
+
+    wakeup_id = await _checked(thread)
+    assert await dead() == []
+    await db_conn.execute(
+        "UPDATE hook_outbox SET status = 'dead', completed_at = NOW() WHERE payload->>'wakeup_id' = %s", (wakeup_id,)
+    )
+    assert await dead() == [1]
+    assert await settle_check(wakeup_id, 1, _found(True)) is True
+    assert await dead() == []
+
+
+async def test_only_the_run_told_of_a_failed_check_still_set_must_speak(thread, db_conn):
+    from src.server.database.wakeups.cancel import cancel_wakeups
+    from src.server.database.wakeups.fire import mark_delivered, settle_check
+    from src.server.database.wakeups.read import failing_check_told
+
+    wakeup_id, run, other = await _checked(thread), str(uuid.uuid4()), str(uuid.uuid4())
+    await settle_check(wakeup_id, 1, {**_found(True), "state": "failed"})
+    assert await failing_check_told(thread.id, run) is False
+    await mark_delivered(wakeup_id, "fire", 1, run)
+    assert [await failing_check_told(thread.id, r) for r in (run, other, None)] == [True, False, False]
+    await cancel_wakeups(thread.id, [wakeup_id], by="agent")
+    assert await failing_check_told(thread.id, run) is False
+
+
+async def test_a_look_that_ends_after_its_wakeup_was_cancelled_wakes_nobody(thread, db_conn):
+    from src.server.database.wakeups.cancel import cancel_wakeups
+    from src.server.database.wakeups.fire import settle_check
+
+    wakeup_id = await _checked(thread)
+    seq = (await _row(db_conn, wakeup_id))["last_fired_seq"]
+    [outcome] = await cancel_wakeups(thread.id, [wakeup_id], by="user")
+    assert outcome.outcome == "cancelled"
+    assert await settle_check(wakeup_id, seq, _found(True)) is False
+    assert "wakeup" not in await _jobs(db_conn, wakeup_id)
 
 
 # --- cancel -----------------------------------------------------------------

@@ -7,7 +7,9 @@ turn. Messages from the Chief of Staff or another agent do not count: their
 sender reads the thread, not a reply. A quiet turn also leaves the thread
 read, so one that acted where the user would want to know, on an order or by
 handing work to an analyst, is refused too, as is a quiet sent beside other
-calls, which would end the turn before their results are read.
+calls, which would end the turn before their results are read. So is one on a
+turn told that a wakeup's check failed, until that wakeup is cancelled: ended
+quietly, the check would go on failing with the user never told.
 """
 
 from __future__ import annotations
@@ -24,7 +26,7 @@ from src.tools.wakeups.call import asks_change
 
 _HANDOFF_TOOL = "delegate_to_analyst"
 
-QuietRefusal = Literal["user_turn", "acted", "other_calls"]
+QuietRefusal = Literal["user_turn", "acted", "other_calls", "check_failed"]
 
 
 def _user_steer(message: BaseMessage) -> bool:
@@ -69,7 +71,9 @@ def _beside_other_calls(messages: Sequence[BaseMessage]) -> bool:
 def quiet_refusal(
     messages: Sequence[BaseMessage], configurable: Mapping[str, Any]
 ) -> Optional[QuietRefusal]:
-    """Why ``quiet`` may not end this turn, or None when it may."""
+    """Why ``quiet`` may not end this turn, as its messages tell, or None when
+    it may. A failed check it was told of is read from the rows
+    (``read.failing_check_told``)."""
     if configurable.get("wake_turn") is not True:
         return "user_turn"
     start = _last_boundary(messages)

@@ -88,6 +88,7 @@ _INFLIGHT_QUOTAS = {
     "bot_call": AGENT_MESSAGE_INFLIGHT_QUOTA,
     "market_target": MARKET_TARGET_INFLIGHT_QUOTA,
     "wakeup": WAKEUP_INFLIGHT_QUOTA,
+    "wakeup_check": WAKEUP_INFLIGHT_QUOTA,
     "push": PUSH_INFLIGHT_QUOTA,
     "prompt_suggestion": PROMPT_SUGGESTION_INFLIGHT_QUOTA,
 }
@@ -100,6 +101,10 @@ _INFLIGHT_QUOTAS = {
 # ceiling of their own, which bounds a burst's polling and leases.
 CALLS_INFLIGHT_MAX = 100
 _CALL_HOOKS = frozenset({"bot_mention", "bot_call"})
+# A wakeup's check waits on a model, a page or a script for up to minutes, so
+# it takes no shared slot either and has a ceiling of its own.
+CHECKS_INFLIGHT_MAX = 20
+_CHECK_HOOKS = frozenset({"wakeup_check"})
 # How long shutdown waits for the loop, and then for its in-flight jobs.
 STOP_GRACE = 10.0
 # Terminal-row retention: far beyond every read-back window (done-recents
@@ -460,16 +465,14 @@ class HookOutboxDrainer:
             free = MAX_CONCURRENT_JOBS - len(running)
             jobs = []
             if free > 0:
-                calls = CALLS_INFLIGHT_MAX - sum(
-                    t in _CALL_HOOKS for t in self._inflight.values()
-                )
                 room = {
-                    hook_type: min(
-                        quota - running.count(hook_type),
-                        calls if hook_type in _CALL_HOOKS else quota,
-                    )
+                    hook_type: quota - running.count(hook_type)
                     for hook_type, quota in _INFLIGHT_QUOTAS.items()
                 }
+                for types, ceiling in ((_CALL_HOOKS, CALLS_INFLIGHT_MAX), (_CHECK_HOOKS, CHECKS_INFLIGHT_MAX)):
+                    left = ceiling - sum(t in types for t in self._inflight.values())
+                    for hook_type in types:
+                        room[hook_type] = min(room[hook_type], left)
                 now = time.monotonic()
                 self._set_aside = {
                     t: until for t, until in self._set_aside.items() if until > now

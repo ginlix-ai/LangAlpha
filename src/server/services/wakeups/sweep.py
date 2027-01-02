@@ -1,6 +1,7 @@
 """The clock side of wakeups: fire what has come due, in every worker.
 
-Each pass consumes the timer slots that are due, runs each running pack
+Each pass consumes the timer slots that are due, answers for the slots whose
+check could not be run (``check_job.settle_dead_checks``), runs each running pack
 kind's own sweep (``WakeupKind.sweep``: a reminder that a wakeup is about to
 lapse, a fire its own service could not make), and closes the pack kinds'
 wakeups whose window passed. Every one of those is a guarded UPDATE that
@@ -76,11 +77,13 @@ class WakeupSweeper:
                 logger.error(f"{_LOG} pass failed", exc_info=True)
 
     async def sweep_once(self) -> dict[str, int]:
-        """One pass; how many slots fired and were skipped, each running
-        kind's own counts, and how many wakeups were closed. Each step stands
-        alone, so a failure in one leaves the others to run."""
+        """One pass; how many slots fired and were skipped, how many dead
+        checks were answered for, each running kind's own counts, and how many
+        wakeups were closed. Each step stands alone, so a failure in one
+        leaves the others to run."""
         from src.server.database.wakeups import fire as fire_db
         from src.server.ports.outbox import nudge
+        from src.server.services.wakeups.check_job import settle_dead_checks
         from src.tools.wakeups import kinds
 
         counts = {"fired": 0, "skipped": 0}
@@ -90,6 +93,11 @@ class WakeupSweeper:
             counts["skipped"] = len(slots) - counts["fired"]
         except Exception:
             logger.error(f"{_LOG} timer slots failed", exc_info=True)
+        counts["dead_checks"] = 0
+        try:
+            counts["dead_checks"] = await settle_dead_checks()
+        except Exception:
+            logger.error(f"{_LOG} settling dead checks failed", exc_info=True)
         swept: dict[str, int] = {}
         try:
             sweeps = kinds.sweeps()

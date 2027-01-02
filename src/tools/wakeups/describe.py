@@ -11,9 +11,9 @@ none at all reads as a plain line naming it.
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from typing import Any, Mapping, Optional
+from typing import Any, Literal, Mapping, Optional
 
-from src.server.database.wakeups.contract import as_datetime
+from src.server.database.wakeups.contract import SPENT, as_datetime, check_of
 from src.tools.wakeups import kinds
 from src.server.contracts.wakeup_clock import (
     by_day,
@@ -26,14 +26,29 @@ from src.server.contracts.wakeup_clock import (
     zone_name,
     zone_of,
 )
+from src.tools.wakeups.wording import (
+    CHECK_AGENT_WITH,
+    CHECK_DESCS,
+    CHECK_EARLIER,
+    CHECK_EARLIER_LINE,
+    CHECK_FOUND,
+    CHECK_IS_DATA,
+    CHECK_LAST,
+    CHECK_SPENT,
+    CHECK_STATE_WORDS,
+)
+
+CheckKind = Literal["ask", "script", "agent"]
 
 _STOP_SET = {
     "24": "stopping at the 24-check limit",
+    "100": "stopping at the 100-check limit",
     "until": "stopping at until",
     "7day": "stopping at the 7-day limit",
 }
 _STOP_PENDING = {
     "24": "the 24-check limit",
+    "100": "the 100-check limit",
     "until": "the last before until",
     "7day": "the 7-day limit",
 }
@@ -49,6 +64,75 @@ def quoted_line(text: str, cap: Optional[int] = None) -> str:
     if cap is not None and len(line) > cap:
         line = line[: cap - 1].rstrip() + "…"
     return line
+
+
+def _quoted_text(text: str) -> str:
+    """A check's note made fit to quote: ``quoted_line`` on each of its lines."""
+    return "\n".join(line for line in map(quoted_line, text.splitlines()) if line)
+
+
+def check_kind(spec: Mapping[str, Any]) -> CheckKind:
+    """What decides a check: a script beside an ``agent`` only feeds it."""
+    return "agent" if spec.get("agent") else "script" if spec.get("script") else "ask"
+
+
+def check_desc(row: Mapping[str, Any], user_tz: str) -> str:
+    """The sentence a listed wakeup's check adds, with its last look."""
+    spec = row.get("check_spec")
+    if not spec:
+        return ""
+    fields = {k: quoted_line(str(spec.get(k) or ""), 200) for k in ("ask", "script", "agent")}
+    kind = check_kind(spec)
+    text = " " + CHECK_DESCS[kind].format(**fields).rstrip(".?!")
+    if kind == "agent":
+        sent = {**fields, "steps": spec.get("steps"), "data": quoted_line(", ".join(spec.get("data") or ())),
+                "model": quoted_line(str(spec.get("model") or ""))}
+        text += f" ({', '.join(words.format(**sent) for k, words in CHECK_AGENT_WITH.items() if sent[k])})"
+    text += "."
+    if log := row.get("check_log"):
+        text += CHECK_LAST.format(**_look_fields(row, log[-1], user_tz, cap=200))
+    return text
+
+
+def _look_fields(row: Mapping[str, Any], entry: Mapping[str, Any], user_tz: str, *, cap: int) -> dict[str, str]:
+    at = as_datetime(entry.get("at")) or datetime.now(timezone.utc)
+    return {
+        "at": when(at, zone_of(row.get("timezone"), user_tz)),
+        "state": CHECK_STATE_WORDS[entry["state"]],
+        "note": quoted_line(entry["note"], cap),
+    }
+
+
+#: How many quiet looks a wake's notice lists.
+_EARLIER_SHOWN = 8
+
+
+def check_lines(row: Mapping[str, Any], seq: int, user_tz: str) -> list[str]:
+    """What the look before the slot ``seq``'s notice found, then the looks
+    since the last that woke the thread; none for a wakeup with no check."""
+    found = check_of(row, seq)
+    if found is None:
+        return []
+    state = found["state"]
+    if state == "failed" and row.get("status") == "armed":
+        state = "failed_set"
+    elif state == "wake" and row.get("status") == "armed" and check_kind(row["check_spec"]) == "ask":
+        state = "wake_set"
+    earlier: list[Mapping[str, Any]] = []
+    for entry in reversed([e for e in row["check_log"] if e["seq"] < seq]):
+        if entry["woke"] or len(earlier) == _EARLIER_SHOWN:
+            break
+        earlier.insert(0, entry)
+    spec = row["check_spec"]
+    asked = f"{quoted_line(spec['ask'])} " if spec.get("ask") and state != "failed_set" else ""
+    lines = [CHECK_FOUND[state].format(note=asked + _quoted_text(found["note"]))]
+    if earlier:
+        lines.append(CHECK_EARLIER.format(lines="\n".join(
+            CHECK_EARLIER_LINE.format(**_look_fields(row, e, user_tz, cap=300)) for e in earlier
+        )))
+    if row.get("stop_reason") == SPENT and seq == len(row.get("schedule") or ()):
+        lines.append(CHECK_SPENT)
+    return [*lines, CHECK_IS_DATA]
 
 
 def schedule_of(row: Mapping[str, Any]) -> list[datetime]:
@@ -153,14 +237,14 @@ def set_line(
     ``reading`` is what the kind read beside the row (a % trigger's latest
     price and the price it fires at), handed to the kind's ``body``.
     """
-    return _entry(row, _body(row, now, user_tz, listing=False, reading=reading))
+    return _entry(row, _body(row, now, user_tz, listing=False, reading=reading)) + check_desc(row, user_tz)
 
 
 def pending_line(
     row: Mapping[str, Any], now: datetime, user_tz: str, *, reading: Any = None
 ) -> str:
     """One entry of the pending listing; a series shows its progress."""
-    return _entry(row, _body(row, now, user_tz, listing=True, reading=reading))
+    return _entry(row, _body(row, now, user_tz, listing=True, reading=reading)) + check_desc(row, user_tz)
 
 
 # --------------------------------------------------------------------------

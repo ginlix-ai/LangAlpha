@@ -68,6 +68,7 @@ _QUIET_REFUSALS = {
     "user_turn": TOOL_RESULTS["quiet_refused"],
     "acted": BUILD_TOOL_RESULTS["quiet_refused_acted"],
     "other_calls": BUILD_TOOL_RESULTS["quiet_refused_calls"],
+    "check_failed": BUILD_TOOL_RESULTS["quiet_refused_check"],
 }
 
 
@@ -231,6 +232,8 @@ async def _execute(
     error = False
     if call.quiet is not None:
         refusal = quiet_refusal(messages, configurable)
+        if refusal is None and await _check_failing(thread_id, configurable.get("run_id")):
+            refusal = "check_failed"
         if refusal is None:
             sections.append(TOOL_RESULTS["quiet_ok"])
             artifact["quiet"] = True
@@ -245,6 +248,15 @@ async def _execute(
             raise RuntimeError("the pending wakeups could not be read")
         sections.append(block)
     return "\n".join(sections) or TOOL_RESULTS["none"], artifact, error
+
+
+async def _check_failing(thread_id: str, run_id: Any) -> bool:
+    try:
+        return await read_db.failing_check_told(thread_id, run_id)
+    except Exception:
+        # The call's changes are committed, so its answer must not be an error.
+        logger.warning("[Wakeups] could not read whether a check still fails", exc_info=True)
+        return False
 
 
 # ---------------------------------------------------------------------------
@@ -336,6 +348,7 @@ async def _set(
         if e.spec is None and not e.problems:
             e.problems = [BUILD_TOOL_RESULTS["kind_unsettable"].format(kind=e.kind)]
 
+    await _refuse_checks(entries, user_id, shared=not watch_elsewhere)
     ready = [e for e in entries if e.spec is not None and not e.problems]
     armed: List[Tuple[Dict[str, Any], SetEntry]] = []
     if ready:
@@ -364,6 +377,17 @@ async def _set(
     for e in entries:
         refused.extend(refusal_lines(e.label, e.problems, many=many))
     return armed, refused
+
+
+async def _refuse_checks(entries: Sequence[SetEntry], user_id: Any, *, shared: bool) -> None:
+    """Refuse an entry whose check could not run as asked, now rather than at
+    its first look."""
+    from src.server.services.checks.checker import refusal
+
+    for e in entries:
+        check = (e.spec.check or {}) if e.spec is not None and not e.problems else {}
+        if check and user_id and (why := await refusal(check, str(user_id), shared=shared)):
+            e.problems = [BUILD_TOOL_RESULTS["check_refused"].format(why=why.rstrip("."))]
 
 
 async def _end_overtaken(

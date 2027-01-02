@@ -52,8 +52,9 @@ ONLY_WAITS: ContextVar[Optional[Callable[[], None]]] = ContextVar("outbox_only_w
 
 def only_waits_now() -> None:
     """Said by an executor whose job has nothing left to do but wait, lease
-    held, for the turn it started to end: the drainer then stops counting it
-    against the slots every type of job shares (``hook_outbox``)."""
+    held, for the turn it started to end, or for the model, page or script a
+    wakeup's check reads: the drainer then stops counting it against the slots
+    every type of job shares (``hook_outbox``)."""
     if (tell := ONLY_WAITS.get()) is not None:
         tell()
 

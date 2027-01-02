@@ -39,4 +39,38 @@ SKILLS: tuple[PlacedSkill, ...] = (
         ),
         after="org-catalog",
     ),
+    # The schedule_wakeup tool names both by path, so their descriptions stay
+    # short. Their bundle's plugin.json withholds them from an account without
+    # wakeups, and no subagent sets a check.
+    PlacedSkill(
+        SkillDefinition(
+            name="check-script",
+            # Keep in sync with the `description:` in
+            # plugins/langalpha_service/skills/check-script/SKILL.md frontmatter.
+            description=(
+                "Writing the script a scheduled check runs: what it prints to wake you or "
+                "not, remembering what it has seen, feeds that cost money. Read it before "
+                "you set a check with a script."
+            ),
+            skill_md_path="skills/check-script/SKILL.md",
+            requires=("setup-checker",),
+        ),
+        after="org-admin",
+        subagents=False,
+    ),
+    PlacedSkill(
+        SkillDefinition(
+            name="setup-checker",
+            # Keep in sync with the `description:` in
+            # plugins/langalpha_service/skills/setup-checker/SKILL.md frontmatter.
+            description=(
+                "Sending the checker subagent on a scheduled check: its brief, its data "
+                "servers, how many steps to give it. Read it before you set a check with an "
+                "agent."
+            ),
+            skill_md_path="skills/setup-checker/SKILL.md",
+        ),
+        after="check-script",
+        subagents=False,
+    ),
 )

@@ -20,6 +20,7 @@ from croniter import croniter
 from pydantic import ValidationError
 
 from src.server.database.wakeups.arm import WakeupSpec
+from src.server.services.checks import STEPS_DEFAULT
 from src.server.models.automation import _refuse_misread_cron
 from src.server.contracts.wakeup_clock import Zone, clock, user_zone_of, utc, zone_name
 from src.tools.wakeups.describe import quoted_line
@@ -31,7 +32,6 @@ from src.tools.wakeups.models import LABEL_MAX, trigger_model
 from src.tools.wakeups.wording import (
     BUILD_TOOL_RESULTS,
     TEMPLATES,
-    TOOL_RESULTS,
     refused_one_of,
     trigger_not_object,
     unknown_field_other,
@@ -42,13 +42,13 @@ MIN_LEAD = timedelta(minutes=1)
 HORIZON = timedelta(days=7)
 MIN_CRON_GAP = timedelta(minutes=5)
 MAX_FIRES = 24
+MAX_LOOKS = 100  # of a series with a check, which mostly wakes nobody
 MAX_CRON_CHARS = 120  # the column's width
 
 # Names a model reaches for when it wants to describe a wakeup; each gets the
 # "name a wakeup with label" correction rather than the generic list.
 _NAME_LIKE = frozenset(
     {
-        "title",
         "name",
         "description",
         "desc",
@@ -66,8 +66,7 @@ _ABBREV = re.compile(r"[A-Z]{2,5}(\d{1,2}[A-Z]{2,4})?")
 
 class Refused(Exception):
     """An entry that cannot be set: the refusal lines, and the label the
-    entry is named by when several were sent (None when the label is what
-    is refused, since an overlong one would only repeat itself)."""
+    entry is named by when several were sent."""
 
     def __init__(self, *lines: str, label: Optional[str] = None) -> None:
         super().__init__(*lines)
@@ -117,10 +116,13 @@ def parse_when(raw: str, zone: Zone) -> Optional[datetime]:
 # --------------------------------------------------------------------------
 
 
+Stop = Literal["24", "100", "7day", "until"]
+
+
 @dataclass(frozen=True)
 class CronPlan:
     fires: tuple[datetime, ...]
-    stop: Literal["24", "7day", "until"]
+    stop: Stop
 
 
 def _raw_fires(expr: str, start: datetime, n: int) -> list[datetime]:
@@ -141,10 +143,12 @@ def plan_cron(
     until: Optional[datetime],
     *,
     until_raw: Optional[str] = None,
+    checked: bool = False,
 ) -> CronPlan:
     """Every match on ``zone``'s clock from ``now``.
 
-    The series stops at 24 fires, 7 days or ``until``, whichever comes first.
+    The series stops at 24 fires (100 for one ``checked`` before it wakes
+    anyone), 7 days or ``until``, whichever comes first.
     ``stop`` is "until" only when ``until`` falls before the 7-day end, since
     otherwise the horizon is what ended it.
     """
@@ -170,7 +174,8 @@ def plan_cron(
     end = utc(now) + HORIZON
     it = croniter(expr, local_now)
     fires: list[datetime] = []
-    stop: Literal["24", "7day", "until"] = "7day"
+    stop: Stop = "7day"
+    most = MAX_LOOKS if checked else MAX_FIRES
     for _ in range(30000):
         try:
             at = it.get_next(datetime)
@@ -182,8 +187,8 @@ def plan_cron(
         if at > end:
             break
         fires.append(at)
-        if len(fires) >= MAX_FIRES:
-            stop = "24"
+        if len(fires) >= most:
+            stop = "100" if checked else "24"
             break
     if not fires:
         if until is not None:
@@ -226,8 +231,6 @@ def _error_lines(e: ValidationError, fields: Sequence[str]) -> list[str]:
                     lines.append(unknown_field_other(fields).format(key=top))
             else:
                 lines.append(BUILD_TOOL_RESULTS["nested_unknown"].format(path=loc))
-        elif typ == "string_too_long" and loc == "label":
-            lines.append(TOOL_RESULTS["refused_label"])
         elif typ == "missing":
             lines.append(BUILD_TOOL_RESULTS["required"].format(path=loc))
         else:
@@ -247,24 +250,39 @@ def check_trigger(raw: Any, now: datetime, user_tz: str) -> Any:
     return check_entry(raw, now, user_tz).value
 
 
+def _labelled(raw: dict) -> dict:
+    """The entry with its label settled: a ``title``, here or in its check,
+    which models send for the same thing, is the label where there is none,
+    and one too long is cut, since a name is no reason to refuse a wakeup.
+    A label is one line with no angle brackets, since the wake block and the
+    cancel notice quote it inside their own markup, and a blank one is none."""
+    raw = dict(raw)
+    names = [raw.get("label"), raw.pop("title", None)]
+    if isinstance(raw.get("check"), dict):
+        raw["check"] = dict(raw["check"])
+        names.append(raw["check"].pop("title", None))
+    for name in names:
+        if name is not None and not isinstance(name, str):
+            return {**raw, "label": name}
+        if name and (line := quoted_line(name)):
+            return {**raw, "label": line if len(line) <= LABEL_MAX else line[: LABEL_MAX - 1].rstrip() + "…"}
+    return {**raw, "label": None}
+
+
 def check_entry(raw: Any, now: datetime, user_tz: str) -> Checked:
     """`check_trigger` with the entry's kind and label beside it.
 
     Done by hand rather than by the pydantic model so every refusal is in the
-    drafted wording and names its field. A label is stored as one line with
-    no angle brackets, since the wake block and the cancel notice quote it
-    inside their own markup, and a blank one as none.
+    drafted wording and names its field.
     """
     if not isinstance(raw, dict):
         raise Refused(trigger_not_object(kinds()))
-    label = raw.get("label")
-    if isinstance(label, str):
-        label = quoted_line(label) or None
-        raw = {**raw, "label": label}
+    raw = _labelled(raw)
+    label = raw["label"]
     try:
         return _check(raw, now, user_tz)
     except Refused as e:
-        if isinstance(label, str) and len(label) <= LABEL_MAX:
+        if isinstance(label, str):
             e.label = label
         raise
 
@@ -289,6 +307,16 @@ def _check(raw: dict, now: datetime, user_tz: str) -> Checked:
         zone = resolve_tz(t.timezone, user_tz)
     except Refused as e:
         problems.extend(e.lines)
+    check = t.check.model_dump(exclude_none=True) if t.check is not None else None
+    if check is not None:
+        if t.at is None and t.cron is None:
+            problems.append(BUILD_TOOL_RESULTS["check_needs_timer"])
+        if "ask" in check and len({"script", "agent"} & check.keys()) or not {"ask", "script", "agent"} & check.keys():
+            problems.append(BUILD_TOOL_RESULTS["check_one_of"])
+        elif "agent" in check:
+            check.setdefault("steps", STEPS_DEFAULT)
+        elif {"data", "steps", "model"} & check.keys():
+            problems.append(BUILD_TOOL_RESULTS["check_agents_own"])
     if problems:
         raise Refused(*problems)
     assert zone is not None
@@ -307,7 +335,7 @@ def _check(raw: dict, now: datetime, user_tz: str) -> Checked:
         return Checked(
             kind,
             t.label,
-            WakeupSpec(kind="at", label=t.label, timezone=zone_name(at.tzinfo), schedule=(at,)),
+            WakeupSpec(kind="at", label=t.label, timezone=zone_name(at.tzinfo), schedule=(at,), check=check),
         )
 
     if kind == "cron":
@@ -323,7 +351,7 @@ def _check(raw: dict, now: datetime, user_tz: str) -> Checked:
                 raise Refused(BUILD_TOOL_RESULTS["until_unparseable"].format(s=until_raw))
             if until <= now:
                 raise Refused(TEMPLATES["refused_until"].format(s=until_raw))
-        plan = plan_cron(expr, zone, now, until, until_raw=until_raw)
+        plan = plan_cron(expr, zone, now, until, until_raw=until_raw, checked=check is not None)
         return Checked(
             kind,
             t.label,
@@ -335,6 +363,7 @@ def _check(raw: dict, now: datetime, user_tz: str) -> Checked:
                 until_at=until,
                 schedule=plan.fires,
                 stop_reason=plan.stop,
+                check=check,
             ),
         )
 

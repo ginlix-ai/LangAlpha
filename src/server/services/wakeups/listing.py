@@ -23,9 +23,10 @@ from pydantic import ValidationError
 from src.server.database.automation import get_user_timezone
 from src.server.database.wakeups import read as wakeups_read
 from src.server.database.wakeups.cancel import cancel_decision, past_window
-from src.server.database.wakeups.contract import plan_reset_of
-from src.server.models.wakeup import WakeupOut, WakeupsResponse
+from src.server.database.wakeups.contract import being_checked, plan_reset_of
+from src.server.models.wakeup import WakeupCheckOut, WakeupOut, WakeupsResponse
 from src.tools.wakeups import kinds
+from src.tools.wakeups.describe import check_kind
 
 logger = logging.getLogger(__name__)
 
@@ -42,6 +43,8 @@ def _state(row: Dict[str, Any], now: datetime) -> str:
     status = row["status"]
     if status == "cancelled":
         return "cancelled"
+    if being_checked(row):
+        return "checking"
     if row["last_fired_seq"] > row["delivered_seq"]:
         # Held after its wake was refused, and not since taken by a turn.
         waiting = row.get("notice_waiting") and not row.get("notice_too_late")
@@ -54,6 +57,21 @@ def _state(row: Dict[str, Any], now: datetime) -> str:
         handler = kinds.handler(row["kind"])
         return handler.expired_state if handler is not None else "expired"
     return status
+
+
+def _check(row: Dict[str, Any]) -> Optional[WakeupCheckOut]:
+    if not (spec := row.get("check_spec")):
+        return None
+    kind = check_kind(spec)
+    return WakeupCheckOut(
+        kind=kind,
+        target=spec[kind],
+        script=spec.get("script") if kind == "agent" else None,
+        steps=spec.get("steps"),
+        data=spec.get("data") or [],
+        model=spec.get("model"),
+        looks=list(reversed(row.get("check_log") or [])),
+    )
 
 
 def _cancellable(row: Dict[str, Any], now: datetime) -> bool:
@@ -93,6 +111,7 @@ def wakeup_out(row: Dict[str, Any], now: datetime, reading: Any = None) -> Wakeu
         fired_at=row.get("last_fired_at"),
         plan_reset_at=plan_reset_of(row.get("notice_plan_hold")) if state == "held_plan" else None,
         cancellable=_cancellable(row, now),
+        check=_check(row),
         created_at=row["created_at"],
         **extra,
     )
