@@ -162,6 +162,16 @@ describe('ComposerTray', () => {
     await waitFor(() => expect(cancelWakeups as Mock).toHaveBeenLastCalledWith(THREAD, 'all'));
   });
 
+  it('leaves what a check found to the Status panel', () => {
+    renderTray({ wakeups: { items: [wakeup({
+      kind: 'cron', label: 'Bank deals', price: null, cron: '0 * * * *', timezone: 'UTC', next_fire_at: '2099-01-02T14:30:00Z',
+      check: { kind: 'ask', target: 'Any deal?', script: null, steps: null, data: [], model: null, looks: [{ at: '2030-01-01T00:00:00Z', state: 'quiet', note: 'Nothing announced.', woke: false }] },
+    })], userTimezone: null } });
+    fireEvent.click(screen.getByRole('button', { name: /1 wakeup/ }));
+    expect(screen.getByText(/nothing new yet/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { expanded: false, name: /Checked/ })).not.toBeInTheDocument();
+  });
+
   it('names when the watch last updated', () => {
     renderTray({ watch: { symbols: ['NVDA'], timestamp: 1_700_000_000 } });
     expect(screen.getByRole('button', { name: 'Open live market watch' }).getAttribute('title')).toMatch(/updated/);

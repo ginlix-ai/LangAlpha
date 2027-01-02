@@ -35,7 +35,7 @@ const MODELS = {
 
 function pick(effort: string | null, next: string): SubagentEdit[] {
   const writes: SubagentEdit[] = [];
-  const view = { name: 'r3-model-sa', model: 'wide-model', effort, problems: [], base: null } as unknown as SubagentView;
+  const view = { name: 'r3-model-sa', model: 'wide-model', effort, problems: [], base: null, available_to: ['analyst'] } as unknown as SubagentView;
   const { unmount } = render(
     <ModelBlock view={view} data={{} as never} models={MODELS} write={(edit) => writes.push(edit)} />,
   );

@@ -7,7 +7,6 @@ import type { ModelMetadataEntry } from '@/hooks/useFilteredModels';
 import type {
   SkillInfo,
   SubagentAudience,
-  SubagentBaseValues,
   SubagentBrokerages,
   SubagentProblem,
   SubagentProblemCode,
@@ -159,7 +158,19 @@ export function audienceChoice(t: TFunction, audience: SubagentAudience): string
   return t(AUDIENCE_KEYS[audience].choice);
 }
 
+/** Whether no agent hands it work, which is the checker alone: a wakeup's
+ *  check runs it, on the user's Background model where it pins none. */
+export function runsChecks(view: Pick<SubagentView, 'available_to'>): boolean {
+  return view.available_to.length === 0;
+}
+
+/** What a subagent with no model of its own runs on. */
+export function unpinnedModel(t: TFunction, view: Pick<SubagentView, 'available_to'> | null): string {
+  return view && runsChecks(view) ? t('plugins:subagents.backgroundModel') : t('plugins:subagents.threadsModel');
+}
+
 export function audienceFacts(t: TFunction, audiences: readonly SubagentAudience[]): string {
+  if (audiences.length === 0) return t('plugins:subagents.audience.checksFact');
   return AUDIENCES.filter((a) => audiences.includes(a))
     .map((a) => t(AUDIENCE_KEYS[a].fact))
     .join(t('plugins:shell.summary.sep'));
@@ -264,12 +275,12 @@ export function untouchedNote(t: TFunction, view: SubagentView): string {
     : t('plugins:subagents.builtinNote');
 }
 
-/** An effort's name, or what an unset one runs: the pinned model's own
- *  setting, or the thread's. */
-export function effortOrSetting(t: TFunction, effort: string | null, pinned: string | null): string {
+/** An effort's name, or what an unset one runs: the model's own setting, or
+ *  the thread's while the subagent follows the thread. */
+export function effortOrSetting(t: TFunction, effort: string | null, followsThread: boolean): string {
   return (
     effortLabelFor(t, effort) ??
-    (pinned ? t('plugins:subagents.modelsSetting') : t('plugins:subagents.threadsSetting'))
+    (!followsThread ? t('plugins:subagents.modelsSetting') : t('plugins:subagents.threadsSetting'))
   );
 }
 
@@ -360,11 +371,11 @@ export function showsDepth(depths: readonly { name: string }[], saved: string | 
 /** "Opus 5.5 · High", "Thread's model": the model half of a row's meta. */
 export function modelMeta(
   t: TFunction,
-  values: Pick<SubagentBaseValues, 'model' | 'effort'>,
+  view: Pick<SubagentView, 'model' | 'effort' | 'available_to'>,
   metadata: Record<string, ModelMetadataEntry>,
 ): string[] {
-  const parts = [values.model ? modelName(values.model, metadata) : t('plugins:subagents.threadsModel')];
-  const effort = effortLabelFor(t, values.effort);
+  const parts = [view.model ? modelName(view.model, metadata) : unpinnedModel(t, view)];
+  const effort = effortLabelFor(t, view.effort);
   if (effort) parts.push(effort);
   return parts;
 }

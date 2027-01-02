@@ -139,6 +139,27 @@ const W_ORDER = wakeup({
   wakeup_id: 'wk-order-0006', kind: 'order',
   order: { vendor_order_id: 'ord-1', summary: 'Buy 10 NVDA limit 120.00' },
 });
+const W_CHECKED = wakeup({
+  wakeup_id: 'wk-check-0007', kind: 'cron', label: 'US bank deals', cron: '0 */6 * * *', timezone: 'UTC',
+  next_fire_at: iso(T + 5 * 60 * M), fires_done: 3, fires_total: 12,
+  check: {
+    kind: 'agent', target: 'Yes when a top-20 US bank has announced a definitive agreement to acquire a company, and its shares moved more than 3% on the day.',
+    script: 'deals/feed.py', steps: 12, data: ['yfinance', 'sec_edgar'], model: 'deepseek-flash',
+    looks: [
+      {
+        at: iso(T - 30 * M), state: 'wake', woke: true,
+        note: 'PNC signed to buy FirstBank for $4.1B on 2026-12-30 and fell 3.6% that day.\n- PNC and FirstBank signed a definitive agreement (sec.gov 8-K, 2026-12-30)\n- PNC closed at $182.14, down 3.6% (yfinance, 2026-12-30)\n- The deal is expected to close in Q3 2027 (PNC press release, 2026-12-30)',
+      },
+      { at: iso(T - 60 * M), state: 'unsure', note: 'Two reports disagree on whether the agreement is signed.', woke: true },
+      { at: iso(T - 7 * 60 * M), state: 'quiet', note: 'Nothing announced.', woke: false },
+    ],
+  },
+});
+const W_CHECKING = wakeup({
+  wakeup_id: 'wk-check-0008', kind: 'cron', label: 'Spread above 80', state: 'checking', cron: '*/15 * * * *', timezone: 'UTC',
+  next_fire_at: iso(T + 15 * M), fires_total: 12,
+  check: { kind: 'script', target: 'spread_watch/check_spread.py', script: null, steps: null, data: [], model: null, looks: [] },
+});
 const wakeups = (items: Wakeup[]) => ({ items, userTimezone: 'America/New_York' });
 
 function command(id: string, description: string, startedMinAgo = 17): CommandRun {
@@ -200,6 +221,7 @@ const SCENARIOS: Scenario[] = [
   { id: 'wk-time', group: 'wakeups', label: 'Wakeups, one time-based', contents: { wakeups: wakeups([W_AT]) } },
   { id: 'wk-mixed', group: 'wakeups', label: 'Wakeups, many mixed', contents: { wakeups: wakeups([W_AT, W_CRON, W_PRICE, W_PRICE_NVDA, W_REACHED, W_ORDER]) } },
   { id: 'wk-price', group: 'wakeups', label: 'Wakeups, a price wakeup with a distance', contents: { wakeups: wakeups([W_PRICE]) } },
+  { id: 'wk-check', group: 'wakeups', label: 'Wakeups that look before waking', contents: { wakeups: wakeups([W_CHECKED, W_CHECKING]) } },
   { id: 'wk-reached', group: 'wakeups', label: 'Wakeups, a reached price wakeup', contents: { wakeups: wakeups([W_REACHED]) } },
   { id: 'cmd-1', group: 'commands', label: 'Commands, one long', contents: { commands: [CMD_LONG] } },
   { id: 'cmd-many', group: 'commands', label: 'Commands, five', contents: { commands: CMDS } },

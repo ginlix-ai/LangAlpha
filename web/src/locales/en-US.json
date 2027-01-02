@@ -1110,7 +1110,7 @@
       "defaultModel": "Default model",
       "defaultModelDesc": "Runs every conversation, in one workspace or across all of them.",
       "backgroundModel": "Background model",
-      "backgroundModelDesc": "Runs background work: thread titles, suggested messages and reading web pages.",
+      "backgroundModelDesc": "Runs background work: thread titles, suggested messages, reading web pages and wakeup checks.",
       "backgroundPlaceholder": "Select background model...",
       "defaultsToBackground": "Defaults to the background model",
       "backgroundSameAsDefault": "Same as Default model",

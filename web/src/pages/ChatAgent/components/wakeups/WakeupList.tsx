@@ -1,11 +1,16 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
+import { Disclosure } from '@/components/ui/Disclosure';
+import { FoldArrow } from '@/components/ui/fold-arrow';
+import { useModelName } from '@/hooks/useModelName';
 import { useLocale } from '@/hooks/useLocale';
+import { formatList } from '@/lib/format';
+import { cn } from '@/lib/utils';
 import type { WakeupListLine } from '@/packs/slots/wakeups';
-import type { Wakeup } from '@/types/wakeups';
+import type { Wakeup, WakeupCheck } from '@/types/wakeups';
 import { useCancelWakeups } from '../../hooks/useWakeups';
-import { stateLabel, triggerLabel, wakeupListLine, wakeupTitle } from '../wakeupLabels';
+import { checkSummary, glanceLabel, lookLabel, stateLabel, triggerLabel, wakeupListLine, wakeupTitle, whenLabel } from '../wakeupLabels';
 import { useThreadReadings } from '../chatView/threadReadings';
 
 type RowError = 'cancelFailed' | 'cancelTooLate';
@@ -49,53 +54,141 @@ interface WakeupListItemProps {
   userTimezone: string | null;
   busy: boolean;
   error: RowError | undefined;
+  compact: boolean;
   onCancel: () => void;
 }
 
 /** One wakeup: its name, what sets it off when the agent named it, where it
- *  stands, what its kind adds, and a Cancel while the server will take one. */
-function WakeupListItem({ wakeup, now, userTimezone, busy, error, onCancel }: WakeupListItemProps) {
+ *  stands, what its kind adds, what its check found, and a Cancel while the
+ *  server will take one. `compact` says a timed one in a single line, its
+ *  schedule and its check's findings left to the Status panel. */
+function WakeupListItem({ wakeup, now, userTimezone, busy, error, compact, onCancel }: WakeupListItemProps) {
   const { t } = useTranslation();
   const locale = useLocale();
   const readings = useThreadReadings();
   const title = wakeupTitle(wakeup, t, locale, now, userTimezone);
   const trigger = wakeup.label ? triggerLabel(wakeup, t, locale, now, userTimezone) : null;
   const line = wakeupListLine(wakeup, readings, t, locale);
+  const glance = compact ? glanceLabel(wakeup, t, locale, now, userTimezone) : null;
+  const cancelButton = wakeup.cancellable && (
+    <Button
+      variant="ghost"
+      size="xs"
+      className={cn('shrink-0', !compact && '-mt-0.5')}
+      style={{ color: 'var(--color-text-secondary)' }}
+      disabled={busy}
+      onClick={onCancel}
+      aria-label={t('chatView:chat.wakeups.cancelLabel', { label: title })}
+    >
+      {busy ? t('chatView:chat.wakeups.cancelling') : t('chatView:chat.wakeups.cancel')}
+    </Button>
+  );
+  if (glance !== null) {
+    return (
+      <li className="px-2 py-1" data-wakeup-state={wakeup.state}>
+        <div className="flex min-h-6 items-center gap-2.5">
+          <div className="min-w-0 flex-1 truncate text-sm font-medium text-(--color-text-primary)" title={title}>{title}</div>
+          {cancelButton}
+        </div>
+        {error ? (
+          <div className="text-xs" style={{ color: 'var(--color-loss)' }} role="alert">{t(`chatView:chat.wakeups.${error}`)}</div>
+        ) : (
+          <div className="text-xs tabular-nums text-(--color-text-tertiary)">{glance}</div>
+        )}
+      </li>
+    );
+  }
   return (
-    <li className="flex items-start gap-2.5 px-2 py-1.5" data-wakeup-state={wakeup.state}>
-      <div className="min-w-0 flex-1">
-        <div className="wrap-break-word text-sm font-medium" style={{ color: 'var(--color-text-primary)' }}>
-          {title}
-        </div>
-        {trigger && (
-          <div className="mt-0.5 wrap-break-word text-xs" style={{ color: 'var(--color-text-secondary)' }}>
-            {trigger}
+    <li className="px-2 py-1.5" data-wakeup-state={wakeup.state}>
+      <div className="flex items-start gap-2.5">
+        <div className="min-w-0 flex-1">
+          <div className="wrap-break-word text-sm font-medium" style={{ color: 'var(--color-text-primary)' }}>
+            {title}
           </div>
-        )}
-        <div className="mt-0.5 text-xs tabular-nums" style={{ color: 'var(--color-text-tertiary)' }}>
-          {stateLabel(wakeup, t, locale, now, userTimezone)}
-        </div>
-        {line && <KindLine line={line} />}
-        {error && (
-          <div className="mt-0.5 text-xs" style={{ color: 'var(--color-loss)' }} role="alert">
-            {t(`chatView:chat.wakeups.${error}`)}
+          {trigger && (
+            <div className="mt-0.5 wrap-break-word text-xs" style={{ color: 'var(--color-text-secondary)' }}>
+              {trigger}
+            </div>
+          )}
+          <div className="mt-0.5 text-xs tabular-nums" style={{ color: 'var(--color-text-tertiary)' }}>
+            {stateLabel(wakeup, t, locale, now, userTimezone)}
           </div>
-        )}
+          {line && <KindLine line={line} />}
+          {error && (
+            <div className="mt-0.5 text-xs" style={{ color: 'var(--color-loss)' }} role="alert">
+              {t(`chatView:chat.wakeups.${error}`)}
+            </div>
+          )}
+        </div>
+        {cancelButton}
       </div>
-      {wakeup.cancellable && (
-        <Button
-          variant="ghost"
-          size="xs"
-          className="shrink-0"
-          style={{ color: 'var(--color-text-secondary)' }}
-          disabled={busy}
-          onClick={onCancel}
-          aria-label={t('chatView:chat.wakeups.cancelLabel', { label: title })}
-        >
-          {busy ? t('chatView:chat.wakeups.cancelling') : t('chatView:chat.wakeups.cancel')}
-        </Button>
-      )}
+      {wakeup.check && <CheckFold check={wakeup.check} now={now} userTimezone={userTimezone} />}
     </li>
+  );
+}
+
+/** What the wakeup has looked at before it wakes the agent: the last look on
+ *  one line, which opens to what it looks at and what every look found. */
+function CheckFold({ check, now, userTimezone }: { check: WakeupCheck; now: number; userTimezone: string | null }) {
+  const { t } = useTranslation();
+  const locale = useLocale();
+  const modelName = useModelName();
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  return (
+    <div className="mt-0.5 text-xs" data-wakeup-check={check.kind}>
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-controls={id}
+        onClick={() => setOpen((v) => !v)}
+        className="tap-target inline-flex max-w-full cursor-pointer items-center gap-1 border-0 bg-transparent p-0 text-left tabular-nums text-(--color-text-tertiary) transition-colors hover:text-foreground"
+      >
+        <span className="min-w-0 wrap-break-word">{checkSummary(check, t, locale, now, userTimezone)}</span>
+        <FoldArrow open={open} />
+      </button>
+      <Disclosure id={id} open={open}>
+        {/* A set first column, so the findings share a left edge from one wakeup to the next. */}
+        <dl className="grid grid-cols-[5.5rem_minmax(0,1fr)] gap-x-3 gap-y-1.5 pt-2 pb-1">
+          <CheckField name={t(`chatView:chat.wakeups.checkField.${TARGET_FIELD[check.kind]}`)}>{check.target}</CheckField>
+          {check.script && <CheckField name={t('chatView:chat.wakeups.checkField.script')}>{check.script}</CheckField>}
+          {check.data.length > 0 && (
+            <CheckField name={t('chatView:chat.wakeups.checkField.data')}>{formatList(check.data, locale)}</CheckField>
+          )}
+          {check.steps && (
+            <CheckField name={t('chatView:chat.wakeups.checkField.steps')}>
+              {t('chatView:chat.wakeups.checkSteps', { count: check.steps })}
+            </CheckField>
+          )}
+          {check.model && <CheckField name={t('chatView:chat.wakeups.checkField.model')}>{modelName(check.model)}</CheckField>}
+          {check.looks.length > 0 && <div className="col-span-2 my-1 h-px bg-(--color-border-muted)" />}
+          {check.looks.map((look) => (
+            <CheckField key={look.at} name={whenLabel(look.at, userTimezone, locale, now)}>
+              {look.state === 'quiet' ? (
+                <div className="truncate" title={look.note}>{look.note}</div>
+              ) : (
+                <>
+                  <div className="font-medium text-(--color-text-primary) first-letter:uppercase">{lookLabel(look, t)}</div>
+                  <div className="whitespace-pre-line">{look.note}</div>
+                </>
+              )}
+            </CheckField>
+          ))}
+        </dl>
+      </Disclosure>
+    </div>
+  );
+}
+
+/** What a check's target is, by the check's kind. */
+const TARGET_FIELD = { ask: 'question', script: 'script', agent: 'task' } as const;
+
+function CheckField({ name, children }: { name: string; children: ReactNode }) {
+  return (
+    <>
+      <dt className="whitespace-nowrap tabular-nums text-(--color-text-tertiary)">{name}</dt>
+      <dd className="min-w-0 wrap-break-word text-(--color-text-secondary)">{children}</dd>
+    </>
   );
 }
 
@@ -126,6 +219,8 @@ interface WakeupListRowsProps {
   wakeups: readonly Wakeup[];
   now: number;
   userTimezone: string | null;
+  /** A quick look, for the tray's list: the Status panel has the rest. */
+  compact?: boolean;
   /** Draw only this many rows, the list being folded; Cancel all still
    *  covers every wakeup, drawn or not. */
   limit?: number;
@@ -139,7 +234,7 @@ interface WakeupListRowsProps {
 
 /** The rows of a list of wakeups, each with its own Cancel, then Cancel all. */
 export function WakeupListRows({
-  threadId, wakeups, now, userTimezone, limit, more, onHiddenError,
+  threadId, wakeups, now, userTimezone, compact = false, limit, more, onHiddenError,
 }: WakeupListRowsProps) {
   const { t } = useTranslation();
   // Read when a cancel settles, not when it starts: the reader may fold or
@@ -162,6 +257,7 @@ export function WakeupListRows({
           userTimezone={userTimezone}
           busy={busy.has(wakeup.wakeup_id)}
           error={errors[wakeup.wakeup_id]}
+          compact={compact}
           onCancel={() => cancel([wakeup.wakeup_id], [wakeup.wakeup_id])}
         />
       ))}

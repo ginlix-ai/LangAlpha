@@ -272,6 +272,20 @@ describe('StatusPanel', () => {
     expect(await screen.findByText(/New York time/)).toBeInTheDocument();
   });
 
+  it('opens to what a check looks at and what each look found', async () => {
+    const look = (state: 'quiet' | 'failed', note: string, at: string) => ({ at, state, note, woke: false });
+    renderWakeups([{ ...WAKEUPS[1], check: {
+      kind: 'agent', target: 'Is any headline material?', script: 'watch/new.py', steps: 12, data: ['yfinance', 'news'], model: null,
+      looks: [look('failed', 'feed.json is missing', '2030-01-01T15:00:00Z'), look('quiet', 'two routine headlines', '2030-01-01T14:00:00Z')],
+    } }]);
+    fireEvent.click(await screen.findByRole('button', { name: /Checked .* failed/ }));
+    const pairs = [...document.querySelectorAll('[data-wakeup-check] dt')].map((dt) => [dt.textContent, dt.nextElementSibling!.textContent]);
+    expect(pairs.slice(0, 4)).toEqual([
+      ['Looks for', 'Is any headline material?'], ['Script', 'watch/new.py'], ['Data', 'yfinance and news'], ['Steps', 'Up to 12'],
+    ]);
+    expect(pairs.slice(4).map(([, found]) => found)).toEqual(['failedfeed.json is missing', 'two routine headlines']);
+  });
+
   it('offers a cancel only on a cancellable wakeup, and shows the listing its answer carries', async () => {
     mockCancel.mockResolvedValue({
       results: [{ wakeup_id: 'price', outcome: 'cancelled' }],

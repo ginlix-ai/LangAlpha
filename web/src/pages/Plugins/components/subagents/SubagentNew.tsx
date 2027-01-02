@@ -33,6 +33,7 @@ import {
   isOrphan,
   memoryText,
   modelMeta,
+  runsChecks,
   modelName,
   toolsSummary,
   textLimits,
@@ -74,9 +75,10 @@ export function SubagentNew({
   const nameId = useId();
   const create = useCreateSubagent();
 
-  // Bases the user can copy, and the one custom subagent being duplicated.
+  // Bases the user can copy, and the one custom subagent being duplicated. A
+  // check runs the checker itself, so a copy of it would never be used.
   const sources = data.subagents.filter(
-    (s) => !isOrphan(s) && (!isCustom(s) || s.name === startFrom),
+    (s) => !isOrphan(s) && !runsChecks(s) && (!isCustom(s) || s.name === startFrom),
   );
   const find = (name: string | null) => (name ? (sources.find((s) => s.name === name) ?? null) : null);
   const seed = (name: string | null): SubagentText => {
@@ -339,7 +341,7 @@ function CopyFacts({
   const { t } = useTranslation();
   const locale = useLocale();
   const pinned = copiedModel(source, models.lockedModels);
-  const effort = effortOrSetting(t, source?.effort ?? null, pinned);
+  const effort = effortOrSetting(t, source?.effort ?? null, !pinned);
   const audiences: readonly SubagentAudience[] = source ? source.available_to : AUDIENCES;
   return (
     <div className="sa-facts">

@@ -148,7 +148,7 @@ function PlanChip({ value: steps, face }: ChipProps<'plan'>) {
 function WakeupsChip({ value: list, face, status, ctx }: ChipProps<'wakeups'>) {
   return (
     <ListChip face={face} heading={ctx.t('chatView:chat.wakeups.panelTitle')} section="wakeups">
-      <WakeupListRows threadId={status.threadId} wakeups={list.items} now={ctx.now} userTimezone={list.userTimezone} />
+      <WakeupListRows threadId={status.threadId} wakeups={list.items} now={ctx.now} userTimezone={list.userTimezone} compact />
     </ListChip>
   );
 }

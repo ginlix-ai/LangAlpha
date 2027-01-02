@@ -1014,6 +1014,7 @@
     "emptyOwn": "Subagents you write show here. Start from a blank form or a copy of a built-in one.",
     "edited": "Edited",
     "threadsModel": "Thread's model",
+    "backgroundModel": "Background model",
     "threadsSetting": "Thread's setting",
     "modelsSetting": "Model's setting",
     "modelsSettingNamed": "Model's setting ({{effort}})",
@@ -1095,7 +1096,8 @@
       "analyst": "Workspace analyst",
       "chiefOfStaff": "Chief of Staff (Home)",
       "analystFact": "Workspace analyst",
-      "chiefOfStaffFact": "Chief of Staff"
+      "chiefOfStaffFact": "Chief of Staff",
+      "checksFact": "Wakeup checks"
     },
     "source": {
       "custom": "Added by you",
@@ -1151,6 +1153,7 @@
     "modelAria": "Model for {{name}}",
     "modelHint": "Leave it on Thread's model to follow whatever the thread runs.",
     "modelUnavailableHint": "The saved model isn't available to you now, so it runs on the thread's model. Pick another to clear this.",
+    "modelUnavailableHintChecks": "The saved model isn't available to you now, so it runs on your Background model. Pick another to clear this.",
     "claudeCodePinHint": "Runs on your Claude plan where the thread's workspace runs Claude Code, and on the thread's model elsewhere.",
     "modelUnavailableOption": "{{model}} (unavailable)",
     "unavailableOption": "{{name}} (unavailable)",

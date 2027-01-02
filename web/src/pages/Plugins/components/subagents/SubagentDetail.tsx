@@ -51,6 +51,7 @@ import {
   removalCopy,
   resetLabel,
   sourceText,
+  runsChecks,
   untouchedNote,
   textLimits,
   type SubagentText,
@@ -174,7 +175,7 @@ export function SubagentDetail({
         <TextFields view={view} data={data} />
       ) : (
         <>
-          {!orphan && (
+          {!orphan && !runsChecks(view) && (
             // A note, not a callout: nothing is wrong, so it reads as body text.
             <div className="sa-banner" role="note">
               <Info aria-hidden />

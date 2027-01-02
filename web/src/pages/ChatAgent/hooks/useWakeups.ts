@@ -16,6 +16,8 @@ const MAX_TIMER_MS = 2 ** 31 - 1;
 /** How often a listing reads again while a wakeup's kind says what it waits
  *  on moves with no event to tell the view (`WakeupKindEntry.rereads`). */
 const ROLLING_READ_MS = 5 * 60_000;
+// A check settles with no turn to say so, most in seconds.
+const CHECKING_READ_MS = 5_000;
 
 /** The wall clock as a render input that moves only when a wakeup with a
  *  window lapses, the one instant what reads armed changes. */
@@ -101,7 +103,11 @@ export function useThreadWakeups(threadId: string | null | undefined, active = t
     // No poll for what a wakeup waits on moving by itself: a pack's provider
     // around the thread reads that live (`threadReadings`), and its kind's
     // lines read the readings. Only what moves out of their sight is read again.
-    refetchInterval: (query) => (wakeupsReread(query.state.data?.wakeups ?? []) ? ROLLING_READ_MS : false),
+    refetchInterval: (query) => {
+      const listed = query.state.data?.wakeups ?? [];
+      if (listed.some((w) => w.state === 'checking')) return CHECKING_READ_MS;
+      return wakeupsReread(listed) ? ROLLING_READ_MS : false;
+    },
     // Every open chat reads it, and the next event or page return reads it
     // again, so a failure leaves what was shown rather than retrying.
     retry: false,

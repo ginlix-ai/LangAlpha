@@ -34,8 +34,8 @@ const MODELS = {
   },
 } as unknown as SubagentModels;
 
-function renderBlock(model: string | null) {
-  const view = { name: 'r3-cc-sa', model, effort: null, problems: [], base: null } as unknown as SubagentView;
+function renderBlock(model: string | null, available_to: string[] = ['analyst']) {
+  const view = { name: 'r3-cc-sa', model, effort: null, problems: [], base: null, available_to } as unknown as SubagentView;
   render(
     <MemoryRouter>
       <ModelBlock view={view} data={{} as never} models={MODELS} write={() => {}} />
@@ -65,6 +65,14 @@ describe('ModelBlock with Claude Code', () => {
     const other = document.querySelector<HTMLOptionElement>('option[value="gpt-x"]')!;
     expect(other.textContent).not.toContain('·');
     expect(other).not.toBeDisabled();
+  });
+
+  it('is not offered to the checker, whose checks run on the Background model', () => {
+    renderBlock('claude-x-code', []);
+    expect(screen.getByRole('option', { name: 'Background model' })).toBeInTheDocument();
+    expect(document.querySelectorAll('optgroup option')).toHaveLength(1);
+    expect(screen.getByText(/so it runs on your Background model/)).toBeInTheDocument();
+    expect(screen.queryByText(PIN_HINT)).not.toBeInTheDocument();
   });
 
   it('is no pick where nothing the user has runs Claude Code', () => {
