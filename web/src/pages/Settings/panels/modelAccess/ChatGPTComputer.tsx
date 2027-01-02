@@ -33,7 +33,7 @@ export function ChatGPTComputer({ children, management, onConnected, removalOnly
   const active = status.computer_id ?? '';
   const route = active && status.relay_method === 'codex' ? 'codex:' + active : active;
   return (
-    <Location key={JSON.stringify([route, status.account_id, status.relay_revision])} active={route} status={status}
+    <Location key={JSON.stringify([route, status.account_id])} active={route} status={status}
       management={management} removalOnly={removalOnly} onConnected={onConnected}
     >
       {children}

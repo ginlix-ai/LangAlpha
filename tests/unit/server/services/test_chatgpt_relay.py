@@ -372,9 +372,13 @@ async def test_two_methods_on_same_host_have_independent_sign_out(
 
     run = AsyncMock(return_value=SimpleNamespace(exit_code=0))
     monkeypatch.setattr(relay, "_run", run)
+    save = AsyncMock()
+    monkeypatch.setattr(relay, "upsert_user_preferences", save)
+    monkeypatch.setattr(relay, "_changed", AsyncMock())
     change = Change(computer_id=selection.computer_id, method="codex", action="logout")
     assert await oauth.change_chatgpt_computer("user", change) == {"removed": True}
     assert "codex/runner.pyz logout" in run.await_args.args[1]
+    assert set(save.await_args.kwargs["model_preference"]) == {"chatgpt_relay_revision"}
 
 
 def test_old_computer_selections_keep_official_login(selection):
@@ -632,7 +636,7 @@ async def test_restricted_user_can_remove_only_the_confirmed_connection(
     store.assert_not_called()
     assert await oauth.change_chatgpt_computer("user", change) == {"revoked": True}
     assert current.await_args.kwargs["conn"] is conn
-    store.assert_awaited_once_with("user", None, conn)
+    store.assert_awaited_once_with("user", {relay.KEY: None}, conn)
     changed.assert_awaited_once_with("user")
 
 
@@ -667,7 +671,7 @@ async def test_stalled_stream_counts_as_cut_and_terminates_the_runner(monkeypatc
 async def test_late_desktop_approval_preserves_the_newer_route(
     monkeypatch, active_connection, selection, revision
 ):
-    current, conn = active_connection
+    current, _ = active_connection
     # Another tab chose a computer, or switched away and back to the same one.
     check = AsyncMock()
     monkeypatch.setattr(relay, "check", check)
@@ -682,8 +686,45 @@ async def test_late_desktop_approval_preserves_the_newer_route(
             ),
         )
     assert exc.value.error["code"] == "connection_changed"
-    assert current.await_args.kwargs["conn"] is conn
+    assert current.await_args.kwargs["conn"] is None
     check.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_slow_check_releases_pool_and_cannot_commit_after_logout(
+    monkeypatch, active_connection, selection
+):
+    current, conn = active_connection
+    locked = False
+
+    @asynccontextmanager
+    async def writer(*args):
+        nonlocal locked
+        assert not locked
+        locked = True
+        try:
+            yield conn
+        finally:
+            locked = False
+
+    async def check(*args):
+        assert not locked
+        # Another worker finished signing out while the list was in flight.
+        current.return_value["revision"] = "b" * 32
+        return relay.Account(account_id=selection.account_id, models=[])
+
+    monkeypatch.setattr(relay, "connection_change", writer)
+    monkeypatch.setattr(relay, "check", check)
+    store = AsyncMock()
+    monkeypatch.setattr(relay, "_store", store)
+    with pytest.raises(relay.OAuthRefusal) as exc:
+        await relay.manage(
+            "user",
+            Change(computer_id=uuid4(), action="select", expected_revision="a" * 32),
+        )
+    assert exc.value.error["code"] == "connection_changed"
+    assert current.await_args.kwargs["conn"] is conn
+    store.assert_not_awaited()
 
 
 @pytest.mark.asyncio

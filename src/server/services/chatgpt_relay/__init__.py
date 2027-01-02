@@ -81,13 +81,12 @@ async def _changed(user_id: str):
     await connection_changed(user_id)
 
 
-async def _store(user_id: str, selection: Selection | None, conn):
+async def _store(user_id: str, patch: dict, conn):
+    # Signing out on an inactive computer must also invalidate a selection
+    # that checked that computer just before its sign-in was removed.
     await upsert_user_preferences(
         user_id,
-        model_preference={
-            KEY: selection.model_dump(mode="json") if selection else None,
-            "chatgpt_relay_revision": uuid4().hex,
-        },
+        model_preference={**patch, "chatgpt_relay_revision": uuid4().hex},
         conn=conn,
     )
 
@@ -103,7 +102,7 @@ async def use_server(user_id: str, computer_id: UUID, account_id: str):
             raise OAuthRefusal(
                 409, "connection_changed", "The active ChatGPT connection changed."
             )
-        await _store(user_id, None, conn)
+        await _store(user_id, {KEY: None}, conn)
     await _changed(user_id)
 
 
@@ -286,6 +285,14 @@ async def _route(user_id, conn=None):
     return None
 
 
+async def _require_revision(user_id: str, expected: str | None, conn=None):
+    _, revision = await get_oauth_snapshot(user_id, CODEX_PROVIDER, conn=conn)
+    if revision != expected:
+        raise OAuthRefusal(
+            409, "connection_changed", "The active ChatGPT connection changed."
+        )
+
+
 async def manage(user_id: str, change: Change) -> dict:
     # Compare with the choice seen before browser approval, even if the user
     # switched away and back. Older clients can only guard the SSH dial.
@@ -304,28 +311,26 @@ async def manage(user_id: str, change: Change) -> dict:
                 raise OAuthRefusal(
                     409, "relay_setup_failed", "Start the computer and try again."
                 )
+            machine = _machine_id(computer)
             return {
-                "machine_id": _machine_id(computer),
-                "command": f"sh ~/.langalpha/computers/{_machine_id(computer)}/{folder}/login",
+                "machine_id": machine,
+                "command": f"sh ~/.langalpha/computers/{shlex.quote(machine)}/{folder}/login",
             }
 
-        # Serialize the remote check with logout across workers. Open SSH
-        # first so an offline machine never occupies a database connection.
-        async with connection_change(user_id, _RELAY_LOCK) as conn:
-            if change.action == "logout":
-                return await _logout(user_id, change, link, computer, conn)
-            if change.action == "remove":
+        if cleanup:
+            # A remote logout is destructive. Keep it serialized with the
+            # decision to use this sign-in, including on another worker.
+            async with connection_change(user_id, _RELAY_LOCK) as conn:
                 result = await _logout(user_id, change, link, computer, conn)
-                await _store(user_id, None, conn)
-            else:
-                _, revision = await get_oauth_snapshot(user_id, CODEX_PROVIDER, conn=conn)
-                if revision != previous:
-                    raise OAuthRefusal(
-                        409,
-                        "connection_changed",
-                        "The active ChatGPT connection changed.",
-                    )
-                data = await check(link, computer, change.method)
+                patch = {KEY: None} if change.action == "remove" else {}
+                await _store(user_id, patch, conn)
+        else:
+            # Skip stale approvals before contacting the provider. No pool
+            # connection is held during the potentially slow model list read.
+            await _require_revision(user_id, previous)
+            data = await check(link, computer, change.method)
+            async with connection_change(user_id, _RELAY_LOCK) as conn:
+                await _require_revision(user_id, previous, conn)
                 if (
                     change.expected_account
                     and change.expected_account != data.account_id
@@ -339,7 +344,7 @@ async def manage(user_id: str, change: Change) -> dict:
                     method=change.method,
                     plan_type=data.plan_type,
                 )
-                await _store(user_id, selection, conn)
+                await _store(user_id, {KEY: selection.model_dump(mode="json")}, conn)
                 result = {"computer_id": str(change.computer_id)}
     await _changed(user_id)
     return result

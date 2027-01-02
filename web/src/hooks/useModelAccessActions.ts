@@ -51,6 +51,10 @@ export function useChatGPTConnection() {
     // Never queue a sign-in or a route change to run after reconnecting.
     networkMode: 'always',
     onSuccess: (_, { action }) => {
+      // Signing out on an inactive computer only advances the revision.
+      if (action === 'logout') {
+        return client.invalidateQueries({ queryKey: queryKeys.oauth.status('codex'), exact: true });
+      }
       if (action === 'select' || action === 'server' || action === 'remove') return refresh();
     },
     onError: (err) => {
