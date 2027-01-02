@@ -4426,7 +4426,7 @@ async function bridgeTables() {
       };
       bridge.done();
       for (const subject of ['app', 'page'] as const) {
-        const bar = render(createElement(ConsentBar, { subject, pending: ['quotes', 'portfolio', 'threads'] as never, visible: true, onAllow: () => {}, onDismiss: () => {} }));
+        const bar = render(createElement(ConsentBar, { subject, pending: (['quotes', 'portfolio', 'threads'] as const).map((scope) => ({ kind: 'scope' as const, id: scope, grants: [scope], scope })), visible: true, onAllow: () => {}, onDismiss: () => {} }));
         (out.consent as Record<string, unknown>)[`bar.${subject}`] = stableIds(bar.container.innerHTML);
         cleanup();
       }

@@ -18,7 +18,7 @@ from src.config.env import EGRESS_RELAY_SECRET
 from src.server.database.egress_grants import active_relay_grants_for_computer, fetch_grant_for_relay
 from src.server.services import connector_families
 from src.server.services.egress.direct_tools import relay_mcp_client
-from src.server.services.egress.relay_jwt import CALLER_HOST, mint_relay_jwt
+from src.server.services.egress.relay_jwt import CALLER_HOST, PageBudget, mint_relay_jwt
 from src.server.services.egress.standing import Standing, connection_standing
 from src.server.services.mcp_app_meta import APP_MIME, app_visible, connector_key
 
@@ -54,10 +54,13 @@ async def host_session(
     connector: str,
     *,
     lane: str | None = None,
+    page: PageBudget | None = None,
+    timeout_s: float = CALL_TIMEOUT_S,
     refusals: list[str] | None = None,
 ) -> AsyncIterator[Any]:
     """One relay session on the user's own grant, bounded as a whole. ``lane``
-    is whose budget it spends there (``relay_jwt``), ``refusals`` what the
+    is whose budget it spends there (``relay_jwt``), ``page`` the page a paid
+    call is charged for, ``refusals`` what the
     relay refused it with (``relay_http_client``).
 
     The grant has to dial ``connector`` too: an organization's connector takes
@@ -82,8 +85,9 @@ async def host_session(
         computer_id=str(computer_id),
         caller=CALLER_HOST,
         lane=lane,
+        page=page,
     )
-    async with asyncio.timeout(CALL_TIMEOUT_S):
+    async with asyncio.timeout(timeout_s):
         async with relay_mcp_client(
             grant_id, token=minted.token, check_results=False, refusals=refusals
         ) as client:

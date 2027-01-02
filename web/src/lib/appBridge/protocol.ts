@@ -52,11 +52,27 @@ export const scopeLabelKey = (scope: Scope): string => LABEL_KEYS.get(scope) ?? 
  */
 const TOOL_SCOPE = /^mcp:[\w.-]{1,128}\/[^\s,@!]{1,256}$/;
 export const isToolScope = (s: unknown): s is Scope => typeof s === 'string' && TOOL_SCOPE.test(s);
-/** A tool as the user's answer for it is kept (`toolGrant`). */
-export const isToolGrant = (s: string): boolean => {
-  const at = s.lastIndexOf('@');
-  return at > 0 && isToolScope(s.slice(0, at));
-};
+/** A tool as the user's answer for it is kept (`toolGrant`): by its server's own name, which may hold what a scope cannot. */
+const TOOL_GRANT = /^mcp:[\w.-]{1,128}\/.{1,256}@[\w-]+[!$]?$/s;
+export const isToolGrant = (s: string): boolean => TOOL_GRANT.test(s);
+/** Ends the grant of a tool the page may spend on. */
+export const PAID_MARK = '$';
+const isPaidGrant = (s: string): boolean => isToolGrant(s) && s.endsWith(PAID_MARK);
+/** What lets a page spend: the tools, and the limit. */
+export const isPaidLeave = (s: string): boolean => isPaidLimit(s) || isPaidGrant(s);
+/** The most a page may spend on paid data in a day, in credits, as it is kept among its grants (`page_paid.py` reads it). */
+const PAID_LIMIT = /^paid:([1-9]\d{0,5})$/;
+/** The limit suggested when the page first asks. */
+export const DEFAULT_PAID_LIMIT = 200;
+export const paidLimitGrant = (credits: number): string => `paid:${credits}`;
+export const isPaidLimit = (s: string): boolean => PAID_LIMIT.test(s);
+export function paidLimit(granted: ReadonlySet<string>): number | null {
+  for (const s of granted) {
+    const held = PAID_LIMIT.exec(s);
+    if (held) return Number(held[1]);
+  }
+  return null;
+}
 /** How many tools one page may declare, as the server takes them. */
 const MAX_TOOL_SCOPES = 50;
 
@@ -91,8 +107,8 @@ export type OpenTarget =
   | { workspace: string }
   | { kind: string; to: string };
 
-/** `reauth`, `refused` and `tool` are a connector's: it must be signed in to again, the call is not one a page may make, the tool answered with an error. */
-export type ErrorCode = 'scope' | 'rate' | 'bad_request' | 'unavailable' | 'failed' | 'reauth' | 'refused' | 'tool';
+/** `reauth`, `refused` and `tool` are a connector's: it must be signed in to again, the call is not one a page may make, the tool answered with an error. `limit` is paid data stopped by the page's daily limit or the user's credits. */
+export type ErrorCode = 'scope' | 'rate' | 'bad_request' | 'unavailable' | 'failed' | 'reauth' | 'refused' | 'tool' | 'limit';
 
 /**
  * App → page, as `parseAppMessage` reads it: every field checked. `doc` is the

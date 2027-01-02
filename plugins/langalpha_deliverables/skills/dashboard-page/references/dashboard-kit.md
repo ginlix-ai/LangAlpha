@@ -60,31 +60,40 @@ Portfolio and threads are private: the user is asked once before the app may rea
 <meta name="la-scopes" content="quotes news">
 ```
 
-Scopes: `quotes`, `watchlists`, `news`, `brief`, `earnings`, `portfolio`, `threads`, and `mcp:<server>/<tool>` for each tool of the user's own servers (next section).
+Scopes: `quotes`, `watchlists`, `news`, `brief`, `earnings`, `portfolio`, `threads`, and `mcp:<server>/<tool>` for each MCP tool the page calls (next section).
 
-## The user's own servers: `la.mcp`
+## MCP tools from the page: `la.mcp`
 
-The page can call the tools of any remote MCP server the user added (a brokerage, a data vendor, a docs service, a task tracker) and get the same data your code gets from it. These are the servers `<mcp-servers>` marks `User-provided server`, or lists with no description. That you reach them through `tools.<server>` changes nothing: the platform makes the page's call as the user, so the page holds no key and the computer can be off. Declare each tool as `mcp:<server>/<tool>`, named as its folder and its function are in `.agents/tools/docs/`:
+The page can call the tools of any remote MCP server the user added (a brokerage, a data vendor, a docs service, a task tracker) and get the same data your code gets from it. These are the servers `<mcp-servers>` marks `User-provided server`, or lists with no description. The platform makes the page's call as the user, so the page holds no key and the computer can be off. Declare each tool as `mcp:<server>/<tool>`, named as its folder and its function are in `.agents/tools/docs/`:
 
 ```html
 <meta name="la-scopes" content="quotes mcp:robinhood/get_equity_positions mcp:robinhood/get_portfolio">
 ```
 
 ```js
+// account is the number get_accounts returned when you ran it; draw, drawTotal and showProblem are functions you write.
 // On load, then every minute. result is the last good answer, null before the first; err is set while the newest call fails.
-const stop = la.mcp('robinhood', 'get_equity_positions', { account_number: id }, (result, err) => {
+const stop = la.mcp('robinhood', 'get_equity_positions', { account_number: account }, (result, err) => {
   if (result) draw(result.data, la.format.ago(result.asOf));
   showProblem(err);
 }, { every: 60000 });
-const once = await la.mcp('robinhood', 'get_portfolio', { account_number: id });  // { data, asOf }, or rejects
+// Once: resolves to { data, asOf }, or rejects. Never made again for you, not even once the user allows it.
+la.mcp('robinhood', 'get_portfolio', { account_number: account }).then((once) => drawTotal(once.data), showProblem);
 ```
 
 - **Only tools that read.** An order tool never runs from a page. At a brokerage, a tool the platform does not know to only read fails with `refused`. At another server, the user is asked to allow such a tool by name.
-- **The user allows it once**, in a bar above the page that names the server; until then a call fails with `scope`, and the kit calls again as soon as they allow it. Adding a tool to the page later asks again, so declare every tool the page uses and no others.
-- **Not the built-in data servers** (prices, fundamentals, macro, options, web), nor a server that starts with a command on the computer or that an organization shares. Use the kit's own data or a scheduled file for those.
+- **The user allows it once**, in a bar above the page that names the server; until then a call fails with `scope`, and the kit makes a call with a callback again as soon as they allow it. Use a callback for whatever the page needs on its first visit. Adding a tool to the page later asks again, so declare every tool the page uses and no others.
+- **The built-in data servers** (prices, fundamentals, macro, options) work the same way, with nothing for the user to allow, where the platform hosts them. Where they run on the computer a page cannot reach them, nor any server that starts with a command there or that an organization shares: use the kit's own data or a scheduled file.
+- **Check a tool before you build on it**: `la dashboard check <server>/<tool> -w "<workspace name or id>"` says whether a page may call it here.
+- **Paid tools** are `firecrawl_search`, `firecrawl_scrape`, `firecrawl_map` and `alexandria_library_read` of `firecrawl`, and `run_channel` of `monid`. Each time the page buys an answer, the user pays. They set a daily limit for the page when they allow it. The shield button above the Dashboard shows what it spent and changes the limit.
+  - Price the call first: `la dashboard check firecrawl/firecrawl_search '{"query": "NVDA", "limit": 5}' -w "<workspace name>"`. Tell the user what the page will cost a day, which is that price times the calls times the refreshes, and which daily limit covers it: 200, 500, 1,000 or 5,000 credits. Quote it in credits, the unit of the limit they pick.
+  - Set `every` to how fresh the panel has to be. An answer is kept and served again, free, until it is that old: one hour when you leave `every` out, never under 15 minutes or over 24 hours. Arguments that change on each load (a time, a random value) are a new purchase each time. An answer over 2 MB is paid for and not delivered, so ask for no more than the panel shows.
+  - `err.code` `limit` means the page's daily limit or the user's credits are used up, or earlier charges are still settling, and `err.message` says which. Keep the last answer on screen with that message. The shield button raises the page's limit; it does not add credits.
+  - A page's search is Firecrawl's flat-price one (`lane: 'instant'`). `lane: 'ultra'` also asks paid sources, and its price is a maximum. It cannot take `scrapeOptions`: scrape the results you need one by one.
+  - A scrape reads one page of a PDF unless you pass `parsers: [{type: 'pdf', maxPages: n}]`.
 - **`data` is what the same tool returns in your code.** Run it once there to see its shape before you write the drawing. A whole number too large for JavaScript (some order and account ids) arrives as a string, so compare ids as strings.
-- **Show the age and the problem.** Keep the last good numbers on screen with `asOf`, and say so when `err` is set. `err.code`: `scope` (not allowed yet; the bar above the page is asking, so a quiet line is enough), `reauth` (the user must connect it again in the platform), `refused`, `rate` (slow down), `tool` (the tool answered with an error, in `err.message`), `failed`, `unavailable`.
-- **Keep calls few.** The same call within 15 seconds gets the same answer, `every` has a floor of 15 seconds, and about 20 calls a minute per server is the most that fits. Make one call for a list rather than one per row.
+- **Show the age and the problem.** Keep the last good numbers on screen with `asOf`, and say so when `err` is set. `err.code`: `scope` (not allowed yet; the bar above the page is asking, so a quiet line is enough), `reauth` (the user must connect it again in the platform), `refused`, `rate` (slow down), `limit` (see Paid tools), `tool` (the tool answered with an error, in `err.message`), `failed`, `unavailable`.
+- **Keep calls few.** The same call within 15 seconds gets the same answer (a minute for the built-in data servers), `every` has a floor of 15 seconds, and about 20 calls a minute per server is the most that fits. Make one call for a list rather than one per row.
 
 ## Your own markup: `window.la`
 
@@ -145,7 +154,7 @@ Refresh is handled: `la.watch` and every component re-read on a cadence suited t
 
 ## Data the kit doesn't have
 
-Anything else (fundamentals, screens, estimates, options, your own computations) comes from a tool of the user's own servers (`la.mcp`, above) or from your own code, in one of these ways:
+Anything else (fundamentals, screens, estimates, options, your own computations) comes from an MCP tool (`la.mcp`, above) or from your own code, in one of these ways:
 
 - **A public API the page reads itself**, for data that must stay live while the page is open. It works when the API answers requests from any page. Depending on the deployment, the platform serves the page at origin `null` or on a host of its own, so check both: `curl -sI -H 'Origin: null' '<url>'` and `curl -sI -H 'Origin: https://example.com' '<url>'` must each carry `Access-Control-Allow-Origin` of `*` or the origin you sent. Poll it with `la.source('<url>', callback, { every: 60000 })`, which pauses while the tab is hidden and catches up after. A scheduled file is only as fresh as its last run, and each run is a turn, so don't schedule runs every few minutes to imitate a live feed.
 

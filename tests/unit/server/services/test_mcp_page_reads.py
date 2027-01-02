@@ -6,20 +6,42 @@ from contextlib import asynccontextmanager
 from types import SimpleNamespace
 
 import pytest
+from unittest.mock import AsyncMock
 
 from harness.config.core import DATA_TOKEN_AUTH, MCPServerConfig
 from harness.core.mcp_registry import MCPServerConnector
 from src.server.services import mcp_page_reads as reads
 from src.server.services import page_builtins
+from src.server.services.egress.monid_meter import MonidMeter
 from src.server.services.egress.errors import RelayError
-from src.server.services.egress.relay_jwt import LANE_PAGE
+from src.server.services.egress.relay_jwt import LANE_PAGE, PageBudget
 from src.server.services.egress.standing import Standing
 from src.server.services.mcp_app_meta import connector_key
+from src.server.services.mcp_config import Origin
 from src.server.services.mcp_apps import AppRefused
 
 WORKSPACE = {"workspace_id": "ws-1", "computer_id": "c-1"}
 ADDRESS = "https://notes.example/mcp"
 CONNECTOR = connector_key(ADDRESS)
+
+
+class _Locks:
+    """Redis as the calls see it: each lock is given once, and none while it is down."""
+
+    def __init__(self):
+        self.up, self.held = True, set()
+
+    async def acquire_lock(self, key, token, ttl_ms):
+        if not self.up:
+            return None
+        return not (key in self.held or self.held.add(key))
+
+
+@pytest.fixture(autouse=True)
+def locks(monkeypatch):
+    held = _Locks()
+    monkeypatch.setattr(reads, "get_cache_client", lambda: held)
+    return held
 
 
 class _Policy:
@@ -43,7 +65,11 @@ def connector(monkeypatch):
     """A connector with these tools (each with the vendor's read hint) that answers ``answers`` in turn."""
     calls: list[tuple] = []
 
-    def set_up(hints=None, policy=None, answers=(), standing=None, connection=None, row=None):
+    def set_up(hints=None, policy=None, answers=(), standing=None, connection=None, row=None, origin=Origin.USER, **config):
+        async def active(user_id, workspace_id):
+            return {} if origin is None else {"notes": SimpleNamespace(origin=origin, config=_server(name="notes", **{"auth": None, **config}))}
+
+        monkeypatch.setattr(page_builtins, "active_servers", active)
         queue = list(answers)
 
         async def stands(user_id, server, tool, *, workspace_id):
@@ -63,7 +89,7 @@ def connector(monkeypatch):
             calls.append(("resync",))
 
         @asynccontextmanager
-        async def session(user_id, workspace, server, connector, *, lane, refusals):
+        async def session(user_id, workspace, server, connector, *, lane, page=None, timeout_s=None, refusals):
             async def call(tool, arguments):
                 calls.append((tool, arguments, lane))
                 answer = queue.pop(0)
@@ -147,7 +173,10 @@ async def test_a_tool_that_may_do_more_runs_only_when_allowed_by_name(connector)
 async def test_a_tool_may_be_named_as_the_agents_code_names_it(connector):
     """Its code calls ``resolve-id`` as ``resolve_id``; the vendor knows only its own name."""
     calls = connector({"resolve-id": True, "b-c": False, "b_c": True}, answers=[{"content": []}])
-    assert await _read("resolve_id")
+    # A call says the vendor's: what the other spelling means can change after the user allowed it.
+    with pytest.raises(reads.ReadFailed, match="no tool named"):
+        await _read("resolve_id")
+    assert await _read((await _judge("resolve_id")).name)
     assert calls == [("resolve-id", {"q": 1}, LANE_PAGE)]
     assert [(v.name, v.access) for v in [await _judge("b_c"), await _judge("b-c")]] == [("b_c", "read"), ("b-c", "ask")]
 
@@ -212,8 +241,8 @@ def builtin(monkeypatch):
     """The deployment's server ``prices``, on or off, with these tools."""
 
     def set_up(config, tools=(("quote", True),), result=None):
-        async def on(user_id, workspace_id, name):
-            return config
+        async def on(user_id, workspace_id):
+            return {} if config is None else {"prices": SimpleNamespace(origin=Origin.BUILTIN, config=config)}
 
         async def call(config, user_id, tool, arguments, *, max_bytes):
             calls.append((user_id, tool, arguments))
@@ -226,7 +255,7 @@ def builtin(monkeypatch):
         listed = [SimpleNamespace(name=n, read_only_hint=h) for n, h in tools]
         monkeypatch.setattr(reads, "builtin_names", lambda: {"prices"})
         monkeypatch.setattr(reads, "user_snapshots", snapshots)
-        monkeypatch.setattr(page_builtins, "builtin_for", on)
+        monkeypatch.setattr(page_builtins, "active_servers", on)
         monkeypatch.setattr(page_builtins, "listed_tools", lambda name: listed or None)
         monkeypatch.setattr(page_builtins, "call_builtin", call)
         return calls
@@ -278,3 +307,151 @@ async def test_a_relayed_server_is_never_called_around_the_relay():
     with pytest.raises(ValueError, match="calls directly"):
         async with MCPServerConnector(config).call_as({}, max_bytes=1):
             pass
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("tool", "access"), [("run_channel", "paid"), ("other", "refused")])
+async def test_a_paid_tool_is_read_only_with_the_users_leave_to_spend(builtin, monkeypatch, tool, access):
+    builtin(_server(auth="monid_account"), [(tool, False)])
+    monkeypatch.setattr(reads.page_paid, "meter_of", lambda config: MonidMeter())
+    (verdict,) = await reads.judge_tools("u", "ws-1", [("prices", tool)])
+    assert verdict.access == access
+    monkeypatch.setattr(reads.page_paid, "get_user_preferences", AsyncMock(return_value=None))
+    with pytest.raises(reads.ReadFailed) as failed:
+        await reads.read_tool(
+            "u", WORKSPACE, server="prices", tool=tool, connector=verdict.connector or "",
+            arguments={}, allowed_by_name=True, page="pg",
+        )
+    assert failed.value.code == ("scope" if access == "paid" else "refused")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("redis", "times"), [(True, 1), (False, 0)])
+async def test_a_call_with_no_grant_has_them_made_again_once_a_minute(connector, locks, redis, times):
+    locks.up = redis
+    calls = connector({"find": True}, answers=[AppRefused("no grant")] * 3)
+    for _ in range(2):
+        with pytest.raises(reads.ReadFailed, match="no grant"):
+            await _read()
+    assert calls.count(("resync",)) == times
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("origin", [None, Origin.ORG])
+async def test_a_server_off_in_the_workspace_is_not_read_on_anothers_grant(connector, origin):
+    calls = connector({"find": True}, origin=origin)
+    with pytest.raises(reads.ReadFailed, match="switched off"):
+        await _read()
+    assert not calls
+
+
+@pytest.mark.asyncio
+async def test_an_answer_one_page_bought_is_not_given_to_one_without_leave(builtin, monkeypatch):
+    config = _server(auth="monid_account")
+    builtin(config, [("run_channel", False)])
+    monkeypatch.setattr(reads.page_paid, "meter_of", lambda config: MonidMeter())
+    monkeypatch.setattr(reads.page_paid, "bounded", lambda meter, tool, arguments: dict(arguments))
+    kept = AsyncMock(return_value={"data": "rows"})
+    monkeypatch.setattr(reads.page_paid, "buy_once", kept)
+
+    async def budget_for(user_id, page, grant):
+        return PageBudget("page:a", 200) if page == "a" else None
+
+    monkeypatch.setattr(reads.page_paid, "budget_for", budget_for)
+
+    def read(page):
+        return reads.read_tool(
+            "u", WORKSPACE, server=config.name, tool="run_channel", connector=connector_key(config.url),
+            arguments={}, allowed_by_name=True, page=page, every_s=None,
+        )
+
+    assert await read("a") == {"data": "rows"}
+    with pytest.raises(reads.ReadFailed) as failed:
+        await read("b")
+    assert failed.value.code == "scope"
+    assert kept.await_count == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("config", "access", "code"),
+    [
+        ({"transport": "stdio", "command": "npx", "url": None}, "refused", "unavailable"),
+        ({"transport": "sse"}, "refused", "unavailable"),
+        # A sign-in is the relay's to spend, whatever the row says.
+        ({"transport": "sse", "oauth_connection_id": "c"}, "read", None),
+    ],
+)
+async def test_a_server_the_relay_cannot_dial_is_not_offered_to_a_page(connector, config, access, code):
+    connector({"find": True}, **config)
+    verdict = await _judge("find")
+    assert (verdict.access, verdict.code) == (access, code)
+
+
+@pytest.mark.asyncio
+async def test_each_try_at_a_paid_call_spends_within_the_leave_held_then(monkeypatch):
+    sent: list[int] = []
+    limits = iter([PageBudget("page:a", 500), PageBudget("page:a", 200)])
+
+    @asynccontextmanager
+    async def session(*args, page, **kwargs):
+        sent.append(page.limit)
+        raise AppRefused("no grant")
+        yield
+
+    async def leave():
+        if (budget := next(limits, None)) is None:
+            raise reads.ReadFailed("scope", "taken back", sent=False)
+        return budget
+
+    monkeypatch.setattr(reads, "host_session", session)
+    monkeypatch.setattr(reads, "sync_workspace_grants_now", AsyncMock())
+    for code in ("refused", "scope"):
+        with pytest.raises(reads.ReadFailed) as failed:
+            await reads._call("u", WORKSPACE, "monid", "run_channel", CONNECTOR, {}, leave)
+        assert (failed.value.code, failed.value.sent) == (code, False)
+    assert sent == [500, 200]
+
+
+def test_an_answer_of_several_blocks_is_what_the_agents_code_gets():
+    result = {"content": [{"type": "text", "text": "a"}, {"type": "text", "text": "b"}], "isError": False}
+    assert reads._data(result) == result
+
+
+@pytest.mark.asyncio
+async def test_a_refused_handshake_does_not_pass_for_a_call_never_sent(monkeypatch):
+    """A paid call that went out and was lost may have been charged."""
+
+    @asynccontextmanager
+    async def session(*args, refusals, **kwargs):
+        refusals.append(RelayError.LIMITED_RATE)
+        yield SimpleNamespace(call_tool_mcp=AsyncMock(side_effect=TimeoutError()))
+
+    monkeypatch.setattr(reads, "host_session", session)
+    with pytest.raises(reads.ReadFailed) as failed:
+        await reads._call("u", WORKSPACE, "monid", "run_channel", CONNECTOR, {})
+    assert (failed.value.code, failed.value.sent) == ("failed", True)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("said", "words"),
+    [
+        (RelayError.PAGE_LIMIT, "daily limit"),
+        (RelayError.CREDITS_EXHAUSTED, "not enough credits"),
+        (RelayError.CHARGES_PENDING, "still being charged"),
+    ],
+)
+async def test_a_refused_purchase_says_what_ran_out(monkeypatch, said, words):
+    @asynccontextmanager
+    async def session(*args, refusals, **kwargs):
+        async def call(*_):
+            refusals.append(said)
+            raise RuntimeError
+
+        yield SimpleNamespace(call_tool_mcp=call)
+
+    monkeypatch.setattr(reads, "host_session", session)
+    with pytest.raises(reads.ReadFailed, match=words) as failed:
+        await reads._call("u", WORKSPACE, "monid", "run_channel", CONNECTOR, {})
+    assert (failed.value.code, failed.value.sent) == ("limit", False)

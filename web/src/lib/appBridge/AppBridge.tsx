@@ -155,6 +155,9 @@ function Bridge({
   const queryClient = useQueryClient();
   const { theme } = useTheme();
   const { granted, grant } = useAppScopes(grantKey);
+  // For a call still waiting on its answer, which a grant taken back must stop.
+  const grantedNow = useRef(granted);
+  useLayoutEffect(() => { grantedNow.current = granted; }, [granted]);
   // What a pack the server does not run gives a page (its scopes, its methods) is not offered.
   const offered = useServerPacks();
   // An app on an origin known only at runtime sits in a frame host, which
@@ -184,7 +187,7 @@ function Bridge({
   const held = useRef(new Set<string>());
   const [takeToken] = useState(tokenBucket);
   const verdicts = useToolVerdicts(workspaceId, asked ?? NOTHING);
-  const allowed = (s: Scope) => (isToolScope(s) ? toolAllowed(s, verdicts.get(s), granted) : !ASK_FIRST.has(s) || granted.has(s));
+  const allowed = (s: Scope) => (isToolScope(s) ? toolAllowed(verdicts.get(s), granted) : !ASK_FIRST.has(s) || granted.has(s));
 
   const post = useCallback((msg: Unversioned<PageMessage>) => {
     const win = frameRef.current?.contentWindow;
@@ -295,18 +298,14 @@ function Bridge({
   /** A connector's tool: gated by the tool itself, and by the server, which says what a page may call. */
   const callTool = async (msg: Call, mine: Session) => {
     const { id } = msg;
-    const told = (scope: Scope) => mine.sent.grant.split(',').includes(scope);
     try {
       if (msg.type === 'sub') throw new BadRequest(`${msg.method} cannot be streamed.`);
       const tool = parseToolCall(msg.params);
       if (!mine.asked.includes(tool.scope)) throw new ToolCallError('scope', `Add ${tool.scope} to this page's la-scopes to read it.`);
       if (!workspaceId) throw new ToolCallError('unavailable', 'Connectors are not available here.');
       if (!takeToken()) throw new ToolCallError('rate', 'Too many requests; slow down.');
-      const before = told(tool.scope);
-      const data = await callPageTool(tool, { workspaceId, asked: mine.asked, granted, queryClient });
+      const data = await callPageTool(tool, { workspaceId, grantKey, asked: mine.asked, granted: () => grantedNow.current, queryClient });
       if (session.current !== mine) return;
-      // Taken back while the call was under way.
-      if (before && !told(tool.scope)) throw new ToolCallError('scope', `This app has no access to ${tool.scope}.`);
       post({ type: 'res', id, ok: true, data });
     } catch (e) {
       if (session.current === mine) failWith(id, e);
@@ -472,7 +471,7 @@ function Bridge({
           subject={subject}
           pending={pending}
           visible={active}
-          onAllow={() => grant(pending.flatMap((item) => item.grants))}
+          onAllow={grant}
           onDismiss={consent ? consent.onDismiss : () => setDismissedHere(true)}
         />
       )}

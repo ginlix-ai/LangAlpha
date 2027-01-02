@@ -27,6 +27,7 @@ from src.server.services.egress.relay_jwt import (
     REMINT_THRESHOLD_SECONDS,
     RelayJwtError,
     identity_claim,
+    PageBudget,
     mint_relay_jwt,
     needs_remint,
     validate_relay_jwt,
@@ -475,3 +476,9 @@ class TestNeedsRemint:
             sandbox_id=SANDBOX_ID,
         ).token
         assert needs_remint(validate_relay_jwt(SECRET, fresh).expires_at) is False
+
+
+def test_a_pages_budget_is_signed_into_its_token():
+    page = PageBudget("page:abc", 200)
+    minted = mint_relay_jwt(SECRET, user_id=USER_ID, workspace_id=WORKSPACE_ID, page=page)
+    assert validate_relay_jwt(SECRET, minted.token).page == page

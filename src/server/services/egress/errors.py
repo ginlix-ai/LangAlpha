@@ -41,6 +41,7 @@ class RelayError(StrEnum):
     CHARGES_PENDING = "charges_pending"
     COST_EXCEEDS_BALANCE = "cost_exceeds_balance"
     LIMIT_REQUIRED = "limit_required"
+    PAGE_LIMIT = "page_limit"
     CREDIT_CHECK_UNAVAILABLE = "credit_check_unavailable"
     # open_upstream
     DESTINATION_BLOCKED = "destination_blocked"

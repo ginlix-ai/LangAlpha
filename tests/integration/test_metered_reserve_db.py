@@ -23,7 +23,10 @@ PRICES = {"firecrawl": 4.0, "monid": 0.001}
 @pytest_asyncio.fixture
 async def ledger(scratch, monkeypatch):
     @asynccontextmanager
-    async def connect():
+    async def connect(conn=None):
+        if conn is not None:
+            yield conn
+            return
         async with await psycopg.AsyncConnection.connect(scratch) as conn:
             yield conn
 
@@ -39,7 +42,8 @@ async def ledger(scratch, monkeypatch):
 
 async def _reserve(vendor: str, estimate: float, *, allowed, owed_cap: float = 10**9, **kwargs):
     return await metered_vendor_calls.reserve(
-        user_id=USER, computer_id=None, workspace_id=None, call_id=None, thread_id=None,
+        user_id=USER, computer_id=None, workspace_id=None, call_id=kwargs.pop("call_id", None),
+        thread_id=None,
         vendor=vendor, tool="t", estimate=estimate, owed_cap=owed_cap,
         allowed=allowed, price=PRICES[vendor], **kwargs,
     )
@@ -309,3 +313,30 @@ async def test_an_answer_that_left_a_hold_out_still_cuts_it_to_what_is_left(ledg
             )
         ).fetchall()
     assert rows == [(monid.hold_id, 55_999.0, 55.999)]
+
+
+async def test_a_pages_calls_at_once_cannot_pass_its_daily_limit(ledger):
+    page = {"allowed": None, "call_id": "page:a", "page_limit": 100.0}
+    results = await asyncio.gather(*(_reserve("firecrawl", 15, **page) for _ in range(4)))
+    assert sorted(r.verdict for r in results) == ["ok", "page_limit", "page_limit", "page_limit"]
+    # What a vendor will hold to is asked for what is left; 60 are spent.
+    assert (await _reserve("monid", 90_000, shrink=True, **page)).units == 40_000
+    assert (await _reserve("firecrawl", 1, **page)).verdict == "page_limit"
+    # Another page's limit is its own, and a day later so is this one's.
+    assert (await _reserve("firecrawl", 15, **{**page, "call_id": "page:b"})).verdict == "ok"
+    async with ledger() as conn:
+        await conn.execute("UPDATE metered_vendor_calls SET created_at = NOW() - INTERVAL '25 hours'")
+        await conn.commit()
+    assert (await _reserve("firecrawl", 15, **page)).verdict == "ok"
+
+
+@pytest.mark.parametrize(("cost", "charged"), [(10, 40), (30, 100)])
+async def test_a_page_pays_what_a_call_cost_but_never_past_its_limit(ledger, cost, charged):
+    page = {"allowed": None, "call_id": "page:a", "page_limit": 100.0}
+    hold = await _reserve("firecrawl", 2, **page)
+    async with ledger() as conn, conn.transaction():
+        row = await metered_vendor_calls.settle(
+            conn, hold.hold_id, credits=cost, job_ref=None, price=4.0, page_limit=100.0
+        )
+    assert float(row["credits"]) == charged
+    assert await metered_vendor_calls.page_spent(USER, "page:a") == charged

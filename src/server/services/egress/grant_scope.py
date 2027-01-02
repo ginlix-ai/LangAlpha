@@ -46,6 +46,12 @@ def _header_candidate(server: Any) -> bool:
     return bool(server.transport == "http" and server.url)
 
 
+def relayable(server: Any) -> bool:
+    """Whether a user's row can earn a grant at all: with a sign-in, or as an
+    address of its own. One that cannot is called only from the computer."""
+    return bool(server.oauth_connection_id) or _header_candidate(server)
+
+
 def _probe_ok(server: Any, snapshots: ToolSnapshotIndex) -> bool:
     """Whether this row's own headers were last seen working.
 

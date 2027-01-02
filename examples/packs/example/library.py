@@ -11,13 +11,15 @@ _LIBRARY = Preset(
     url=f"https://{_HOST}/mcp",
     description="Search books and read your notes about them.",
 )
-# Each holds only reads, so a page the agent wrote may call them unattended.
+# A page the agent wrote may call what only reads unattended: all of a group
+# marked so, or a tool named in the curation's ``reads``.
 _GROUPS = (
     Group("catalog", 0, reads=True),
-    Group("notes", 1, requires=("catalog",), reads=True),
+    Group("notes", 1, requires=("catalog",)),
 )
 _POLICY = Curation(
     tools={"catalog": ("search_books",), "notes": ("read_notes",)},
+    reads=("read_notes",),
     oauth_scopes={"catalog": ("books:read",), "notes": ("notes:read",)},
     # A new tool (for example, publishing notes) needs its own consent decision.
     allow_unclassified=False,

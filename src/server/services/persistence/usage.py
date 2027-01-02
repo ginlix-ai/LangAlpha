@@ -423,6 +423,7 @@ async def persist_between_turns(
     infrastructure_credits: Optional[Decimal] = None,
     charged: bool = True,
     traced: bool = True,
+    by_page: bool = False,
 ) -> bool:
     """Write a usage row for work on a thread outside any turn, marked
     ``between_turns`` with ``verb`` so the platform's rollup leaves it out of
@@ -436,6 +437,9 @@ async def persist_between_turns(
 
     ``traced`` False marks the row's calls as sent with tracing off, so a
     reader that looks each call up in the traces leaves them out.
+
+    ``by_page`` marks what a page the agent wrote spent, which the thread's
+    own totals leave out (``get_thread_usage_breakdown``).
 
     With ``conn`` a failed write raises instead of returning False: the row
     is the charge for whatever the caller's transaction takes, so the two
@@ -451,6 +455,7 @@ async def persist_between_turns(
         usage.price_tool_usage(infrastructure_credits)
     usage._token_usage = {
         **(usage._token_usage or {}), "between_turns": verb, **({} if traced else {"untraced": True}),
+        **({"by_page": True} if by_page else {}),
     }
     written = await usage.persist_usage(
         response_id=str(uuid4()), status=status, conn=conn, is_byok=is_byok, charged=charged

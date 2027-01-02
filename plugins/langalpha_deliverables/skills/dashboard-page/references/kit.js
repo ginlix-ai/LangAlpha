@@ -18,7 +18,7 @@
   var HELLO_EVERY = 500;
   var GIVE_UP_AFTER = 10000;
   var REQUEST_TIMEOUT = 20000;
-  var TOOL_TIMEOUT = 75000; // a connector's tool can wait its turn, then take a minute
+  var TOOL_TIMEOUT = 150000; // a tool can wait its turn, and a paid one then take two minutes
 
   // [minimum, default] refresh period per method, in ms. The page caches
   // answers as well; the floor keeps a busy dashboard from hammering it.
@@ -252,7 +252,11 @@
     emit('la:grant', added);
     refreshAll('grant');
     // A read refused until the user allowed it is made now, not at its next turn.
-    if (added.length) pollers.forEach(function (p) { if (p.err && p.err.code === 'scope') p.run(); });
+    // One still waiting on its answer may be told of a refusal from before.
+    if (added.length) pollers.forEach(function (p) {
+      if (p.busy) p.allowed = true;
+      else if (p.err && p.err.code === 'scope') p.run();
+    });
   }
 
   function onLocale(m) {
@@ -333,6 +337,7 @@
     this.timer = 0;
     this.busy = false;
     this.missed = false;
+    this.allowed = false; // the user allowed something while it was busy
     this.has = false;
     this.data = null;
     this.err = null;
@@ -375,7 +380,8 @@
     this.busy = true;
     var self = this;
     var done = function (data, err) {
-      self.busy = false;
+      var again = self.allowed && !!err && err.code === 'scope';
+      self.busy = self.allowed = false;
       self.at = Date.now();
       if (!self.subs.size) return;
       self.has = true;
@@ -385,7 +391,7 @@
       // Refused as too many, it asks again once the page's allowance refills
       // (1s, 2s, 4s...), not a whole period later.
       self.backoff = err && err.code === 'rate' ? Math.min(self.backoff ? self.backoff * 2 : 1000, self.every) : 0;
-      if (self.subs.size) self.timer = setTimeout(function () { self.run(); }, self.backoff || self.every);
+      if (self.subs.size) self.timer = setTimeout(function () { self.run(); }, again ? 0 : self.backoff || self.every);
     };
     var p;
     try { p = Promise.resolve(this.fetcher()); } catch (e) { p = Promise.reject(e); }
@@ -457,6 +463,8 @@
   la.mcp = function (server, tool, args, callback, opts) {
     var params = { server: server, tool: tool, arguments: args || {} };
     if (typeof callback !== 'function') return la.get('mcp.call', params);
+    // How old paid data may get before it is bought again.
+    if (opts && Number(opts.every) > 0) params.every = Number(opts.every);
     var last = null;
     return la.watch('mcp.call', params, function (result, err) {
       if (result) last = result;

@@ -141,7 +141,7 @@ describe("a connector's tool", () => {
     };
     const answer = (m) => {
       if (m.type === 'hello') send({ type: 'welcome', scopes: [], pending: [], locale: 'en-US' });
-      if (m.type === 'req') send({ type: 'res', id: m.id, ...answers.shift() });
+      if (m.type === 'req' && answers.length) send({ type: 'res', id: m.id, ...answers.shift() });
     };
     return { w, sent, send };
   }
@@ -153,6 +153,11 @@ describe("a connector's tool", () => {
     expect(sent.find((m) => m.type === 'req')).toMatchObject({ method: 'mcp.call', params: { server: 'Draw', tool: 'listBoards', arguments: { n: 1 } } });
   });
 
+  it('says how often it asks, which is how old paid data may get', async () => {
+    const { sent } = reader("la.mcp('Draw', 'listBoards', {}, function () {}, { every: 7200000 });", [{ ok: true, data: { data: 1, asOf: 'x' } }]);
+    await vi.waitFor(() => expect(sent.find((m) => m.type === 'req')).toMatchObject({ params: { every: 7200000 } }));
+  });
+
   it('is read at once when the user allows it, and keeps its last answer through a failure', async () => {
     const { w, send } = reader(
       "window.seen = []; la.mcp('Draw', 'listBoards', {}, function (r, e) { seen.push([r && r.data, e && e.code]); });",
@@ -161,5 +166,22 @@ describe("a connector's tool", () => {
     await vi.waitFor(() => expect(w.seen).toEqual([[null, 'scope']]));
     send({ type: 'grant', scopes: ['mcp:Draw/listBoards'] });
     await vi.waitFor(() => expect(w.seen[1]).toEqual([1, null]));
+    send({ type: 'locale', locale: 'en-US' }); // every read is made again
+    await vi.waitFor(() => expect(w.seen[2]).toEqual([1, 'reauth']));
+  });
+
+  it('is read at once when the user allows it before the refusal arrives', async () => {
+    const answers = [];
+    const { w, sent, send } = reader(
+      "window.seen = []; la.mcp('Draw', 'listBoards', {}, function (r, e) { seen.push([r && r.data, e && e.code]); }, { every: 3600000 });",
+      answers,
+    );
+    const asked = () => sent.filter((m) => m.type === 'req');
+    await vi.waitFor(() => expect(asked()).toHaveLength(1));
+    send({ type: 'grant', scopes: ['mcp:Draw/listBoards'] });
+    answers.push({ ok: true, data: { data: 1, asOf: 'x' } });
+    send({ type: 'res', id: asked()[0].id, ok: false, error: { code: 'scope', message: 'no' } });
+    await vi.waitFor(() => expect(w.seen.at(-1)).toEqual([1, null]));
+    expect(asked()).toHaveLength(2);
   });
 });

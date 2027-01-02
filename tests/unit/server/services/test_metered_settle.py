@@ -19,6 +19,7 @@ import pytest
 from src.server.services import metered_charges
 from src.server.services.egress.firecrawl_meter import FirecrawlMeter
 from src.server.services.egress.jsonrpc import CanonicalRequest
+from src.server.services.egress.relay_jwt import PageBudget
 from src.server.services.egress.metering import MeteredCall
 from src.server.services.egress.paid_balance import Balance
 
@@ -32,8 +33,9 @@ def _reply(payload: dict) -> bytes:
     ).encode()
 
 
-def _call(tool: str, arguments: dict) -> MeteredCall:
+def _call(tool: str, arguments: dict, page: PageBudget | None = None, estimate: float = 0.0) -> MeteredCall:
     prepared = MagicMock()
+    prepared.claims.page = page
     prepared.grant = {"user_id": USER, "server_name": "firecrawl"}
     prepared.canonical = CanonicalRequest(
         body=b"", method="tools/call", tool_name=tool, is_notification=False, arguments=arguments
@@ -45,9 +47,23 @@ def _call(tool: str, arguments: dict) -> MeteredCall:
         call_id="abcdef0123456789",
         thread_id=None,
         catalog={},
-        estimate=0.0,
+        estimate=estimate,
         price=4.0,
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("page", "limit"), [(PageBudget("page:a", 200), 200), (None, None)])
+async def test_a_call_over_its_quote_is_settled_in_full_under_the_pages_limit(page, limit):
+    call = _call("firecrawl_search", {"query": "q", "limit": 5}, page, estimate=2.0)
+    call.call_id = None
+    call.dispatch.status = 200
+    call.observe(_reply({"success": True, "data": {"web": []}, "creditsUsed": 4}))
+    settle = AsyncMock()
+    with patch("src.server.services.egress.metering.settle_call", new=settle):
+        await call.finish(200, complete=True)
+
+    settle.assert_awaited_once_with(USER, 7, credits=4.0, job_ref=None, price=4.0, page_limit=limit)
 
 
 @pytest.mark.asyncio
@@ -64,7 +80,7 @@ async def test_a_crawl_kept_at_its_estimate_is_held_under_its_job():
     ):
         await call.finish(200, complete=True)
 
-    settle.assert_awaited_once_with(USER, 7, credits=None, job_ref="crawl:job-1", price=4.0)
+    settle.assert_awaited_once_with(USER, 7, credits=None, job_ref="crawl:job-1", price=4.0, page_limit=None)
     # Named on the hold before the settle, so a hold swept instead is netted.
     mark.assert_awaited_once_with(7, "crawl:job-1", None)
 

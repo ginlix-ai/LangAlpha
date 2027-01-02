@@ -216,6 +216,8 @@ WITH thread_rows AS MATERIALIZED (
         u.created_at
     FROM conversation_usages u
     WHERE u.conversation_thread_id = ANY(%(thread_ids)s::uuid[])
+      -- A page's paid calls are charged to a thread only because a row needs one.
+      AND u.token_usage->>'by_page' IS DISTINCT FROM 'true'
 ),
 recorded_calls AS (
     SELECT

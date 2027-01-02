@@ -2630,7 +2630,7 @@ class TestPaidCallDispatch:
         async def _release(hold_id):
             ledger["released"].append(hold_id)
 
-        async def _settle(user_id, hold_id, *, credits, job_ref, price):
+        async def _settle(user_id, hold_id, *, credits, job_ref, price, page_limit=None):
             ledger["settled"].append((hold_id, credits))
 
         async def _spendable(user_id):

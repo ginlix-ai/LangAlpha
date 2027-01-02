@@ -402,6 +402,7 @@ def _monid_prepared(channel: str = "c"):
     prepared.platform.account.meter = MonidMeter()
     prepared.credential.headers = {}
     prepared.claims = MagicMock(computer_id=None, workspace_id=None)
+    prepared.claims.page = None
     return prepared
 
 
@@ -686,7 +687,7 @@ async def test_a_report_over_the_hold_is_billed_at_the_hold(hold, reported):
     ):
         await call.finish(200, complete=True)
 
-    settle.assert_awaited_once_with(USER, 1, credits=hold, job_ref=None, price=0.001)
+    settle.assert_awaited_once_with(USER, 1, credits=hold, job_ref=None, price=0.001, page_limit=None)
 
 
 # ---------------------------------------------------------------------------

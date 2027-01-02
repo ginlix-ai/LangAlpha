@@ -10,35 +10,26 @@ there, and one behind the relay is the relay's to call.
 
 from __future__ import annotations
 
-import asyncio
+import anyio
 from typing import Any
 
 from harness.config.core import DATA_TOKEN_AUTH, MCPServerConfig
 from harness.core.mcp_registry import MCPServerConnector, MCPToolInfo, get_global_registry
 from src.server.services.egress.limits import acquire_slot
 from src.server.services.egress.relay_jwt import LANE_PAGE
-from src.server.services.mcp_config import Origin, State, builtin_names, resolve_mcp_config
+from src.server.services.mcp_config import ResolvedServer, State, resolve_mcp_config
 
 #: The longest one call may take, and wait for its turn.
 CALL_TIMEOUT_S = 60.0
 SLOT_WAIT_S = 10.0
 
 
-async def builtin_for(user_id: str, workspace_id: str, name: str) -> MCPServerConfig | None:
-    """The built-in ``name`` stands for, while it is on for the workspace."""
+async def active_servers(user_id: str, workspace_id: str) -> dict[str, ResolvedServer]:
+    """The servers on for the workspace, by name."""
     from src.server import runtime
 
-    if name not in builtin_names(enabled_only=True):
-        return None
     resolved = await resolve_mcp_config(runtime.agent_config, user_id, workspace_id)
-    return next(
-        (
-            e.config
-            for e in resolved.entries
-            if e.name == name and e.origin is Origin.BUILTIN and e.state is State.ACTIVE
-        ),
-        None,
-    )
+    return {e.name: e for e in resolved.entries if e.state is State.ACTIVE}
 
 
 def callable_here(config: MCPServerConfig) -> bool:
@@ -61,7 +52,9 @@ async def call_builtin(
     the user's calls with the agent's."""
     caller = {"X-User-Id": user_id} if config.auth == DATA_TOKEN_AUTH else {}
     async with acquire_slot(f"builtin:{user_id}", budget_s=SLOT_WAIT_S, lane=LANE_PAGE):
-        async with asyncio.timeout(CALL_TIMEOUT_S):
+        # anyio's, since a session closing in its cancelled scope gives up on a
+        # server that answers nothing, and would otherwise keep the slot.
+        with anyio.fail_after(CALL_TIMEOUT_S):
             async with MCPServerConnector(config, quiet=True).call_as(
                 caller, max_bytes=max_bytes
             ) as client:

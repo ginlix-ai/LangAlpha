@@ -87,6 +87,18 @@ _LANES = frozenset({LANE_PAGE})
 
 
 @dataclass(frozen=True)
+class PageBudget:
+    """The page a paid call is for and the most the user lets it spend in a
+    day. Signed into the token, so nothing that only presents one can name
+    another page or raise the limit."""
+
+    #: What the page's calls carry in the ledger (``page_paid.page_tag``).
+    tag: str
+    #: In our credits, over the last 24 hours.
+    limit: int
+
+
+@dataclass(frozen=True)
 class RelayClaims:
     user_id: str
     workspace_id: str
@@ -96,6 +108,7 @@ class RelayClaims:
     caller: str = CALLER_SANDBOX
     computer_id: str | None = None
     lane: str | None = None
+    page: PageBudget | None = None
 
     @property
     def identity(self) -> str | None:
@@ -137,6 +150,7 @@ def mint_relay_jwt(
     ttl_seconds: int = DEFAULT_TTL_SECONDS,
     caller: str = CALLER_SANDBOX,
     lane: str | None = None,
+    page: PageBudget | None = None,
 ) -> MintedJwt:
     """Raises ``RelaySecretError`` when the secret is too short to sign with."""
     if caller not in _CALLERS:
@@ -159,6 +173,8 @@ def mint_relay_jwt(
     }
     if lane is not None:
         payload["lane"] = lane
+    if page is not None:
+        payload["page"] = {"tag": page.tag, "limit": page.limit}
     for name, value in (("sandbox_id", sandbox_id), ("computer_id", computer_id)):
         claim = identity_claim(value)
         if claim is not None:
@@ -219,6 +235,11 @@ def validate_relay_jwt(secret: str, token: str) -> RelayClaims:
     lane = payload.get("lane")
     if lane is not None and lane not in _LANES:
         raise RelayJwtError("invalid relay token")
+    page = payload.get("page")
+    if page is not None and not (
+        isinstance(page, dict) and isinstance(page.get("tag"), str) and isinstance(page.get("limit"), int)
+    ):
+        raise RelayJwtError("invalid relay token")
     return RelayClaims(
         user_id=payload["sub"],
         workspace_id=payload["workspace_id"],
@@ -228,6 +249,7 @@ def validate_relay_jwt(secret: str, token: str) -> RelayClaims:
         caller=caller,
         computer_id=identities["computer_id"],
         lane=lane,
+        page=PageBudget(page["tag"], page["limit"]) if page is not None else None,
     )
 
 

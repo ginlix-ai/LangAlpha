@@ -37,12 +37,15 @@ _READ_MARGIN_S = 1.0
 # exact binary form, so a call that fits the balance exactly would otherwise
 # be refused by a rounding error.
 _CREDITS_SLACK = 1e-9
+# A page may spend its daily limit to the last credit, where ``_fit`` leaves
+# some of a balance over.
+_TO_THE_LAST = 1e-6
 
 # A row as charged: what it cost, and the thread it lands on with that
 # thread's workspace, NULL when the thread is unknown or gone.
 _CHARGED = """
     RETURNING m.id, m.vendor, m.tool, m.vendor_credits::float AS vendor_credits,
-              m.credits,
+              m.credits, m.call_id,
               m.thread_id::text AS thread_id,
               (SELECT t.workspace_id::text FROM conversation_threads t
                WHERE t.conversation_thread_id = m.thread_id) AS thread_workspace_id
@@ -159,6 +162,21 @@ def _fit(
     return "ok", estimate
 
 
+async def page_spent(user_id: str, tag: str, *, conn: AsyncConnection | None = None) -> float:
+    """What a page's paid calls cost over the last 24 hours, in our credits,
+    the ones still held counted at their hold."""
+    async with get_db_connection(conn) as owned, owned.cursor(row_factory=dict_row) as cur:
+        await cur.execute(
+            """
+            SELECT COALESCE(SUM(credits), 0)::float8 AS spent FROM metered_vendor_calls
+            WHERE call_id = %s AND user_id = %s AND created_at > NOW() - INTERVAL '24 hours'
+            """,
+            (tag, user_id),
+        )
+        row = await cur.fetchone()
+        return float(row["spent"]) if row else 0.0
+
+
 async def reserve(
     *,
     user_id: str,
@@ -177,6 +195,7 @@ async def reserve(
     balance_read_at: float | None = None,
     legacy_prices: Mapping[str, float] | None = None,
     on_hold: Callable[[int], None] | None = None,
+    page_limit: float | None = None,
 ) -> Reservation:
     """Admit one paid call against what the user owes but has not been
     charged, and hold its price while it runs.
@@ -187,7 +206,10 @@ async def reserve(
     ``allowed``, or a call that may shrink has room for no whole unit that
     leaves credits over) or ``exceeds`` (this call would use up ``allowed``
     or take it past, see ``_fit``, or with no ``allowed`` it alone is over
-    ``owed_cap``).
+    ``owed_cap``), or ``page_limit`` (``call_id`` is a page's tag, and this
+    call would pass the ``page_limit`` credits the user lets it spend in a
+    day; checked here, under the lock, so two calls at once cannot both take
+    what is left).
 
     The balance is the user's, whatever vendor spends it: ``allowed`` is in
     our credits, None for no limit, and every vendor's uncharged calls count
@@ -231,8 +253,6 @@ async def reserve(
         raise ValueError(f"a hold needs a finite rate above 0, not {rate!r}")
     if not (math.isfinite(price) and price > 0):
         raise ValueError(f"a hold needs a finite price above 0 for {vendor!r}, not {price!r}")
-    units = math.ceil(estimate)
-    held = estimate
     left: float | None = None
     async with get_db_connection() as conn, conn.transaction():
         async with conn.cursor(row_factory=dict_row) as cur:
@@ -240,6 +260,17 @@ async def reserve(
                 "SELECT pg_advisory_xact_lock(%s)",
                 (advisory_key("metered_vendor_owed", user_id),),
             )
+            if page_limit is not None and call_id is not None:
+                verdict, estimate = _fit(
+                    estimate,
+                    allowed=page_limit + _TO_THE_LAST,
+                    spent=await page_spent(user_id, call_id, conn=conn),
+                    unit_price=price * rate,
+                    shrink=shrink,
+                )
+                if verdict != "ok":
+                    return Reservation("page_limit")
+            units, held = math.ceil(estimate), estimate
             # The cap: this vendor's calls not yet charged, in its units.
             # Against the balance, in credits: what every vendor's calls owe,
             # and what was charged after the balance was read.
@@ -400,6 +431,7 @@ async def settle(
     credits: float | None,
     job_ref: str | None,
     price: float | None,
+    page_limit: float | None = None,
 ) -> dict[str, Any] | None:
     """Settle a hold on the caller's connection: at ``credits`` when the reply
     said what the call cost, else at its estimate. A row whose thread exists
@@ -418,11 +450,17 @@ async def settle(
     over what the job's earlier rows recorded is kept. The advisory lock
     serializes two polls of one job landing on different workers, which
     would otherwise both read the old total and bill the same growth twice.
+
+    ``page_limit`` is the daily limit a page's call was admitted under. A call
+    that cost more than its hold is charged in full up to that limit and no
+    further, so the limit holds and a page cannot run dear calls at a cheap
+    one's price.
     """
     async with conn.cursor(row_factory=dict_row) as cur:
         await cur.execute(
             """
-            SELECT user_id, vendor, vendor_credits::float AS estimate
+            SELECT user_id, vendor, call_id, vendor_credits::float AS estimate,
+                   credits::float AS credits, rate::float AS rate
             FROM metered_vendor_calls WHERE id = %s AND status = 'held'
             FOR UPDATE
             """,
@@ -448,6 +486,21 @@ async def settle(
             )
             seen = await cur.fetchone()
             cost -= seen["seen"] if seen else 0.0
+        if page_limit is not None and price and cost > hold["estimate"]:
+            # After the row lock, where ``reserve`` takes this first: it only
+            # inserts, so neither can wait on the other's row.
+            await cur.execute(
+                "SELECT pg_advisory_xact_lock(%s)",
+                (advisory_key("metered_vendor_owed", hold["user_id"]),),
+            )
+            others = await page_spent(hold["user_id"], hold["call_id"], conn=conn) - hold["credits"]
+            room = math.floor((page_limit + _TO_THE_LAST - others) / (price * hold["rate"]))
+            billed = max(hold["estimate"], min(cost, room))
+            logger.warning(
+                "[metered] a page's %s call held at %s cost %s; charged %s",
+                hold["vendor"], hold["estimate"], cost, billed,
+            )
+            cost = billed
         if cost <= 0:
             await cur.execute("DELETE FROM metered_vendor_calls WHERE id = %s", (hold_id,))
             return None
