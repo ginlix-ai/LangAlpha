@@ -13,8 +13,8 @@ replaces:
   * ``relay.fetch_grant_for_relay`` — the authorization read
   * ``relay.pin_public_url`` — the SSRF guard (real one in ``TestSsrfPosture``)
   * ``relay.get_relay_client`` — the shared upstream client (httpx.MockTransport)
-  * ``relay.{current_access_token,mark_connection_needs_reauth}``: the 401
-    re-read and the needs_reauth report (the relay never writes connection
+  * ``relay.{renew_rejected_token,mark_connection_needs_reauth}``: the 401
+    answer and the needs_reauth report (the relay never writes connection
     status)
   * ``credentials.ensure_fresh_access_token``: the vendor credential, which
     the relay resolves per grant kind rather than minting itself
@@ -36,6 +36,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import httpx
+import httpx2
 import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
@@ -44,11 +45,12 @@ from starlette.requests import Request
 
 from src.server.database.mcp_oauth import ConnectionStatus
 from src.server.services import connector_families
+from src.server.services.egress import direct_tools
 from src.server.services.egress.jsonrpc import MAX_BODY_BYTES
 from src.server.services.egress.limits import RelayLimited, SharedKeyLimits
 from src.server.services.egress.relay import close_relay_client, get_relay_client
 from src.server.services.egress.relay_jwt import mint_relay_jwt
-from src.server.services.mcp_oauth.lifecycle import AccessToken
+from src.server.services.mcp_oauth.lifecycle import AccessToken, TokenUnavailable
 from src.utils.egress_guard import PinnedTarget
 from src.utils.egress_guard import pin_public_url as real_pin_public_url
 from tests.conftest import create_test_app
@@ -296,8 +298,10 @@ class RelayEnv:
             connection_id=CONNECTION_ID, user_id=USER_ID, server_name=OAUTH_SERVER
         )
         self.oauth_row: dict | None = _oauth_row()
-        # What a re-read after a vendor 401 finds stored right now.
-        self.connection: AccessToken | None = None
+        # What each vendor 401 is answered with in turn (a newer token, None for
+        # "it is the call", or an error), then a lost sign-in.
+        self.renewed: list[AccessToken | Exception | None] = []
+        self.renewals: list[int] = []
         # (connection_id, generation) the relay reported as vendor-rejected.
         self.reauth_reports: list[tuple[str, int]] = []
         # (user_id, server_name, reason, throttle) the relay asked to re-probe.
@@ -342,8 +346,12 @@ async def env():
     async def _oauth_catalog_server(user_id: str, name: str, **kwargs):
         return e.oauth_row
 
-    async def _current_token(connection_id: str):
-        return e.connection
+    async def _renew(connection_id: str, rejected: AccessToken):
+        e.renewals.append(rejected.generation)
+        answer = e.renewed.pop(0) if e.renewed else TokenUnavailable("needs_reauth")
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
 
     async def _mark_needs_reauth(connection_id: str, *, seen_token_generation: int):
         e.reauth_reports.append((connection_id, seen_token_generation))
@@ -371,7 +379,7 @@ async def env():
                 _oauth_catalog_server,
             )
         )
-        p(patch("src.server.services.egress.relay.current_access_token", _current_token))
+        p(patch("src.server.services.egress.relay.renew_rejected_token", _renew))
         p(
             patch(
                 "src.server.services.egress.relay.mark_connection_needs_reauth",
@@ -864,8 +872,6 @@ class TestGrantAuthorization:
 
     @pytest.mark.asyncio
     async def test_refresh_in_progress_is_a_503_not_a_reauth_prompt(self, env, client):
-        from src.server.services.mcp_oauth.lifecycle import TokenUnavailable
-
         env.token_error = TokenUnavailable("refresh_in_progress")
 
         resp = await _post(client, token=_jwt())
@@ -876,8 +882,6 @@ class TestGrantAuthorization:
 
     @pytest.mark.asyncio
     async def test_unavailable_token_falls_through_to_needs_reauth(self, env, client):
-        from src.server.services.mcp_oauth.lifecycle import TokenUnavailable
-
         env.token_error = TokenUnavailable("revoked")
 
         resp = await _post(client, token=_jwt())
@@ -1421,23 +1425,91 @@ class TestInboundHeaders:
 # ===========================================================================
 
 
+def _newer(generation: int = 2, server_url: str = DESTINATION) -> AccessToken:
+    return AccessToken(f"{ROTATED_TOKEN}-{generation}", "Bearer", generation, server_url)
+
+
 class TestVendor401Disambiguation:
     @pytest.mark.asyncio
-    async def test_rotated_bundle_triggers_exactly_one_retry_with_the_fresh_token(
-        self, env, client
-    ):
-        env.set_vendor(_vendor_json(status=401), _vendor_json(status=200))
-        env.connection = AccessToken(
-            access_token=ROTATED_TOKEN, token_type="Bearer", generation=2, server_url=DESTINATION
-        )
+    @pytest.mark.parametrize("coding", [None, "br"])
+    async def test_a_newer_token_is_tried_once_and_nobody_is_signed_out(self, env, client, coding):
+        refusal = _vendor_json(status=401) if coding is None else _vendor_coded(401, coding)
+        env.set_vendor(refusal, _vendor_json(status=200))
+        env.renewed = [_newer()]
 
         resp = await _post(client, token=_jwt())
 
         assert resp.status_code == 200
-        assert env.vendor.sends == 2
-        assert env.vendor.requests[0].headers["authorization"] == f"Bearer {ACCESS_TOKEN}"
-        assert env.vendor.requests[1].headers["authorization"] == f"Bearer {ROTATED_TOKEN}"
-        # A live rotation is not a reauth event.
+        assert [r.headers["authorization"] for r in env.vendor.requests] == [
+            f"Bearer {ACCESS_TOKEN}", f"Bearer {ROTATED_TOKEN}-2",
+        ]
+        assert env.reauth_reports == []
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("renewed", "sends"),
+        [
+            # Refreshed moments ago already, so not even one more is asked for.
+            ([None], 1),
+            ([_newer(2), None], 2),
+            # Rotated under us, then refreshed for this call, and still refused.
+            ([_newer(2), _newer(3)], 3),
+        ],
+    )
+    async def test_a_call_refused_under_a_new_token_signs_nobody_out(self, env, client, renewed, sends):
+        """moomoo answers an account id that is not the user's just as it
+        answers a dead token."""
+        env.set_vendor(_vendor_json(status=401))
+        env.renewed = list(renewed)
+
+        resp = await _post(client, token=_jwt())
+
+        assert (resp.status_code, _error(resp)) == (403, "call_refused")
+        assert env.vendor.sends == sends
+        assert env.reauth_reports == []
+
+    @pytest.mark.asyncio
+    async def test_the_agents_direct_client_reads_why(self, env, client, monkeypatch):
+        """Through the real MCP client, which reads no header of ours and takes
+        an error's words only from a JSON-RPC body: without one it said only
+        "Server returned an error response"."""
+        env.set_vendor(_vendor_json(status=401))
+        env.renewed = [None]
+        answers: list[httpx.Response] = []
+
+        async def _relay(request):
+            message = json.loads(request.content or b"{}")
+            if message.get("method") == "tools/call":
+                answers.append(await _post(client, token=_jwt(caller="host"), body=request.content))
+                said = answers[-1]
+                return httpx2.Response(said.status_code, headers=dict(said.headers), content=said.content)
+            if message.get("method") != "initialize":
+                return httpx2.Response(202)
+            return httpx2.Response(200, json={"jsonrpc": "2.0", "id": message["id"], "result": {
+                "protocolVersion": "2025-06-18", "capabilities": {"tools": {}},
+                "serverInfo": {"name": "vendor", "version": "1"},
+            }})
+
+        monkeypatch.setattr(
+            direct_tools, "relay_http_client",
+            lambda **_: httpx2.AsyncClient(transport=httpx2.MockTransport(_relay)),
+        )
+
+        async with direct_tools.relay_mcp_client(GRANT_ID, token="t") as direct:
+            with pytest.raises(Exception, match="check its arguments, an account id first") as told:
+                await direct.call_tool("list_positions", {})
+
+        assert str(told.value).endswith("[call_refused]")
+        assert [(a.status_code, _error(a)) for a in answers] == [(403, "call_refused")]
+
+    @pytest.mark.asyncio
+    async def test_a_sign_in_still_being_settled_is_asked_again_later(self, env, client):
+        env.set_vendor(_vendor_json(status=401))
+        env.renewed = [TokenUnavailable("refresh_in_progress")]
+
+        resp = await _post(client, token=_jwt())
+
+        assert (resp.status_code, _error(resp)) == (503, "refresh_in_progress")
         assert env.reauth_reports == []
 
     @pytest.mark.asyncio
@@ -1447,100 +1519,38 @@ class TestVendor401Disambiguation:
         """The user signed in at a new address while this call was out. That
         token is newer and still not this vendor's to see."""
         env.set_vendor(_vendor_json(status=401))
-        env.connection = AccessToken(
-            access_token=ROTATED_TOKEN, token_type="Bearer", generation=2,
-            server_url="https://elsewhere.example.test/mcp",
-        )
+        env.renewed = [_newer(server_url="https://elsewhere.example.test/mcp")]
 
         resp = await _post(client, token=_jwt())
 
         assert (resp.status_code, _error(resp)) == (401, "needs_reauth")
         assert env.vendor.sends == 1
-        assert env.vendor.requests[0].headers["authorization"] == f"Bearer {ACCESS_TOKEN}"
         # The one the vendor turned down: naming the newer would sign the user
         # out of the address they just signed in at.
         assert env.reauth_reports == [(CONNECTION_ID, 1)]
 
     @pytest.mark.asyncio
-    async def test_retry_that_also_401s_stops_and_reports_needs_reauth(self, env, client):
-        env.set_vendor(_vendor_json(status=401))
-        env.connection = AccessToken(
-            access_token=ROTATED_TOKEN, token_type="Bearer", generation=2, server_url=DESTINATION
-        )
-
-        resp = await _post(client, token=_jwt())
-
-        assert resp.status_code == 401
-        assert _error(resp) == "needs_reauth"
-        assert env.vendor.sends == 2  # one retry, then stop — never a loop
-        # Generation 2 is the one the vendor turned down — reporting the stale
-        # generation 1 would let the CAS silently swallow the flip.
-        assert env.reauth_reports == [(CONNECTION_ID, 2)]
-
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize("coding", ["br", "zstd"])
-    async def test_a_401_in_a_coding_the_relay_does_not_read_is_still_needs_reauth(
-        self, env, client, coding
+    @pytest.mark.parametrize(
+        ("renewed", "sends", "reported"),
+        [
+            ([TokenUnavailable("needs_reauth")], 1, 1),
+            ([TokenUnavailable("unknown_connection")], 1, 1),
+            # Generation 2 is the one the vendor turned down: reporting 1 would
+            # let the CAS silently swallow the flip.
+            ([_newer(2), TokenUnavailable("needs_reauth")], 2, 2),
+        ],
+    )
+    async def test_a_lost_sign_in_is_reported_against_the_token_refused(
+        self, env, client, renewed, sends, reported
     ):
-        env.set_vendor(_vendor_coded(401, coding))
-        env.connection = AccessToken(
-            access_token=ACCESS_TOKEN, token_type="Bearer", generation=1, server_url=DESTINATION
-        )
+        env.set_vendor(_vendor_json(status=401))
+        env.renewed = list(renewed)
 
         resp = await _post(client, token=_jwt())
 
         assert (resp.status_code, _error(resp)) == (401, "needs_reauth")
-        assert env.reauth_reports == [(CONNECTION_ID, 1)]
-
-    @pytest.mark.asyncio
-    async def test_a_401_in_a_coding_the_relay_does_not_read_still_retries_a_rotated_token(
-        self, env, client
-    ):
-        env.set_vendor(_vendor_coded(401, "br"), _vendor_json(status=200))
-        env.connection = AccessToken(
-            access_token=ROTATED_TOKEN, token_type="Bearer", generation=2, server_url=DESTINATION
-        )
-
-        resp = await _post(client, token=_jwt())
-
-        assert resp.status_code == 200
-        assert env.vendor.sends == 2
-        assert env.reauth_reports == []
-
-    @pytest.mark.asyncio
-    async def test_401_with_no_newer_bundle_is_needs_reauth_without_a_retry(
-        self, env, client
-    ):
-        env.set_vendor(_vendor_json(status=401))
-        env.connection = AccessToken(
-            access_token=ACCESS_TOKEN, token_type="Bearer", generation=1, server_url=DESTINATION
-        )  # unchanged since our read
-
-        resp = await _post(client, token=_jwt())
-
-        assert resp.status_code == 401
-        assert _error(resp) == "needs_reauth"
-        assert env.vendor.sends == 1
-        assert env.reauth_reports == [(CONNECTION_ID, 1)]
-
-    @pytest.mark.asyncio
-    async def test_a_vanished_connection_is_still_reported_against_our_bundle(
-        self, env, client
-    ):
-        """The re-read finding nothing must not skip the report.
-
-        Whether that report lands is the lifecycle's CAS to decide; the relay's
-        job is only to name the generation the vendor rejected.
-        """
-        env.set_vendor(_vendor_json(status=401))
-        env.connection = None
-
-        resp = await _post(client, token=_jwt())
-
-        assert resp.status_code == 401
-        assert _error(resp) == "needs_reauth"
-        assert env.vendor.sends == 1
-        assert env.reauth_reports == [(CONNECTION_ID, 1)]
+        assert env.vendor.sends == sends
+        assert env.reauth_reports == [(CONNECTION_ID, reported)]
 
     @pytest.mark.asyncio
     async def test_vendor_403_is_not_a_reauth_signal(self, env, client):
@@ -1628,9 +1638,7 @@ class TestVendorRedirects:
             _vendor_json(status=401),
             _vendor_json(status=308, headers={"location": f"https://{VENDOR_HOST}/v2"}),
         )
-        env.connection = AccessToken(
-            access_token=ROTATED_TOKEN, token_type="Bearer", generation=2, server_url=DESTINATION
-        )
+        env.renewed = [_newer()]
 
         resp = await _post(client, token=_jwt())
 
@@ -1919,10 +1927,6 @@ class TestLimits:
         # concurrency ceiling until the 120s Redis TTL expired.
         record = {"entered": 0, "exited": 0}
         env.set_vendor(_vendor_json(status=401))
-        # Unchanged generation → no retry, straight to reject.
-        env.connection = AccessToken(
-            access_token=ACCESS_TOKEN, token_type="Bearer", generation=1, server_url=DESTINATION
-        )
 
         with patch("src.server.app.egress_relay.acquire_slot", _slot_spy(record)):
             resp = await _post(client, token=_jwt())
@@ -2971,6 +2975,50 @@ def frame():
         yield frame
 
 
+class TestGovernedCallRefused:
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("renewed", "answer"),
+        [
+            # Refreshed for it, or from a sign-in to another account meanwhile.
+            (_newer(), (403, "call_refused")),
+            (None, (403, "call_refused")),
+            (TokenUnavailable("refresh_in_progress"), (503, "refresh_in_progress")),
+            (TokenUnavailable("needs_reauth"), (401, "needs_reauth")),
+        ],
+    )
+    async def test_an_order_is_sent_once_whatever_the_token_turns_out_to_be(
+        self, env, client, frame, renewed, answer
+    ):
+        env.set_vendor(_vendor_json(status=401), _vendor_json(status=200))
+        env.renewed = [renewed]
+
+        resp = await _post(client, token=_jwt())
+
+        assert (resp.status_code, _error(resp)) == answer
+        assert env.vendor.sends == 1
+        assert env.renewals == [1]
+        assert frame.calls == ["claim", "audit"]
+
+    @pytest.mark.asyncio
+    async def test_its_audit_waits_on_nothing(self, env, client, frame):
+        """Closing the refused reply can outlast the clock; the line is the only
+        record that the order reached the vendor."""
+        env.set_vendor(_vendor_json(status=401))
+        close = httpx.Response.aclose
+
+        async def _out_of_time(self):
+            if self.status_code == 401:
+                raise TimeoutError
+            await close(self)
+
+        with patch.object(httpx.Response, "aclose", _out_of_time):
+            resp = await _post(client, token=_jwt())
+
+        assert _error(resp) == "wall_clock"
+        assert frame.calls == ["claim", "audit"]
+
+
 class TestGovernedInputRound:
     """A vendor that confirms its own orders answers the first frame with a
     question and runs the order only on the same call sent again with the
@@ -3226,6 +3274,20 @@ class TestSessionEraQuestion:
         assert json.loads(env.vendor.last.content) == json.loads(answer)
         # The call it answers holds a slot already and waits on this frame.
         assert record == {"entered": 0, "exited": 0}
+
+    @pytest.mark.asyncio
+    async def test_the_clients_answer_is_sent_once(self, env, client):
+        """It can be the yes that lets an order run."""
+        answer = json.dumps(
+            {"jsonrpc": "2.0", "id": 0, "result": {"action": "accept", "content": {"confirm": True}}}
+        ).encode()
+        env.set_vendor(_vendor_json(status=401), lambda: httpx.Response(202))
+        env.renewed = [_newer()]
+
+        resp = await _post(client, token=_jwt(caller="host"), body=answer)
+
+        assert (resp.status_code, _error(resp)) == (403, "call_refused")
+        assert env.vendor.sends == 1
 
     @pytest.mark.asyncio
     async def test_the_sandbox_answers_nothing(self, env, client):

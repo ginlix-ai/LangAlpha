@@ -51,8 +51,8 @@ class OrderFrame:
         The token check reads the row; this writes it. A second copy of the
         same signed frame, a duplicate on the wire or a retry inside the
         token's lifetime, finds the claim taken and is refused here rather
-        than executed twice. The relay's 401 retry re-sends under the claim
-        already taken: a vendor that refused the bearer did not run the order.
+        than executed twice. The relay sends an order again for nothing, a
+        vendor's 401 included.
         """
         if await claim_dispatch(self.attempt_id) is None:
             logger.warning(

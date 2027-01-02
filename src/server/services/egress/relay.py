@@ -69,8 +69,9 @@ from src.server.services.egress.relay_jwt import (
 from src.server.services.mcp_oauth import SERVABLE
 from src.server.services.mcp_oauth.discovery import schedule_catalog_discovery
 from src.server.services.mcp_oauth.lifecycle import (
-    current_access_token,
+    TokenUnavailable,
     mark_connection_needs_reauth,
+    renew_rejected_token,
 )
 from src.utils.egress_guard import (
     EgressBlockedError,
@@ -746,18 +747,23 @@ def _schedule_credential_recheck(grant: Mapping[str, Any]) -> None:
     )
 
 
+#: Newer tokens one call is sent again with: one that rotated since it was
+#: read, then one refreshed for it.
+_TOKEN_RETRIES = 2
+
+
 async def open_upstream(
     prepared: PreparedRelay,
     incoming_headers: dict[str, str],
     dispatch: Dispatch | None = None,
     admitted: Mapping[str, str] | None = None,
 ) -> httpx.Response:
-    """Send the canonical body to the pinned destination; one 401 retry when
-    the stored bundle has visibly rotated since we read it. A vendor redirect
-    is refused rather than followed or relayed on. The destination is the one
-    ``prepare_relay`` pinned. ``dispatch`` records how far the request got,
-    which a paid call's charge depends on when this raises; ``admitted`` is
-    the headers admission set for the vendor's server (``_vendor_headers``)."""
+    """Send the canonical body to the pinned destination, again with a newer
+    token where the vendor answers 401. A vendor redirect is refused rather
+    than followed or relayed on. The destination is the one ``prepare_relay``
+    pinned. ``dispatch`` records how far the request got, which a paid call's
+    charge depends on when this raises; ``admitted`` is the headers admission
+    set for the vendor's server (``_vendor_headers``)."""
     client = get_relay_client()
     url, headers, extensions = prepared.target.pinned_kwargs(
         _vendor_headers(prepared, incoming_headers, admitted)
@@ -843,8 +849,7 @@ async def open_upstream(
         return response
 
     # Last before the send, so a second copy of a governed frame is refused
-    # rather than sent; the 401 retry below re-sends under the claim already
-    # taken, since a vendor that refused the bearer did not run the call.
+    # rather than sent.
     if prepared.governed is not None:
         try:
             await prepared.governed.claim()
@@ -876,24 +881,37 @@ async def open_upstream(
     if response.status_code != 401:
         return await _readable(response)
 
-    # Vendor 401: disambiguate a stale-token race from a dead grant. If the
-    # stored bundle rotated since our read, retry once with the new token;
-    # otherwise the vendor is rejecting a current token → needs_reauth. A
-    # newer one from a sign-in at another address is not this vendor's to see.
+    # Vendor 401: a token that rotated under us, a sign-in that is gone, or a
+    # call the vendor turns down in the same words. Each newer token is tried
+    # once; a newer one from a sign-in at another address is not this vendor's
+    # to see. A governed call, or the answer to a question asked during one,
+    # renews the token and goes no further: it was let out once, under the
+    # sign-in it was approved for, and a newer token may be from another.
+    log_governed_frame(prepared, response.status_code)
     await response.aclose()
+    sent_once = prepared.governed is not None or prepared.canonical.method is None
     rejected = prepared.credential.token
-    current = await current_access_token(connection_id)
-    if (
-        current is not None
-        and current.generation > rejected.generation
-        and current.belongs_at(prepared.grant["destination_url"])
-    ):
-        headers["authorization"] = current.header()
+    for _ in range(_TOKEN_RETRIES):
+        try:
+            newer = await renew_rejected_token(connection_id, rejected)
+        except TokenUnavailable as e:
+            if e.reason == "refresh_in_progress":
+                raise RelayRejection(503, RelayError.REFRESH_IN_PROGRESS) from e
+            break
+        if newer is None:
+            raise _call_refused(prepared)
+        if not newer.belongs_at(prepared.grant["destination_url"]):
+            break
+        if sent_once:
+            raise _call_refused(prepared)
+        headers["authorization"] = newer.header()
         retry = await _send(headers)
         if retry.status_code != 401:
             return await _readable(retry)
         await retry.aclose()
-        rejected = current
+        rejected = newer
+    else:
+        raise _call_refused(prepared)
     # The connection owns its own status: this only reports which bundle the
     # vendor turned down, and a rotation since then makes that report moot.
     await mark_connection_needs_reauth(
@@ -907,6 +925,24 @@ async def open_upstream(
         else RelayError.NEEDS_REAUTH
     )
     raise RelayRejection(401, code, "vendor rejected the token")
+
+
+def _call_refused(prepared: PreparedRelay) -> RelayRejection:
+    """The vendor turned a working sign-in down for this call alone."""
+    tool = prepared.canonical.tool_name
+    refused(
+        logger, "relay.call_refused",
+        "[egress_relay] vendor answered 401 to %r on grant %s, whose sign-in still renews",
+        tool, _grant_label(prepared.grant), key=(_grant_label(prepared.grant), tool),
+    )
+    return RelayRejection(
+        403,
+        RelayError.CALL_REFUSED,
+        "the vendor refused this call though the user's sign-in works: check its "
+        "arguments, an account id first (ids over 15 digits can arrive rounded, so "
+        "use the field that holds the id as text); reconnect the server in Plugins "
+        "only if its other calls fail too",
+    )
 
 
 def sandbox_response_headers(upstream: httpx.Response) -> dict[str, str]:

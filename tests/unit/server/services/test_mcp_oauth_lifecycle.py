@@ -29,7 +29,7 @@ import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 import httpx2
 import pytest
@@ -270,13 +270,18 @@ class FakeLockDb:
         self.acquired = acquired
         self.statements: list[tuple[str, tuple | None]] = []
         self.opened = 0
+        self.held = 0
         self.last_conn = None
 
     @asynccontextmanager
     async def connection(self):
         self.opened += 1
+        self.held += 1
         self.last_conn = SimpleNamespace(cursor=lambda *a, **k: _FakeCursor(self))
-        yield self.last_conn
+        try:
+            yield self.last_conn
+        finally:
+            self.held -= 1
 
     def _keys(self, fn: str) -> list[int]:
         return [
@@ -557,51 +562,173 @@ class TestHotPath:
 
 
 # ---------------------------------------------------------------------------
-# current_access_token — the relay's 401-retry read
+# renew_rejected_token: what the relay answers a vendor's 401 with
 # ---------------------------------------------------------------------------
 
+REJECTED = AccessToken("access-old", "Bearer", 3, SERVER_URL)
+AGO = lambda seconds: datetime.now(timezone.utc) - timedelta(seconds=seconds)  # noqa: E731
 
-class TestCurrentAccessToken:
+
+class TestRenewRejectedToken:
     @pytest.mark.asyncio
-    async def test_a_revoked_row_hands_out_no_bearer(self, store, db, token_endpoint):
-        # The race this pins: entry gate passed → vendor 401 → a concurrent
-        # refresh rotated the bundle → the user disconnected → the retry asks
-        # for the rotated bearer. Handing it out would send one
-        # post-revocation request with a still-vendor-valid token.
-        store.row = _row(status="revoked", generation=4)
+    async def test_a_valid_looking_token_is_refreshed_once(self, store, db, token_endpoint):
+        store.row = _row(generation=3)
 
-        assert await lifecycle.current_access_token(CONNECTION_ID) is None
-        assert token_endpoint.calls == []
+        token = await lifecycle.renew_rejected_token(CONNECTION_ID, REJECTED)
 
-    @pytest.mark.asyncio
-    async def test_a_needs_reauth_row_hands_out_no_bearer(
-        self, store, db, token_endpoint
-    ):
-        store.row = _row(status="needs_reauth", generation=4)
-
-        assert await lifecycle.current_access_token(CONNECTION_ID) is None
+        assert (token.access_token, token.generation) == ("access-new", 4)
+        # Refused again at once: it is the call, and nothing more is spent on it.
+        assert await lifecycle.renew_rejected_token(CONNECTION_ID, token) is None
+        assert len(token_endpoint.calls) == 1
+        assert (store.row.status, store.marks) == ("connected", [])
 
     @pytest.mark.asyncio
-    async def test_an_ambiguous_row_serves_its_bearer_even_expired(
-        self, store, db, token_endpoint
-    ):
-        # Servable and no freshness gate: the caller already holds a vendor
-        # 401 in hand — whether THIS bearer is any better is the vendor's
-        # call, not a clock check here.
-        store.row = _row(status="refresh_ambiguous", expires_in=-5, generation=4)
+    async def test_a_token_refreshed_a_while_ago_is_refreshed_again(self, store, db, token_endpoint):
+        store.row = _row(generation=3, last_refresh_at=AGO(lifecycle.JUST_REFRESHED_SECONDS + 5))
 
-        token = await lifecycle.current_access_token(CONNECTION_ID)
+        token = await lifecycle.renew_rejected_token(CONNECTION_ID, REJECTED)
 
-        assert token is not None
-        assert token.access_token == "access-old"
         assert token.generation == 4
-        assert token_endpoint.calls == []
 
     @pytest.mark.asyncio
-    async def test_a_missing_bearer_is_none(self, store, db, token_endpoint):
-        store.row = _row(access_token="")
+    async def test_one_that_rotated_meanwhile_is_handed_over_with_no_refresh(self, store, db, token_endpoint):
+        store.row = _row(generation=4, access_token="access-rotated")
 
-        assert await lifecycle.current_access_token(CONNECTION_ID) is None
+        token = await lifecycle.renew_rejected_token(CONNECTION_ID, REJECTED)
+
+        assert (token.access_token, token_endpoint.calls) == ("access-rotated", [])
+
+    @pytest.mark.asyncio
+    async def test_a_grant_that_is_gone_is_a_lost_sign_in(self, store, db, token_endpoint):
+        store.row = _row(generation=3)
+        token_endpoint.status_code, token_endpoint.payload = 400, {"error": "invalid_grant"}
+
+        with pytest.raises(TokenUnavailable) as lost:
+            await lifecycle.renew_rejected_token(CONNECTION_ID, REJECTED)
+
+        assert lost.value.reason == "needs_reauth"
+        assert store.row.status == "needs_reauth"
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "row", [{"refresh_token": None}, {"status": "refresh_ambiguous"}], ids=["none", "maybe spent"]
+    )
+    async def test_with_nothing_to_refresh_with_it_is_a_lost_sign_in(self, store, db, token_endpoint, row):
+        store.row = _row(generation=3, **row)
+
+        with pytest.raises(TokenUnavailable) as lost:
+            await lifecycle.renew_rejected_token(CONNECTION_ID, REJECTED)
+
+        assert (lost.value.reason, token_endpoint.calls) == ("needs_reauth", [])
+
+    @pytest.mark.asyncio
+    async def test_a_sign_in_service_that_does_not_answer_signs_nobody_out(self, store, db, token_endpoint):
+        store.row = _row(generation=3)
+        token_endpoint.raises = httpx2.ConnectError("down")
+
+        with pytest.raises(TokenUnavailable) as unsettled:
+            await lifecycle.renew_rejected_token(CONNECTION_ID, REJECTED)
+
+        assert unsettled.value.reason == "refresh_in_progress"
+        assert store.row.status == "connected"
+
+    @pytest.mark.asyncio
+    async def test_a_loser_waits_for_the_winner_and_never_takes_the_old_token(
+        self, store, db, token_endpoint, monkeypatch
+    ):
+        monkeypatch.setattr(lifecycle, "LOSER_POLL_SECONDS", 0.3)
+        db.acquired = False
+        store.row = _row(generation=3)
+        with pytest.raises(TokenUnavailable) as unsettled:
+            await lifecycle.renew_rejected_token(CONNECTION_ID, REJECTED)
+        assert unsettled.value.reason == "refresh_in_progress"
+
+        store.script[store.read_count + 2] = _row(generation=4, access_token="access-won")
+        token = await lifecycle.renew_rejected_token(CONNECTION_ID, REJECTED)
+        assert (token.access_token, token_endpoint.calls) == ("access-won", [])
+
+    @pytest.mark.asyncio
+    async def test_a_loser_waits_on_no_pooled_connection(self, store, db, token_endpoint, short_poll):
+        db.acquired = False
+        store.row = _row(generation=3)
+        held = []
+        read = store.get_connection_by_id
+
+        async def _read(*args, **kwargs):
+            held.append(db.held)
+            return await read(*args, **kwargs)
+
+        with patch.object(lifecycle, "get_connection_by_id", _read), pytest.raises(TokenUnavailable):
+            await lifecycle.renew_rejected_token(CONNECTION_ID, REJECTED)
+
+        assert held == [0, 0]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("expires_in", [3600, None])
+    async def test_a_refresh_left_ambiguous_by_another_worker_signs_nobody_out(
+        self, store, db, token_endpoint, expires_in
+    ):
+        """It lands between the first read and the lock, and the bearer may
+        still be good: only its real expiry ends it."""
+        store.row = _row(generation=3, expires_in=expires_in)
+        store.script[2] = _row(generation=3, expires_in=expires_in, status="refresh_ambiguous")
+
+        with pytest.raises(TokenUnavailable) as unsettled:
+            await lifecycle.renew_rejected_token(CONNECTION_ID, REJECTED)
+
+        assert unsettled.value.reason == "refresh_in_progress"
+        assert (store.row.status, store.marks, token_endpoint.calls) == ("refresh_ambiguous", [], [])
+
+    @pytest.mark.asyncio
+    async def test_a_caller_out_of_time_still_has_its_refresh_written_down(
+        self, store, db, token_endpoint, monkeypatch
+    ):
+        """Left unwritten, the next refresher spends the same refresh token."""
+        store.row = _row(generation=3)
+        request = token_endpoint.request
+
+        async def _slow(*args, **kwargs):
+            answer = await request(*args, **kwargs)
+            await asyncio.sleep(0.1)
+            return answer
+
+        monkeypatch.setattr(tokens, "pinned_request", _slow)
+
+        with pytest.raises(TimeoutError):
+            async with asyncio.timeout(0.02):
+                await lifecycle.renew_rejected_token(CONNECTION_ID, REJECTED)
+
+        assert (store.row.refresh_token, store.row.token_generation) == ("refresh-new", 4)
+        assert db.unlocks == [LOCK_KEY]
+
+    @pytest.mark.asyncio
+    async def test_a_caller_cut_off_while_taking_the_lock_gives_it_back(
+        self, store, db, token_endpoint, monkeypatch
+    ):
+        """Postgres may have granted it already, and the pool resets no lock."""
+        store.row = _row(generation=3)
+
+        async def _cut_off(self):
+            raise asyncio.CancelledError
+
+        monkeypatch.setattr(_FakeCursor, "fetchone", _cut_off)
+
+        with pytest.raises(asyncio.CancelledError):
+            await lifecycle.renew_rejected_token(CONNECTION_ID, REJECTED)
+
+        assert (db.unlocks, token_endpoint.calls) == ([LOCK_KEY], [])
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("status", ["revoked", "needs_reauth"])
+    async def test_a_disconnect_meanwhile_hands_out_no_bearer(self, store, db, token_endpoint, status):
+        # Vendor 401, a concurrent refresh rotated the bundle, the user
+        # disconnected: the newer bearer may still be valid at the vendor.
+        store.row = _row(status=status, generation=4)
+
+        with pytest.raises(TokenUnavailable) as lost:
+            await lifecycle.renew_rejected_token(CONNECTION_ID, REJECTED)
+
+        assert (lost.value.reason, token_endpoint.calls) == (status, [])
 
 
 # ---------------------------------------------------------------------------
@@ -1109,7 +1236,20 @@ class TestLoser:
         with pytest.raises(TokenUnavailable) as excinfo:
             await ensure_fresh_access_token(CONNECTION_ID)
 
-        assert excinfo.value.reason == "refresh_in_progress"
+        assert excinfo.value.reason == "revoked"
+
+    @pytest.mark.asyncio
+    async def test_a_disconnect_while_it_waits_ends_the_old_bearer_too(
+        self, store, db, token_endpoint, short_poll
+    ):
+        """The bearer read first is still unexpired, and no longer the user's to give."""
+        store.row = _row(expires_in=40, generation=3)
+        store.script[2] = _row(expires_in=40, generation=3, status="revoked")
+
+        with pytest.raises(TokenUnavailable) as excinfo:
+            await ensure_fresh_access_token(CONNECTION_ID)
+
+        assert excinfo.value.reason == "revoked"
 
 
 # ---------------------------------------------------------------------------
@@ -1312,16 +1452,25 @@ class TestAmbiguousRefresh:
         assert store.marks == ["refresh_ambiguous"]
 
     @pytest.mark.asyncio
-    async def test_transport_error_on_an_expired_token_reports_expired(
-        self, store, db, token_endpoint
+    @pytest.mark.parametrize(
+        ("expired_for", "reason"),
+        [(5, "refresh_in_progress"), (lifecycle.GIVE_UP_SECONDS + 5, "expired")],
+    )
+    @pytest.mark.parametrize("answer", ["none", 403])
+    async def test_a_failing_refresh_is_waited_on_for_an_hour(
+        self, store, db, token_endpoint, answer, expired_for, reason
     ):
-        store.row = _row(expires_in=-5)
-        token_endpoint.raises = httpx2.ConnectError("connection refused")
+        """Past it "retry shortly" would be said for good, never "sign in"."""
+        store.row = _row(expires_in=-expired_for)
+        if answer == "none":
+            token_endpoint.raises = httpx2.ConnectError("connection refused")
+        else:
+            token_endpoint.status_code, token_endpoint.payload = answer, {}
 
         with pytest.raises(TokenUnavailable) as excinfo:
             await ensure_fresh_access_token(CONNECTION_ID)
 
-        assert excinfo.value.reason == "expired"
+        assert excinfo.value.reason == reason
         assert store.marks == []
 
 

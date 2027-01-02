@@ -482,6 +482,7 @@ src.server.pack_api.relay.RelayError: enum
 src.server.pack_api.relay.RelayError.ACCOUNT_SUSPENDED: member 'account_suspended'
 src.server.pack_api.relay.RelayError.BAD_REQUEST: member 'bad_request'
 src.server.pack_api.relay.RelayError.CALLER_UNRESOLVED: member 'caller_unresolved'
+src.server.pack_api.relay.RelayError.CALL_REFUSED: member 'call_refused'
 src.server.pack_api.relay.RelayError.CHARGES_PENDING: member 'charges_pending'
 src.server.pack_api.relay.RelayError.COST_EXCEEDS_BALANCE: member 'cost_exceeds_balance'
 src.server.pack_api.relay.RelayError.CREDENTIAL_MISSING: member 'credential_missing'

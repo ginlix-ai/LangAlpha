@@ -47,6 +47,7 @@ class RelayError(StrEnum):
     DESTINATION_BLOCKED = "destination_blocked"
     UPSTREAM_UNREACHABLE = "upstream_unreachable"
     VENDOR_REDIRECT = "vendor_redirect"
+    CALL_REFUSED = "call_refused"
     # the route's own budgets
     LIMITED_RATE = "limited_rate"
     LIMITED_CONCURRENCY = "limited_concurrency"

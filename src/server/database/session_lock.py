@@ -30,6 +30,8 @@ async def await_settled(task: asyncio.Future) -> Any:
             await asyncio.shield(task)
         except asyncio.CancelledError:
             cancelled = True
+        except Exception:
+            break  # the task's own, raised below unless a cancellation came first
     if cancelled:
         if not task.cancelled():
             task.exception()  # retrieved, so the loop does not warn
