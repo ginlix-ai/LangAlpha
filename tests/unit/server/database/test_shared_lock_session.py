@@ -10,7 +10,7 @@ from unittest.mock import patch
 import psycopg
 import pytest
 
-from src.server.database.session_lock import SharedLockBusy, SharedLockSession
+from src.server.database.session_lock import SharedLockBusy, SharedLockSession, await_settled
 
 _OPEN = "src.server.database.pool.open_session_connection"
 
@@ -145,3 +145,25 @@ async def test_a_release_the_session_cannot_confirm_does_not_fail_the_holder():
         await locks.release(held, "k")
 
     assert conn.closed
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fails", [False, True])
+async def test_a_cancellation_outlives_the_work_it_waited_for(fails):
+    """However the work ended: its own error in place of the cancellation would
+    let a caller that was told to stop carry on."""
+    settled = []
+
+    async def work():
+        await asyncio.sleep(0.02)
+        settled.append(True)
+        if fails:
+            raise ValueError("refused")
+
+    waiting = asyncio.ensure_future(await_settled(asyncio.ensure_future(work())))
+    await asyncio.sleep(0)
+    waiting.cancel()
+
+    with pytest.raises(asyncio.CancelledError):
+        await waiting
+    assert settled == [True]

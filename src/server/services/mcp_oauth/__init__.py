@@ -18,10 +18,10 @@ from src.server.database.mcp_oauth import (  # noqa: F401
 from src.server.services.mcp_oauth.lifecycle import (  # noqa: F401
     AccessToken,
     TokenUnavailable,
-    current_access_token,
     disconnect_server,
     ensure_fresh_access_token,
     mark_connection_needs_reauth,
+    renew_rejected_token,
 )
 
 # The connect flow is imported from ``mcp_oauth.connect``, not re-exported

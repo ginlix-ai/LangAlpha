@@ -435,7 +435,7 @@ async def test_a_vendor_refusing_a_members_sign_in_asks_for_that_sign_in():
     from src.server.services.egress import relay
     from src.server.services.egress.credentials import VendorCredential
     from src.server.services.egress.relay import PreparedRelay
-    from src.server.services.mcp_oauth.lifecycle import AccessToken
+    from src.server.services.mcp_oauth.lifecycle import AccessToken, TokenUnavailable
 
     vendor = httpx.AsyncClient(
         transport=httpx.MockTransport(lambda request: httpx.Response(401))
@@ -456,7 +456,7 @@ async def test_a_vendor_refusing_a_members_sign_in_asks_for_that_sign_in():
     mark = AsyncMock(return_value=True)
     with (
         patch.object(relay, "get_relay_client", return_value=vendor),
-        patch.object(relay, "current_access_token", AsyncMock(return_value=None)),
+        patch.object(relay, "renew_rejected_token", AsyncMock(side_effect=TokenUnavailable("needs_reauth"))),
         patch.object(relay, "mark_connection_needs_reauth", mark),
         pytest.raises(RelayRejection) as refused,
     ):

@@ -25,7 +25,7 @@ from contextlib import AsyncExitStack
 import anyio
 import httpx
 from fastapi import APIRouter, Request, Response
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from starlette.requests import ClientDisconnect
 
 from src.server.services.egress.errors import RelayError, RelayRejection
@@ -68,10 +68,20 @@ logger = logging.getLogger(__name__)
 router = APIRouter(tags=["Egress Relay"])
 
 
-def _reject(e: RelayRejection) -> Response:
+def _reject(e: RelayRejection, *, to_host: bool = False) -> Response:
     headers = {"X-Relay-Error": e.code}
     if e.retry_after is not None:
         headers["Retry-After"] = str(e.retry_after)
+    if to_host:
+        # The host's client is the MCP SDK's, which reads no header of ours and
+        # passes on an error's words only from a JSON-RPC body: anything else
+        # reaches the agent as "Server returned an error response".
+        message = e.detail if e.detail == e.code else f"{e.detail} [{e.code}]"
+        return JSONResponse(
+            {"jsonrpc": "2.0", "id": None, "error": {"code": -32603, "message": message}},
+            status_code=e.status,
+            headers=headers,
+        )
     return Response(
         status_code=e.status,
         content=e.detail,
@@ -188,6 +198,7 @@ async def relay(grant_id: str, request: Request) -> Response:
     # key's minute is given back on the same terms.
     metered: MeteredCall | None = None
     shared = SharedSlot()
+    to_host = False
     try:
         # A malformed grant id answers the same uniform 404 as an unknown one
         # (the column is a uuid) — never a 500 with a stack trace. Canonicalize,
@@ -205,7 +216,8 @@ async def relay(grant_id: str, request: Request) -> Response:
                 # memory nor a concurrency slot. The host's body is read first
                 # to see whether it answers a call already holding one.
                 claims = authenticate_relay(request.headers.get("authorization"))
-                if claims.caller == CALLER_HOST:
+                to_host = claims.caller == CALLER_HOST
+                if to_host:
                     raw_body = await _read_capped_body(request)
                     slot = (
                         HeldSlot()
@@ -265,7 +277,7 @@ async def relay(grant_id: str, request: Request) -> Response:
             )
     except RelayRejection as e:
         await _abandon(resources, metered, shared)
-        return _reject(e)
+        return _reject(e, to_host=to_host)
     except BaseException:
         await _abandon(resources, metered, shared)
         raise
@@ -386,7 +398,9 @@ async def relay(grant_id: str, request: Request) -> Response:
         try:
             primed = await _prime(body, rewrite)
         except ListingUnreadable as e:
-            return _reject(RelayRejection(502, RelayError.REPLY_UNREADABLE, str(e)))
+            return _reject(
+                RelayRejection(502, RelayError.REPLY_UNREADABLE, str(e)), to_host=to_host
+            )
         body = _after(primed, body)
     elif prepared.governed is not None:
         body = governed_reply(

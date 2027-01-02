@@ -25,7 +25,6 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from urllib.parse import urlsplit
 
-import anyio
 import httpx2
 
 from src.server.database.mcp_oauth import (
@@ -44,6 +43,7 @@ from src.server.database.mcp_oauth import (
     mark_status_if_generation,
 )
 from src.server.database.egress_grants import revoke_grants_for_connection
+from src.server.database.session_lock import await_settled, release_session_lock
 from src.server.database.sql_fences import advisory_key
 from src.server.services.mcp_config import same_consented_url
 from src.server.services.mcp_oauth.resource import resource_indicator
@@ -69,6 +69,12 @@ REFRESH_MARGIN_SECONDS = 600
 OLD_TOKEN_FLOOR_SECONDS = 60
 # Near-expiry losers poll the row for the winner's commit up to this long.
 LOSER_POLL_SECONDS = 2.0
+# A token refreshed this recently is not what a vendor's 401 is about. Also how
+# often calls a vendor keeps answering 401 can have a connection refreshed.
+JUST_REFRESHED_SECONDS = 600
+# A token expired this long ago, with a sweep trying to refresh it every few
+# minutes, will not be refreshed by waiting: the user is sent to sign in.
+GIVE_UP_SECONDS = 3600
 REFRESH_TIMEOUT = httpx2.Timeout(10.0, connect=5.0)
 
 
@@ -149,7 +155,8 @@ async def ensure_fresh_access_token(connection_id: str) -> AccessToken:
     """Return a usable :class:`AccessToken` for a live connection.
 
     Raises :class:`TokenUnavailable` with reason ``needs_reauth`` /
-    ``revoked`` / ``refresh_in_progress`` / ``expired``.
+    ``revoked`` / ``refresh_in_progress`` / ``expired``, the last for a refresh
+    that has been failing for longer than ``GIVE_UP_SECONDS``.
     """
     # Bearer-only: this runs on every relayed tool call, and the refresh token
     # and client secret are needed only if we actually end up refreshing —
@@ -181,21 +188,47 @@ async def ensure_fresh_access_token(connection_id: str) -> AccessToken:
     return await _refresh_single_flight(connection_id, row)
 
 
-async def current_access_token(connection_id: str) -> AccessToken | None:
-    """The stored bearer as-is — no refresh, no freshness gate.
+async def renew_rejected_token(
+    connection_id: str, rejected: AccessToken
+) -> AccessToken | None:
+    """The token to answer a vendor's 401 on ``rejected`` with, or None where
+    no newer one would help: a refresh issued ``rejected`` moments ago, so what
+    the vendor turned down is the call.
 
-    For a caller that already sent a token and got a 401: the question is
-    whether the stored bundle has since moved, which is about the row, not
-    about freshness. Servability is still required — a disconnect that lands
-    between the 401 and the caller's retry must win, or the retry sends one
-    post-revocation request with a rotated, still-vendor-valid bearer.
+    A 401 does not say which of the two it means. moomoo answers an account id
+    that is not the user's exactly as it answers a dead token, and taking that
+    at its word signed the user out of a working brokerage. The vendor's own
+    sign-in service settles it: it refuses to refresh a grant that is gone.
+
+    Raises :class:`TokenUnavailable` as :func:`ensure_fresh_access_token` does:
+    ``refresh_in_progress`` while that service has not answered, anything else
+    where the sign-in is lost.
     """
     row = await get_connection_by_id(connection_id, secrets=Secrets.BEARER)
     if row is None or not row.access_token:
-        return None
+        raise TokenUnavailable("unknown_connection")
+    # A disconnect between the 401 and the retry must win, or the retry sends
+    # one post-revocation request with a still-vendor-valid bearer.
     if row.status not in SERVABLE:
+        raise TokenUnavailable(str(row.status))
+    if row.token_generation > rejected.generation:
+        return _token_view(row)
+    if _just_refreshed(row):
         return None
-    return _token_view(row)
+    if not row.has_refresh_token or row.status == ConnectionStatus.REFRESH_AMBIGUOUS:
+        raise TokenUnavailable("needs_reauth", "the vendor rejected a token that cannot be refreshed")
+    token = await _refresh_single_flight(connection_id, row, rejected=True)
+    if token.generation <= rejected.generation:
+        # The refresh did not go through and nothing says the grant is gone.
+        raise TokenUnavailable("refresh_in_progress")
+    return token
+
+
+def _just_refreshed(row: ConnectionSummary) -> bool:
+    if row.last_refresh_at is None:
+        return False
+    age = datetime.now(timezone.utc) - _as_utc(row.last_refresh_at)
+    return age.total_seconds() < JUST_REFRESHED_SECONDS
 
 
 async def mark_connection_needs_reauth(
@@ -255,73 +288,86 @@ async def _mark_refresh_outcome(
 
 
 async def _refresh_single_flight(
-    connection_id: str, row: BearerBundle
+    connection_id: str, row: BearerBundle, *, rejected: bool = False
 ) -> AccessToken:
-    """Try-lock refresh: one winner per cluster; losers never block on it."""
+    """Try-lock refresh: one winner per cluster; losers never block on it.
+
+    ``rejected`` says the vendor turned ``row``'s token down, so it is
+    refreshed whatever validity it has left."""
     from src.server.database.pool import get_db_connection
 
     key = advisory_key("mcp_oauth_refresh", connection_id)
     async with get_db_connection() as conn:
-        async with conn.cursor() as cur:
-            await cur.execute("SELECT pg_try_advisory_lock(%s)", (key,))
-            won = (await cur.fetchone())[0]
-        if not won:
-            return await _wait_for_winner(connection_id, row)
         try:
-            # Re-read under the lock on the HELD connection — the previous
-            # winner may already have committed a fresh bundle. Full bundle:
-            # this is the one path that spends the refresh token and client
-            # secret. Reusing `conn` keeps the whole refresh on one pool slot
-            # instead of nesting a second acquire while this one is held.
-            current = await get_connection_by_id(
-                connection_id, secrets=Secrets.FULL, conn=conn
-            )
-            if current is None:
-                raise TokenUnavailable("unknown_connection")
-            if current.status not in SERVABLE:
-                # The entry gate ran before the lock: a disconnect (or a 401
-                # report) may have landed in between, and refreshing now would
-                # spend the refresh token against a surrendered grant.
-                raise TokenUnavailable(str(current.status))
-            fresh_remaining = _expiry_seconds(current)
-            if fresh_remaining is None or fresh_remaining > _refresh_margin(current):
-                return _token_view(current)
-            if (
-                not current.refresh_token
-                or current.status == ConnectionStatus.REFRESH_AMBIGUOUS
-            ):
-                # The entry gate's other decision, re-made under the lock: a
-                # previous winner may have flipped this bundle to ambiguous (or
-                # a reconnect nulled its refresh token) between the entry read
-                # and this acquire. Ambiguous is servable but never retryable —
-                # the refresh token may already be consumed, and replaying it
-                # can revoke the whole grant.
-                if fresh_remaining > 0:
-                    return _token_view(current)
-                newer = await _mark_refresh_outcome(
-                    connection_id, current, ConnectionStatus.NEEDS_REAUTH, conn=conn
+            async with conn.cursor() as cur:
+                await cur.execute("SELECT pg_try_advisory_lock(%s)", (key,))
+                won = (await cur.fetchone())[0]
+        except BaseException:
+            # It may have been granted already, and the pool resets no lock on
+            # return: kept, it would lose every later refresher the election.
+            await release_session_lock(conn, key)
+            raise
+        if won:
+            try:
+                return await _refresh_as_winner(
+                    connection_id, row, conn=conn, rejected=rejected
                 )
-                if newer is not None:
-                    return newer
-                raise TokenUnavailable(
-                    "needs_reauth", "access token expired, cannot refresh"
-                )
-            return await _do_refresh(connection_id, current, conn=conn)
-        finally:
-            # The advisory lock is session-scoped to THIS connection and the
-            # pool does not reset it on return (no DISCARD configured), so an
-            # unshielded unlock skipped by a re-delivered CancelledError would
-            # strand the cluster-wide election on this pooled connection —
-            # every later refresher then loses the try-lock until the
-            # connection is recycled. Shield so the unlock always runs.
-            with anyio.CancelScope(shield=True):
-                async with conn.cursor() as cur:
-                    await cur.execute("SELECT pg_advisory_unlock(%s)", (key,))
+            finally:
+                await release_session_lock(conn, key)
+    # Off the pooled connection: each poll takes one, and losers that kept
+    # theirs could hold every slot between them.
+    return await _wait_for_winner(connection_id, row, rejected=rejected)
 
 
-async def _wait_for_winner(connection_id: str, row: BearerBundle) -> AccessToken:
+async def _refresh_as_winner(
+    connection_id: str, row: BearerBundle, *, conn, rejected: bool
+) -> AccessToken:
+    """Refresh under the election's lock, which ``conn`` holds."""
+    # Re-read under the lock on the HELD connection: the previous winner may
+    # already have committed a fresh bundle. Full bundle: this is the one path
+    # that spends the refresh token and client secret. Reusing `conn` keeps the
+    # whole refresh on one pool slot instead of nesting a second acquire while
+    # this one is held.
+    current = await get_connection_by_id(connection_id, secrets=Secrets.FULL, conn=conn)
+    if current is None:
+        raise TokenUnavailable("unknown_connection")
+    if current.status not in SERVABLE:
+        # The entry gate ran before the lock: a disconnect (or a 401 report)
+        # may have landed in between, and refreshing now would spend the
+        # refresh token against a surrendered grant.
+        raise TokenUnavailable(str(current.status))
+    remaining = _expiry_seconds(current)
+    turned_down = rejected and current.token_generation == row.token_generation
+    if not turned_down and (remaining is None or remaining > _refresh_margin(current)):
+        return _token_view(current)
+    if not current.refresh_token or current.status == ConnectionStatus.REFRESH_AMBIGUOUS:
+        # The entry gate's other decision, re-made under the lock: a previous
+        # winner may have flipped this bundle to ambiguous (or a reconnect
+        # nulled its refresh token) between the entry read and this acquire.
+        # Ambiguous is servable but never retryable: the refresh token may
+        # already be consumed, and replaying it can revoke the whole grant.
+        if remaining is None or remaining > 0:
+            return _token_view(current)
+        newer = await _mark_refresh_outcome(
+            connection_id, current, ConnectionStatus.NEEDS_REAUTH, conn=conn
+        )
+        if newer is not None:
+            return newer
+        raise TokenUnavailable("needs_reauth", "access token expired, cannot refresh")
+    # Settled even when the caller is cancelled (a relayed call out of time): a
+    # refresh token spent with nothing written down is spent again by the next
+    # refresher, and a vendor may answer that by revoking the grant. The
+    # exchange's own timeouts bound it.
+    return await await_settled(
+        asyncio.ensure_future(_do_refresh(connection_id, current, conn=conn))
+    )
+
+
+async def _wait_for_winner(
+    connection_id: str, row: BearerBundle, *, rejected: bool = False
+) -> AccessToken:
     """Loser path: old token if comfortably valid, else briefly poll the row."""
-    if _usable(row, floor=OLD_TOKEN_FLOOR_SECONDS):
+    if not rejected and _usable(row, floor=OLD_TOKEN_FLOOR_SECONDS):
         return _token_view(row)
     loop = asyncio.get_running_loop()
     deadline = loop.time() + LOSER_POLL_SECONDS
@@ -331,9 +377,12 @@ async def _wait_for_winner(connection_id: str, row: BearerBundle) -> AccessToken
         current = await get_connection_by_id(connection_id, secrets=Secrets.BEARER)
         if current is None:
             raise TokenUnavailable("unknown_connection")
+        if current.status not in SERVABLE:
+            # A disconnect meanwhile wins over the bearer read before it.
+            raise TokenUnavailable(str(current.status))
         if current.token_generation > generation and _usable(current):
             return _token_view(current)
-    if _usable(row):
+    if not rejected and _usable(row):
         return _token_view(row)
     raise TokenUnavailable("refresh_in_progress")
 
@@ -423,7 +472,10 @@ async def _do_refresh(
         logger.warning("[mcp_oauth] refresh failed for %s: %s", connection_id, e)
         if _usable(row):
             return _token_view(row)
-        raise TokenUnavailable("expired", "refresh failing, token expired")
+        lasting = not _usable(row, floor=-GIVE_UP_SECONDS)
+        raise TokenUnavailable(
+            "expired" if lasting else "refresh_in_progress", "refresh failing, token expired"
+        )
 
     committed = await commit_refresh(
         connection_id,

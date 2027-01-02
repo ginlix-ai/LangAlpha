@@ -544,6 +544,7 @@ _RELAY_ERROR_HINTS = {
     "destination_blocked": "the relay refused to dial this server's address",
     "upstream_unreachable": "the relay could not reach the vendor's server",
     "vendor_redirect": "the vendor redirected this endpoint, so its URL has moved; update the server URL in Plugins",
+    "call_refused": "the vendor turned down this call, not the sign-in",
     "limited_rate": "rate limit reached for this connection; retry shortly",
     "limited_concurrency": "too many concurrent calls for this connection; retry shortly",
     "relay_disabled": "the egress relay is disabled on this deployment",
@@ -554,11 +555,12 @@ _RELAY_ERROR_HINTS = {
 
 # Codes after which the tool provably did not run. Most the relay answers
 # before the request leaves for the vendor (its auth, policy, metering and
-# rate checks). needs_reauth and org_sign_in_required can also answer a
-# vendor's 401, and still belong here: the vendor refused the token, so it ran
-# nothing. The rest (upstream_unreachable, vendor_redirect, wall_clock,
-# reply_unreadable) can follow a send. A code missing here reads as "may have
-# run", the safe side for a call that could have been billed or acted on.
+# rate checks). needs_reauth, org_sign_in_required and call_refused can also
+# answer a vendor's 401, and still belong here: the vendor let the call in under
+# no token, so it ran nothing. The rest (upstream_unreachable, vendor_redirect,
+# wall_clock, reply_unreadable) can follow a send. A code missing here reads as
+# "may have run", the safe side for a call that could have been billed or acted
+# on.
 _RELAY_REFUSED_BEFORE_SEND = frozenset({
     "relay_disabled", "relay_auth", "bad_request", "not_found", "needs_reauth",
     "method_blocked", "tool_blocked", "policy_missing", "execution_required",
@@ -569,7 +571,7 @@ _RELAY_REFUSED_BEFORE_SEND = frozenset({
     "charges_pending", "cost_exceeds_balance", "limit_required",
     "page_limit",
     "credit_check_unavailable", "destination_blocked", "limited_rate",
-    "limited_concurrency",
+    "limited_concurrency", "call_refused",
 })
 
 

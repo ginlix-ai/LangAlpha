@@ -82,6 +82,7 @@ _RELAY_CODES: dict[str, FailureCode] = {
     RelayError.ACCOUNT_SUSPENDED: "refused",
     RelayError.BAD_REQUEST: "refused",
     RelayError.TERMS_REQUIRED: "refused",
+    RelayError.CALL_REFUSED: "refused",
     RelayError.PAGE_LIMIT: "limit",
     RelayError.CREDITS_EXHAUSTED: "limit",
     RelayError.COST_EXCEEDS_BALANCE: "limit",
@@ -370,6 +371,7 @@ async def _call(
 
 _RELAY_WORDS: dict[str, str] = {
     RelayError.PAGE_LIMIT: "This page has reached its daily limit for paid data",
+    RelayError.CALL_REFUSED: "{server} refused this call; check its arguments, an account id first",
     RelayError.CHARGES_PENDING: "Earlier paid data is still being charged, so {server} is paused until it is",
     RelayError.TERMS_REQUIRED: "The user has to accept {server}'s terms first, which the app is asking",
 }
