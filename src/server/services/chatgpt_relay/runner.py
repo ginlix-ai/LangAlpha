@@ -176,8 +176,15 @@ def login(session, name, desktop):
         issuer=ISSUER,
         options={"require": ["sub", "exp", "nonce"]},
     )
-    if claims["nonce"] != nonce or (previous and previous != claims["sub"]):
-        raise ValueError("Wrong identity")
+    if claims["nonce"] != nonce:
+        raise ValueError("Wrong nonce")
+    if previous and previous != claims["sub"]:
+        print(
+            "This computer is registered to a different ChatGPT account. "
+            "Sign in with the original account or choose another computer.",
+            file=sys.stderr,
+        )
+        sys.exit(4)
     session["sub"] = claims["sub"]
 
 

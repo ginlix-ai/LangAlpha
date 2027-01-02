@@ -66,7 +66,7 @@ function runLogin(command, method, onCode, signal, start = spawn) {
     child.stdin.on('error', cancel)
     child.stdout.on('error', cancel)
     child.once('close', (code) => {
-      if (prompted && method === 'codex' && code === 4) return finish({ error: 'account_changed' })
+      if (prompted && code === 4) return finish({ error: 'account_changed' })
       finish(code === 0 && account ? account : null)
     })
     if (signal.aborted) return cancel()

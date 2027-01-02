@@ -129,3 +129,13 @@ test('a different Codex member is reported without returning an account', async 
   child.emit('close', 4)
   assert.deepEqual(await result, { error: 'account_changed' })
 })
+
+test('official sign-in reports a different account after opening the browser', async t => {
+  t.mock.method(http, 'createServer', () => Object.assign(new EventEmitter(), {
+    listen(port, host, ready) { ready() }, close() {}, closeAllConnections() {},
+  }))
+  const { child, result } = runner('official')
+  child.stdout.write(JSON.stringify({ url }) + '\n')
+  child.emit('close', 4)
+  assert.deepEqual(await result, { error: 'account_changed' })
+})

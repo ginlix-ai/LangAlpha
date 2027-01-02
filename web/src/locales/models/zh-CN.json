@@ -30,6 +30,7 @@
     "enterCode": "请在浏览器中输入此验证码。请勿分享。",
     "setupFailed": "请启动这台电脑，然后重新设置 ChatGPT。",
     "accountChanged": "这台电脑已登录另一个 Codex 账户。请先在此电脑上退出登录，再切换账户。如果当前正在使用此连接，请先切换到服务器。",
+    "officialAccountChanged": "这台电脑已绑定另一个 ChatGPT 账户。请使用原来的账户登录，或选择其他电脑。",
     "desktopFailed": "登录未完成。请重试或使用终端。",
     "signIn": "设置登录",
     "signOut": "在电脑上退出登录",

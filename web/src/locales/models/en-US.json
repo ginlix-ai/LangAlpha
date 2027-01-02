@@ -30,6 +30,7 @@
     "enterCode": "Enter this code in your browser. Do not share it.",
     "setupFailed": "Start the computer, then set up ChatGPT there again.",
     "accountChanged": "This computer is signed in to another Codex account. To switch accounts, sign out on this computer first. If it’s your current connection, switch to the server before signing out.",
+    "officialAccountChanged": "This computer is registered to a different ChatGPT account. Sign in with the original account or choose another computer.",
     "desktopFailed": "Sign-in didn’t finish. Try again or use Terminal.",
     "signIn": "Set up sign-in",
     "signOut": "Sign out on computer",

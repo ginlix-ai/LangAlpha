@@ -772,6 +772,38 @@ async def test_desktop_select_requires_the_approved_account(
     store.assert_not_awaited()
 
 
+def test_official_login_explains_account_mismatch_after_logout(
+    monkeypatch, tmp_path, capsys
+):
+    from io import StringIO
+
+    import jwt
+
+    monkeypatch.setattr(runner, "HOME", tmp_path)
+    monkeypatch.setattr(runner, "SESSION", tmp_path / "session.json")
+    registration = {"host": "host", "client_id": "client", "sub": "original"}
+    runner.save({**registration, "access_token": "old"})
+    runner.run("logout")
+    monkeypatch.setattr(runner.sys, "argv", ["runner.py", "login", "App", "--desktop"])
+    monkeypatch.setattr(
+        runner.sys, "stdin", StringIO('{"state":"state","code":"test"}')
+    )
+    monkeypatch.setattr(runner.secrets, "token_urlsafe", lambda _: "state")
+    monkeypatch.setattr(
+        runner, "exchange", lambda session, **kw: session.update(id_token="new")
+    )
+    monkeypatch.setattr(jwt, "PyJWKClient", MagicMock())
+    monkeypatch.setattr(
+        jwt, "decode", lambda *a, **kw: {"nonce": "state", "sub": "other"}
+    )
+
+    with pytest.raises(SystemExit) as exc:
+        runner.run("login")
+    assert exc.value.code == 4
+    assert "original account" in capsys.readouterr().err
+    assert json.loads(runner.SESSION.read_bytes()) == registration
+
+
 def test_official_logout_supersedes_browser_approval(monkeypatch, tmp_path):
     monkeypatch.setattr(runner, "HOME", tmp_path)
     monkeypatch.setattr(runner, "SESSION", tmp_path / "session.json")
@@ -884,6 +916,7 @@ async def test_lost_channel_never_confirms_a_change(
     monkeypatch, active_connection, selection, action
 ):
     _, conn = active_connection
+
     async def lost_reply(*args, **kwargs):
         if action != "prepare":
             store.assert_awaited_once_with("user", {}, conn)

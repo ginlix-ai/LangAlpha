@@ -105,7 +105,8 @@ function Location({ active, status, children, management, onConnected, removalOn
         value => { if (!signal.aborted && sameSession()) setCode(value); });
       if (signal.aborted || !sameSession()) return;
       if (typeof account !== 'string' || !account) {
-        setNotice(t(account ? 'accountChanged' : 'desktopFailed'));
+        const mismatch = codex ? 'accountChanged' : 'officialAccountChanged';
+        setNotice(t(account ? mismatch : 'desktopFailed'));
         return;
       }
       attempt.current = null;

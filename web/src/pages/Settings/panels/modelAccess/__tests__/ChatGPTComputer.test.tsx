@@ -202,14 +202,17 @@ it('keeps manual setup reachable on a desktop paired to an older server', async 
   expect(h.signIn).not.toHaveBeenCalled();
 });
 
-it('keeps the current route and explains how to switch Codex accounts', async () => {
+it.each([
+  ['Codex OAuth', /another Codex account/],
+  ['Official ChatGPT', /Sign in with the original account/],
+] as const)('keeps the current route and explains account mismatches for %s', async (method, message) => {
   h.local = true;
   renderWithProviders(<ChatGPTComputer />);
-  await pick(/Linux VM/, 'Codex OAuth');
+  await pick(/Linux VM/, method);
   h.post.mockResolvedValueOnce({ data: { machine_id: 'local' } });
   h.signIn.mockResolvedValueOnce({ error: 'account_changed' });
   click('Sign in with ChatGPT');
-  expect(await screen.findByText(/another Codex account/)).toHaveAttribute('role', 'status');
+  expect(await screen.findByText(message)).toHaveAttribute('role', 'status');
   expect(h.post).toHaveBeenCalledTimes(1);
 });
 
