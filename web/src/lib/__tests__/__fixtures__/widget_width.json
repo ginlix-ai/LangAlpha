@@ -1,0 +1,8 @@
+{
+  "_comment": [
+    "The width of a widget's frame in a full desktop bot chat, in px.",
+    "web/e2e/bot-widget-width.spec.js measures the chat against it, and",
+    "tests/unit/server/services/test_widget_render.py ShowWidget's render check."
+  ],
+  "desktopFrame": 754
+}

@@ -4,6 +4,7 @@ grant a render is minted."""
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -421,3 +422,10 @@ def test_internal_url_maps_only_what_sits_under_the_grant(monkeypatch):
     assert wr.internal_url("http://127.0.0.1:8000/api/v1/health", base) is None
     # A base that is not the stand-in host is never fetched from loopback.
     assert wr.internal_url("https://example.com/a/x", "https://example.com/a/") is None
+
+
+def test_the_render_has_the_width_a_bots_chat_gives_a_widget():
+    """The web's ``e2e/bot-widget-width.spec.js`` measures the chat against the
+    same file."""
+    shared = Path(__file__).parents[4] / "web/src/lib/__tests__/__fixtures__/widget_width.json"
+    assert wr.WIDGET_WIDTH == json.loads(shared.read_text())["desktopFrame"]
