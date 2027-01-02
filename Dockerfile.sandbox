@@ -12,7 +12,7 @@
 
 # ubuntu:24.04, pinned to its multi-arch index digest so a rebuild starts from
 # the same base. To move it: docker buildx imagetools inspect ubuntu:24.04
-FROM ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391
+FROM ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09
 
 # Keep NODE_VERSION and PLAYWRIGHT_VERSION in sync with SANDBOX_NODE_VERSION and
 # SANDBOX_PLAYWRIGHT_VERSION in src/harness/core/sandbox/_defaults.py (the
