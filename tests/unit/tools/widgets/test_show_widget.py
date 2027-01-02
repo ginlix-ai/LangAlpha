@@ -705,3 +705,18 @@ class TestAttachWidgetData:
             )
 
         assert result.artifact["data"] == {"data.json": '["a","b"]'}
+
+
+def test_the_agent_is_told_the_width_the_check_renders_at():
+    """A turn sent from no known device names no width, so the description and
+    the skill are where its agent learns one."""
+    from pathlib import Path
+
+    from src.server.services.widget_render import WIDGET_WIDTH
+
+    description = create_show_widget_tool(MagicMock()).description
+    root = Path(__file__).parents[4]
+    skill = (root / "plugins/langalpha_deliverables/skills/inline-widget/SKILL.md").read_text()
+    assert f"at {WIDGET_WIDTH} px wide" in description
+    assert f"renders at {WIDGET_WIDTH} px" in skill
+    assert f"({WIDGET_WIDTH} px in a bot's chat)" in skill

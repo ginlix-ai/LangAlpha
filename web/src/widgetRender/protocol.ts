@@ -17,7 +17,7 @@ export interface WidgetRenderPayload {
   data?: Record<string, string> | null;
   /** Absolute URL ending in `/` that relative URLs in the widget resolve against. */
   base?: string | null;
-  /** The frame's width in CSS px (the widest chat column); the screenshot's too. */
+  /** The frame's width in CSS px (a full desktop chat's); the screenshot's too. */
   width: number;
   /**
    * A phone's column: after the main pass the frame is measured again at this

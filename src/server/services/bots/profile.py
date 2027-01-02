@@ -125,6 +125,10 @@ TONES: dict[BotTone, str] = {
 #: How wide a bubble is, by the device the turn was sent from (``--bot-cap``
 #: in the web's ``botSurface.css`` on a desktop; the phone's column on a phone).
 _BUBBLE_WIDTH = {"desktop": " up to 576 px wide", "phone": " about 350 px wide"}
+#: How much wider a widget is drawn than that: on a desktop it fills the chat
+#: column, in the frame its render check uses (``WIDGET_WIDTH`` in
+#: ``widget_render.py``); on a phone both are the column.
+_WIDGET_WIDTH = {"desktop": " up to 754 px wide"}
 
 
 def surface_rules(device: Optional[str], *, sends_messages: bool) -> str:
@@ -144,7 +148,8 @@ def surface_rules(device: Optional[str], *, sends_messages: bool) -> str:
     return (
         f"Surface web{on}: this is your chat with the user in the app{read} drawn "
         f"as chat bubbles{_BUBBLE_WIDTH.get(device or '', '')}. Markdown renders "
-        "in a bubble; a widget or chart you show appears as its own bubble, and a "
+        "in a bubble; a widget or chart you show appears as its own bubble"
+        f"{_WIDGET_WIDTH.get(device or '', '')}, and a "
         "file you link is attached under your message. Link a conversation you "
         "name as [its title](/chat/t/<handle or thread_id>), which opens it in "
         "the app."
