@@ -13,6 +13,7 @@ export function SubscriptionSummary({ provider, compact = false }: { provider: S
   const key = subscriptionKey(provider);
   const status = useOAuthStatus(provider).data;
   const connected = status?.state === 'connected';
+  const label = status?.state === 'disconnected' ? 'unavailable' : status?.state ?? 'unknown';
   const list = useAvailableModels(provider, { enabled: connected && !compact });
   const { metadata } = useAllModels();
   const plan = status?.plan_name ? planTitle(provider, status.plan_name) : null;
@@ -23,7 +24,7 @@ export function SubscriptionSummary({ provider, compact = false }: { provider: S
     <div className="flex items-center gap-2 text-sm">
       <span className="min-w-0 flex-1 truncate">{account ?? t(`models:modelAccess.${key}.name`)}</span>
       {plan && <span className="text-xs">{plan}</span>}
-      <StatusLabel status={status?.state === 'needs_reauth' ? 'needs_reauth' : connected ? 'connected' : 'unknown'} />
+      <StatusLabel status={label} />
     </div>
   );
   return (
@@ -35,7 +36,7 @@ export function SubscriptionSummary({ provider, compact = false }: { provider: S
         <span className="min-w-0 truncate text-sm font-medium" style={{ color: 'var(--color-text-primary)' }}>
           {account ?? t(`models:modelAccess.${key}.name`)}
         </span>
-        <StatusLabel status={status?.state === 'needs_reauth' ? 'needs_reauth' : connected ? 'connected' : 'unknown'} />
+        <StatusLabel status={label} />
       </div>
       {plan && <FactRow label={t('models:modelAccess.summary.plan')}>{plan}</FactRow>}
       {connected && (

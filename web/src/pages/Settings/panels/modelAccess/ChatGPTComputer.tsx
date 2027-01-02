@@ -1,7 +1,6 @@
 import { type ReactNode, useEffect, useRef, useState } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { changeChatGPTComputer, readOAuthError, switchToChatGPTServer } from '@/api/oauth';
+import { type OAuthStatus, readOAuthError } from '@/api/oauth';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { SubscriptionBefore } from '@/components/modelAccess/SubscriptionBefore';
 import { CopyButton } from '@/components/modelAccess/parts';
@@ -11,7 +10,7 @@ import { useOAuthStatus } from '@/hooks/useConfiguredProviders';
 import { authSessionCheck } from '@/lib/authResets';
 import { desktop } from '@/lib/desktop';
 import { useThisMac } from '@/pages/ChatAgent/hooks/useRemoteControl';
-import { queryKeys } from '@/lib/queryKeys';
+import { useChatGPTConnection } from '@/hooks/useModelAccessActions';
 import { ComputerSelect } from '@/pages/ChatAgent/components/ComputerSelect';
 import { useComputers } from '@/pages/ChatAgent/hooks/useComputers';
 import { liveComputers } from '@/pages/ChatAgent/utils/computerStatus';
@@ -34,27 +33,29 @@ export function ChatGPTComputer({ children, management, onConnected, removalOnly
   const active = status.computer_id ?? '';
   const route = active && status.relay_method === 'codex' ? 'codex:' + active : active;
   return (
-    <Location key={JSON.stringify([route, status.account_id])} active={route} activeAccount={status.account_id} enabled={!!status.relay_enabled}
-      management={management} removalOnly={removalOnly} connected={status.connected} onConnected={onConnected}
+    <Location key={JSON.stringify([route, status.account_id, status.relay_revision])} active={route} status={status}
+      management={management} removalOnly={removalOnly} onConnected={onConnected}
     >
       {children}
     </Location>
   );
 }
 
-function Location({ active, activeAccount, enabled, connected, children, management, onConnected, removalOnly }: Props & {
-  active: string; activeAccount?: string | null; enabled: boolean; connected: boolean;
+function Location({ active, status, children, management, onConnected, removalOnly }: Props & {
+  active: string; status: OAuthStatus;
 }) {
+  const { connected, account_id: activeAccount } = status;
+  const enabled = !!status.relay_enabled;
   const { t } = useTranslation('models', { keyPrefix: 'chatgptComputer' });
-  const client = useQueryClient();
+  const { mutateAsync: changeChatGPT, isPending: changing, reset } = useChatGPTConnection();
   const { data, isPending } = useComputers();
   const computers = liveComputers(data?.computers).filter(c => c.kind === 'ssh');
   const [target, setTarget] = useState(active);
   const codex = target.startsWith('codex:');
+  const method = codex ? 'codex' : 'official';
   const computerId = target.replace(/^codex:/, '');
-  const activeId = active.replace(/^codex:/, '');
+  const activeId = status.computer_id ?? '';
   const [command, setCommand] = useState('');
-  const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
   const [confirm, setConfirm] = useState(false);
   const here = useThisMac({ enabled: !!desktop?.signInChatGPT && !!target && !removalOnly, poll: false });
@@ -64,6 +65,7 @@ function Location({ active, activeAccount, enabled, connected, children, managem
   const native = !!(fingerprint && desktop?.signInChatGPT && desktop.cancelChatGPTSignIn);
   const attempt = useRef<AbortController | null>(null);
   const [waiting, setWaiting] = useState(false);
+  const busy = changing || waiting;
   const [code, setCode] = useState('');
   useEffect(() => () => attempt.current?.abort(), []);
   if (!active && !computers.length) return management ?? children;
@@ -76,10 +78,8 @@ function Location({ active, activeAccount, enabled, connected, children, managem
     attempt.current = request;
     setWaiting(true);
     setNotice('');
-    setBusy(true);
     try {
-      const method = codex ? 'codex' : 'official';
-      const prepared = await changeChatGPTComputer(computerId, method, 'prepare');
+      const prepared = await changeChatGPT({ computerId, method, action: 'prepare' });
       if (signal.aborted || !sameSession()) return;
       if (!prepared.machine_id) {
         setCommand(prepared.command ?? '');
@@ -103,51 +103,41 @@ function Location({ active, activeAccount, enabled, connected, children, managem
       if (!signal.aborted) {
         attempt.current = null;
         setWaiting(false);
-        setBusy(false);
         setCode('');
       }
     }
   }
 
   async function change(action: 'prepare' | 'select' | 'logout' | 'remove', account?: string) {
-    setBusy(true);
     setNotice('');
     try {
       const restore = action === 'select' && (removalOnly || !computerId);
-      const result = restore
-        ? await switchToChatGPTServer(activeId, activeAccount)
-        : await changeChatGPTComputer(computerId, codex ? 'codex' : 'official', action, account);
-      if (action === 'prepare') setCommand(result?.command ?? '');
+      const result = await changeChatGPT(restore
+        ? { action: 'server', computerId: activeId, accountId: activeAccount }
+        : {
+            action, computerId, method, expectedAccount: account,
+            expectedRevision: action === 'select' ? status.relay_revision ?? null : undefined,
+          });
+      if (action === 'prepare') setCommand(result.command ?? '');
       if (action === 'logout') {
         setConfirm(false);
         setCommand('');
-        setNotice(t(codex ? 'removed' : result?.revoked ? 'signedOut' : 'revocation'));
+        setNotice(t(codex ? 'removed' : result.revoked ? 'signedOut' : 'revocation'));
       }
-      if (action === 'remove' && result?.revoked === false) toast({ description: t('revocation') });
+      if (action === 'remove' && result.revoked === false) toast({ description: t('revocation') });
       if (action === 'select' || action === 'remove') {
         setCommand('');
         setConfirm(false);
-        await Promise.all([
-          client.invalidateQueries({ queryKey: queryKeys.oauth.status('codex'), exact: true }),
-          client.invalidateQueries({ queryKey: queryKeys.user.me() }),
-          client.invalidateQueries({ queryKey: queryKeys.platform.models() }),
-          client.resetQueries({ queryKey: queryKeys.providerModels.availableFor('codex-oauth') }),
-        ]);
         onConnected?.();
       }
     } catch (err) {
       const code = readOAuthError(err)?.code;
-      if (code === 'connection_changed') {
-        await client.invalidateQueries({ queryKey: queryKeys.oauth.status('codex'), exact: true });
-        return;
-      }
+      if (code === 'connection_changed') return;
       if (code === 'relay_setup_failed') {
         setNotice(t('setupFailed'));
         return;
       }
       setNotice(t(!removalOnly && action === 'select' && target ? 'checkFailed' : 'failed'));
-    } finally {
-      setBusy(false);
     }
   }
 
@@ -232,7 +222,7 @@ function Location({ active, activeAccount, enabled, connected, children, managem
         <Button size="sm" className="ml-auto" variant="outline" onClick={() => {
           attempt.current?.abort();
           attempt.current = null;
-          setBusy(false);
+          reset();
           setWaiting(false);
           setCode('');
         }}>{t('cancel')}</Button>

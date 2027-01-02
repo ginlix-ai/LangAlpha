@@ -1,5 +1,6 @@
 import { useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { SERVER_KEY, type ConfiguredProvider } from '@/hooks/useConfiguredProviders';
 import { isSubscriptionProvider } from '@/api/oauth';
@@ -107,7 +108,7 @@ export function ManageSheet({
       </section>
 
       <div
-        className={`flex flex-wrap items-center gap-2 border-t pt-3 ${chatgpt ? 'sticky bottom-0 mt-auto' : ''}`}
+        className={cn('flex flex-wrap items-center gap-2 border-t pt-3', chatgpt && 'sticky bottom-0 mt-auto')}
         style={{ borderColor: 'var(--color-border-muted)', background: 'var(--color-shell-float, var(--color-bg-elevated))' }}
       >
         {removable && (

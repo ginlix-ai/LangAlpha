@@ -1,7 +1,7 @@
 import { useCallback } from 'react';
-import { useQueryClient, type QueryClient } from '@tanstack/react-query';
+import { useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { queryKeys } from '@/lib/queryKeys';
-import { switchToChatGPTServer, disconnectOAuth, isSubscriptionProvider, subscriptionKey } from '@/api/oauth';
+import { changeChatGPTComputer, disconnectOAuth, isSubscriptionProvider, readOAuthError, subscriptionKey } from '@/api/oauth';
 import { deleteUserApiKey } from '@/api/model';
 import { useReadStoredPreferences } from './useStoredPreferences';
 import { useUpdatePreferences } from './useUpdatePreferences';
@@ -19,21 +19,44 @@ import { modelsLeavingWith } from '@/lib/connectionModels';
  * deployment's manifest alone, the same for every user, and a user's own
  * models and providers reach the client through their preferences.
  */
-export async function refreshAfterAccessChange(queryClient: QueryClient, provider: string): Promise<void> {
+export async function refreshAfterAccessChange(
+  queryClient: QueryClient, provider: string, change: 'provider' | 'relay' = 'provider',
+): Promise<void> {
   const oauthKey = isSubscriptionProvider(provider) ? queryKeys.oauth.status(subscriptionKey(provider)) : null;
   await Promise.all([
     queryClient.invalidateQueries({ queryKey: queryKeys.user.me() }),
-    queryClient.invalidateQueries({ queryKey: queryKeys.user.apiKeys() }),
+    change === 'provider' && queryClient.invalidateQueries({ queryKey: queryKeys.user.apiKeys() }),
     queryClient.invalidateQueries({ queryKey: queryKeys.platform.models() }),
-    // The server drops its cached list on every change; ours follows.
-    queryClient.invalidateQueries({ queryKey: queryKeys.providerModels.all }),
-    ...(oauthKey ? [queryClient.invalidateQueries({ queryKey: oauthKey })] : []),
+    // A ChatGPT switch can leave the same provider mounted. Drop searches
+    // and cancel pending refreshes before they can restore the old list.
+    change === 'relay'
+      ? queryClient.resetQueries({ queryKey: queryKeys.providerModels.availableFor(provider) })
+      : queryClient.invalidateQueries({ queryKey: queryKeys.providerModels.all }),
+    // Relay usage is keyed by route. Let the new status choose the reading
+    // instead of asking the departing computer for usage again.
+    oauthKey && queryClient.invalidateQueries({ queryKey: oauthKey, exact: change === 'relay' }),
   ]);
 }
 
 export function useRefreshAfterAccessChange() {
   const queryClient = useQueryClient();
   return useCallback((provider: string) => refreshAfterAccessChange(queryClient, provider), [queryClient]);
+}
+
+export function useChatGPTConnection() {
+  const client = useQueryClient();
+  const refresh = () => refreshAfterAccessChange(client, 'codex-oauth', 'relay');
+  return useMutation({
+    mutationFn: changeChatGPTComputer,
+    // Never queue a sign-in or a route change to run after reconnecting.
+    networkMode: 'always',
+    onSuccess: (_, { action }) => {
+      if (action === 'select' || action === 'server' || action === 'remove') return refresh();
+    },
+    onError: (err) => {
+      if (readOAuthError(err)?.code === 'connection_changed') return refresh();
+    },
+  });
 }
 
 /**
@@ -85,6 +108,7 @@ function usePruneReferences() {
  */
 export function useRemoveAccess() {
   const queryClient = useQueryClient();
+  const { mutateAsync: changeChatGPT } = useChatGPTConnection();
   const pruneReferences = usePruneReferences();
   const { configuredSet } = useConfiguredProviders();
 
@@ -92,13 +116,13 @@ export function useRemoveAccess() {
     const name = provider.provider;
     if (provider.computer_id && name === 'codex-oauth') {
       // The server sign-in and the user's saved models may still be in use.
-      await switchToChatGPTServer(provider.computer_id, provider.account_id);
-      return refreshAfterAccessChange(queryClient, name);
+      await changeChatGPT({ action: 'server', computerId: provider.computer_id, accountId: provider.account_id });
+      return;
     }
     if (isSubscriptionProvider(name)) await disconnectOAuth(name);
     else await deleteUserApiKey(name);
     await pruneReferences(name, configuredSet).finally(() => refreshAfterAccessChange(queryClient, name));
-  }, [pruneReferences, configuredSet, queryClient]);
+  }, [changeChatGPT, pruneReferences, configuredSet, queryClient]);
 }
 
 /**

@@ -37,7 +37,7 @@ export function useRefreshAvailableModels() {
     // Keep manual refreshes under the same prefix so a connection switch
     // cancels them along with initial reads and searches.
     const fresh = await queryClient.fetchQuery({
-      queryKey: [...queryKeys.providerModels.availableFor(provider), { refresh: true }],
+      queryKey: queryKeys.providerModels.refresh(provider),
       queryFn: ({ signal }) => getProviderAvailableModels(provider, { refresh: true, signal }),
       gcTime: 0,
       staleTime: 0,

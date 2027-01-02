@@ -302,8 +302,11 @@ export function ModelAccessSection() {
     return t('models:modelAccess.claudeCode.detail');
   };
 
-  const rowStatus = (p: ConfiguredProvider): RowStatus =>
-    p.state === 'needs_reauth' ? 'needs_reauth' : planUseOf(p)?.limit ? 'limit_reached' : 'connected';
+  const rowStatus = (p: ConfiguredProvider): RowStatus => {
+    if (p.state === 'disconnected') return 'unavailable';
+    if (p.state === 'needs_reauth') return 'needs_reauth';
+    return planUseOf(p)?.limit ? 'limit_reached' : 'connected';
+  };
 
   return (
     <div className="flex flex-col gap-4">

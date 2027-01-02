@@ -47,21 +47,28 @@ export const planTitle = (provider: SubscriptionProvider, planName: string | nul
 
 export type ConnectionState = 'connected' | 'needs_reauth' | 'disconnected';
 
-export async function switchToChatGPTServer(computerId: string, accountId: string | null | undefined) {
-  await api.delete('/api/v1/oauth/codex/relay', { params: { computer_id: computerId, account_id: accountId } });
-}
+type ChatGPTChange =
+  | { action: 'server'; computerId: string; accountId?: string | null }
+  | { action: 'prepare' | 'select' | 'logout' | 'remove'; computerId: string; method: 'codex' | 'official'; expectedAccount?: string; expectedRevision?: string | null };
 
 export async function changeChatGPTComputer(
-  computerId: string, method: 'codex' | 'official', action: 'prepare' | 'select' | 'logout' | 'remove',
-  expectedAccount?: string,
+  change: ChatGPTChange,
 ): Promise<{ machine_id?: string; command?: string; revoked?: boolean }> {
   const path = '/api/v1/oauth/codex/relay';
-  const { data } = await api.post(path, { computer_id: computerId, action, method, expected_account: expectedAccount });
+  if (change.action === 'server') {
+    await api.delete(path, { params: { computer_id: change.computerId, account_id: change.accountId } });
+    return {};
+  }
+  const { computerId, method, action, expectedAccount, expectedRevision } = change;
+  const { data } = await api.post(path, {
+    computer_id: computerId, action, method, expected_account: expectedAccount, expected_revision: expectedRevision,
+  });
   return data;
 }
 
 export interface OAuthStatus {
   relay_enabled?: boolean;
+  relay_revision?: string | null;
   relay_method?: 'official' | 'codex' | null;
   computer_id?: string | null;
   /** A connection is stored, whether or not it still works. */
@@ -114,6 +121,7 @@ export interface OAuthErrorDetail {
 function normalizeStatus(data: Partial<OAuthStatus> | null | undefined): OAuthStatus {
   const connected = data?.connected === true;
   return {
+    ...(data?.relay_revision ? { relay_revision: data.relay_revision } : {}),
     ...(data?.relay_enabled ? { relay_enabled: true } : {}),
     ...(data?.relay_method ? { relay_method: data.relay_method } : {}),
     ...(data?.computer_id ? { computer_id: data.computer_id } : {}),
