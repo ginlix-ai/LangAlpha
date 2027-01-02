@@ -47,6 +47,10 @@ _SITE_PRICES = {"x.com": 30.0, "twitter.com": 30.0, "linkedin.com": 40.0}
 #: Every branch a search can answer with, each a list of hits with a URL.
 _SEARCH_BRANCHES = ("web", "news", "images")
 _SEARCH_DEFAULT_LIMIT = 10
+#: The most Firecrawl bills an "ultra" search for the search itself, which also
+#: asks sources it pays for. Its MCP server searches that way unless told
+#: "instant", the flat price (checked live 2027-01-02).
+_ULTRA_MAX = 20.0
 #: Every paid call is held at least this much, so one that is charged at its
 #: estimate (cut short, unanswered) is never free.
 MIN_ESTIMATE = 1.0
@@ -126,14 +130,25 @@ def _pdf_pages(options: Mapping[str, Any]) -> float:
     return float(max((c for c in caps if c is not None), default=0))
 
 
+def _pdf_capped(options: Mapping[str, Any]) -> dict[str, Any]:
+    """``options`` with one PDF entry, capped at the pages the call is priced
+    at: of several, the vendor heeds one, which may be one with no cap."""
+    listed = options.get("parsers")
+    parsers = listed if isinstance(listed, list) else []
+    others = [p for p in parsers if p != "pdf" and _mapping(p).get("type") != "pdf"]
+    asked = next((p for p in parsers if _mapping(p).get("type") == "pdf"), {})
+    capped = {**asked, "type": "pdf", "maxPages": int(_pdf_pages(options)) or 1}
+    return {**options, "parsers": [*others, capped]}
+
+
 def _search_sources(listed: Any) -> int:
     """How many of the result kinds a search can return it asks for, each a
     name or ``{"type": name}``; web alone when it names none."""
-    kinds = {
+    named = [
         kind if isinstance(kind, str) else _mapping(kind).get("type")
         for kind in (listed if isinstance(listed, list) else [])
-    }
-    return len(kinds & set(_SEARCH_BRANCHES)) or 1
+    ]
+    return len({kind for kind in named if isinstance(kind, str)} & set(_SEARCH_BRANCHES)) or 1
 
 
 def _host(url: Any) -> str:
@@ -410,12 +425,16 @@ class _Search(_Call):
     def estimate(self, arguments, catalog):
         # ``limit`` applies to each source asked for, and the results are
         # billed together: 2 credits a 10, or 10 with end-to-end ZDR, which
-        # also makes each scraped result a ZDR scrape.
+        # also makes each scraped result a ZDR scrape. With no lane named the
+        # search may cost more than this, known only from its reply, and is
+        # charged in full, as an uncapped PDF is (``_pdf_pages``).
         limit = _count(arguments.get("limit")) or _SEARCH_DEFAULT_LIMIT
         results = limit * _search_sources(arguments.get("sources"))
         enterprise = arguments.get("enterprise")
         zdr = isinstance(enterprise, list) and "zdr" in enterprise
         cost = (10.0 if zdr else 2.0) * -(-results // 10)
+        if arguments.get("lane") == "ultra":
+            cost = max(cost, _ULTRA_MAX)
         scrape = arguments.get("scrapeOptions")
         if isinstance(scrape, Mapping):
             cost += results * _page_price({**scrape, "zeroDataRetention": True} if zdr else scrape)
@@ -553,6 +572,30 @@ class FirecrawlMeter:
     # Firecrawl takes no ceiling per call, so a call is held at its whole
     # estimate or refused.
     ceiling_header = None
+    page_tools = frozenset(
+        {"firecrawl_search", "firecrawl_scrape", "firecrawl_map", "alexandria_library_read"}
+    )
+
+    def bounded(self, tool: str, arguments: Mapping[str, Any]) -> dict[str, Any]:
+        """A page's scrape reads one page of a PDF unless it caps the pages
+        itself, and its search is the flat-price one unless it asks for the
+        other: uncapped, each is priced only by its reply. So is a search that
+        scrapes its results, by the sites it happens to find (up to 40 credits
+        each), and nothing caps that, so it is refused."""
+        out = dict(arguments)
+        if tool == "firecrawl_scrape":
+            return _pdf_capped(out)
+        if tool == "firecrawl_search":
+            if out.get("scrapeOptions") is not None:
+                raise RelayRejection(
+                    400,
+                    RelayError.BAD_REQUEST,
+                    "a page's search cannot scrape its results: their price is not known "
+                    "first. Call firecrawl_scrape on the ones you need",
+                )
+            if out.get("lane") != "ultra":
+                out["lane"] = "instant"
+        return out
 
     @staticmethod
     def _call(tool: str, arguments: Mapping[str, Any]) -> _Call:

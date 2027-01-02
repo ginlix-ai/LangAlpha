@@ -45,6 +45,37 @@ const LABEL_KEYS: ReadonlyMap<Scope, string> = new Map(SCOPE_TABLE.map((entry) =
 /** Its words in the consent bar; only a scope this build has is ever pending there. */
 export const scopeLabelKey = (scope: Scope): string => LABEL_KEYS.get(scope) ?? scope;
 
+/**
+ * A tool of one of the user's connectors, declared beside the scopes as
+ * `mcp:<server>/<tool>` in the server's own spelling (`pageTools.ts`). Which
+ * ones exist is the user's, not the build's, so it is known by its shape.
+ */
+const TOOL_SCOPE = /^mcp:[\w.-]{1,128}\/[^\s,@!]{1,256}$/;
+export const isToolScope = (s: unknown): s is Scope => typeof s === 'string' && TOOL_SCOPE.test(s);
+/** A tool as the user's answer for it is kept (`toolGrant`): by its server's own name, which may hold what a scope cannot. */
+const TOOL_GRANT = /^mcp:[\w.-]{1,128}\/.{1,256}@[\w-]+[!$]?$/s;
+export const isToolGrant = (s: string): boolean => TOOL_GRANT.test(s);
+/** Ends the grant of a tool the page may spend on. */
+export const PAID_MARK = '$';
+const isPaidGrant = (s: string): boolean => isToolGrant(s) && s.endsWith(PAID_MARK);
+/** What lets a page spend: the tools, and the limit. */
+export const isPaidLeave = (s: string): boolean => isPaidLimit(s) || isPaidGrant(s);
+/** The most a page may spend on paid data in a day, in credits, as it is kept among its grants (`page_paid.py` reads it). */
+const PAID_LIMIT = /^paid:([1-9]\d{0,5})$/;
+/** The limit suggested when the page first asks. */
+export const DEFAULT_PAID_LIMIT = 200;
+export const paidLimitGrant = (credits: number): string => `paid:${credits}`;
+export const isPaidLimit = (s: string): boolean => PAID_LIMIT.test(s);
+export function paidLimit(granted: ReadonlySet<string>): number | null {
+  for (const s of granted) {
+    const held = PAID_LIMIT.exec(s);
+    if (held) return Number(held[1]);
+  }
+  return null;
+}
+/** How many tools one page may declare, as the server takes them. */
+const MAX_TOOL_SCOPES = 50;
+
 export const isScope = (s: unknown): s is Scope => typeof s === 'string' && SCOPES.includes(s);
 
 const SCOPE_OWNERS: ReadonlyMap<Scope, string | undefined> = new Map(SCOPE_TABLE.map((entry) => [entry.scope, entry.pack]));
@@ -76,7 +107,8 @@ export type OpenTarget =
   | { workspace: string }
   | { kind: string; to: string };
 
-export type ErrorCode = 'scope' | 'rate' | 'bad_request' | 'unavailable' | 'failed';
+/** `reauth`, `refused` and `tool` are a connector's: it must be signed in to again, the call is not one a page may make, the tool answered with an error. `limit` is paid data stopped by the page's daily limit or the user's credits. */
+export type ErrorCode = 'scope' | 'rate' | 'bad_request' | 'unavailable' | 'failed' | 'reauth' | 'refused' | 'tool' | 'limit';
 
 /**
  * App → page, as `parseAppMessage` reads it: every field checked. `doc` is the
@@ -130,8 +162,8 @@ export function parseAppMessage(data: unknown, offered: OfferedPacks = BUILD_PAC
   const doc = text(data.doc)?.slice(0, 64) ?? null;
   switch (data.type) {
     case 'hello': {
-      const scopes = Array.isArray(data.scopes) ? [...new Set(data.scopes.filter(isScope))] : [];
-      return { doc, type: 'hello', scopes };
+      const asked: unknown[] = Array.isArray(data.scopes) ? [...new Set(data.scopes)] : [];
+      return { doc, type: 'hello', scopes: [...asked.filter(isScope), ...asked.filter(isToolScope).slice(0, MAX_TOOL_SCOPES)] };
     }
     case 'req':
     case 'sub': {

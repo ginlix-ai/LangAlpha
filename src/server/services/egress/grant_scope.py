@@ -46,6 +46,12 @@ def _header_candidate(server: Any) -> bool:
     return bool(server.transport == "http" and server.url)
 
 
+def relayable(server: Any) -> bool:
+    """Whether a user's row can earn a grant at all: with a sign-in, or as an
+    address of its own. One that cannot is called only from the computer."""
+    return bool(server.oauth_connection_id) or _header_candidate(server)
+
+
 def _probe_ok(server: Any, snapshots: ToolSnapshotIndex) -> bool:
     """Whether this row's own headers were last seen working.
 
@@ -79,8 +85,10 @@ async def grant_refs(
 
     A connection outranks the row's own headers: while it is servable the relay
     has a token to spend, and a row must never carry two credentials for one
-    address. Everything else that is remote, directly bound and probing clean
-    earns a header grant naming the row.
+    address. Everything else that is remote and probing clean earns a header
+    grant naming the row, whichever path its tools are bound to: the sandbox
+    dials such a server itself, but a page the agent wrote reaches it only
+    through the host.
 
     Every OAuth connection earns one, bound directly or not, because the
     sandbox's generated wrappers dial the relay for all of them.
@@ -88,7 +96,6 @@ async def grant_refs(
     ``snapshots`` is the probe index; pass one already built, or leave it out
     and it is read only if some row could actually earn a header grant.
     """
-    plans = resolved.binding_plans_by_name
     refs: list[GrantRef] = []
     for entry in resolved.entries:
         if entry.state is not State.ACTIVE:
@@ -134,8 +141,6 @@ async def grant_refs(
                 # opened the Plugins page. A row that has an answer is left
                 # alone, whatever the answer was.
                 _kick_probe(user_id, entry.name)
-                continue
-            if entry.name not in plans:
                 continue
             if snapshots is None:
                 snapshots = await user_snapshots(user_id)

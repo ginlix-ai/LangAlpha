@@ -18,6 +18,7 @@ import pytest
 
 from harness.config.core import MAX_RELAY_TIMEOUT_S
 from src.server.services.egress import limits as limits_mod
+from src.server.services.egress.relay_jwt import LANE_PAGE
 from src.server.services.egress.limits import (
     CONCURRENCY_LIMIT,
     RATE_LIMIT_RPM,
@@ -168,6 +169,23 @@ def _held(redis: _FakeRedis, grant_id: str) -> int:
 # ---------------------------------------------------------------------------
 # Rate
 # ---------------------------------------------------------------------------
+
+
+class TestPageLane:
+    """A dashboard left open spends a budget of its own on the same grant."""
+
+    @pytest.mark.asyncio
+    async def test_a_page_out_of_budget_leaves_the_agent_its_whole_one(self, redis, frozen_clock):
+        per_minute, _ = limits_mod.LANE_BUDGETS[LANE_PAGE]
+        for _ in range(per_minute):
+            async with acquire_slot(GRANT_A, lane=LANE_PAGE):
+                pass
+        with pytest.raises(RelayLimited):
+            async with acquire_slot(GRANT_A, lane=LANE_PAGE):
+                pass
+        for _ in range(RATE_LIMIT_RPM):
+            async with acquire_slot(GRANT_A):
+                pass
 
 
 class TestRateLimit:

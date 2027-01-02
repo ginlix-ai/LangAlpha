@@ -82,15 +82,22 @@ describe('useAppScopes', () => {
   it('takes one grant back and leaves the rest, the other frames\' included', async () => {
     const { result } = setup('abc#1', { 'abc#1': ['portfolio', 'threads'], other: ['portfolio'] });
     await act(async () => {
-      await result.current.revoke(['portfolio']);
+      await result.current.revoke((g) => g === 'portfolio');
     });
     expect(mocks.updates[0].app_scopes).toEqual({ 'abc#1': ['threads'], other: ['portfolio'] });
+  });
+
+  it('holds one daily limit, the last one chosen', async () => {
+    const { result } = setup('pg', { pg: ['mcp:m/run@c', 'paid:200'] });
+    await act(async () => { await result.current.grant(['paid:1000']); });
+    expect(mocks.updates[0].app_scopes).toEqual({ pg: ['mcp:m/run@c', 'paid:1000'] });
+    await waitFor(() => expect([...result.current.granted]).toEqual(['mcp:m/run@c', 'paid:1000']));
   });
 
   it('lands two changes begun together, the second built on the first', async () => {
     const { result } = setup('abc#1', { 'abc#1': ['portfolio', 'threads'] });
     await act(async () => {
-      await Promise.all([result.current.revoke(['portfolio']), result.current.revoke(['threads'])]);
+      await Promise.all([result.current.revoke((g) => g === 'portfolio'), result.current.revoke((g) => g === 'threads')]);
     });
     expect(mocks.updates.at(-1)?.app_scopes).toEqual({ 'abc#1': [] });
   });
@@ -100,7 +107,7 @@ describe('useAppScopes', () => {
     mocks.failNextUpdate = true;
     let saved: boolean | undefined;
     await act(async () => {
-      saved = await result.current.revoke(['portfolio']);
+      saved = await result.current.revoke((g) => g === 'portfolio');
     });
     expect(saved).toBe(false);
     expect(mocks.toasts).toEqual([expect.objectContaining({ title: "Couldn't save that choice. Try again." })]);

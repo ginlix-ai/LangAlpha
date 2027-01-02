@@ -57,6 +57,7 @@ const source = (over: Partial<DashboardSource>): DashboardSource => ({
   sandbox: '',
   title: null,
   grantKey: null,
+  workspaceId: null,
   away: null,
   refresh: vi.fn(),
   refreshing: false,

@@ -27,6 +27,18 @@ export type PreferenceKeyWrite<T, R = never, A extends { next: T } = { next: T }
 
 const writing = (qc: QueryClient) => qc.isMutating({ mutationKey: PREFERENCE_MUTATION_KEY }) > 0;
 
+/** Once no write of this tab's is under way: until then the cache may say what the server does not know yet. */
+export function preferencesSettled(qc: QueryClient): Promise<void> {
+  if (!writing(qc)) return Promise.resolve();
+  return new Promise((resolve) => {
+    const stop = qc.getMutationCache().subscribe(() => {
+      if (writing(qc)) return;
+      stop();
+      resolve();
+    });
+  });
+}
+
 /**
  * The latest row to build a write on. While this tab has a write in flight
  * the cache already holds it and the server may not, so the cache wins;

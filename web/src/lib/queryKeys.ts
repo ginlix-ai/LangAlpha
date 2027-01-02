@@ -245,6 +245,13 @@ export const queryKeys = {
   appBridge: {
     all:    ['appBridge'],
     method: (method: string, args: unknown) => [...queryKeys.appBridge.all, method, args],
+    /** What the server says of the connector tools a page declared. */
+    tools: (workspaceId: string, asked: readonly string[]) => [...queryKeys.appBridge.all, 'tools', workspaceId, asked],
+    /** What a page's paid data cost in a day. */
+    spend: (grantKey: string) => [...queryKeys.appBridge.all, 'spend', grantKey],
+    /** One tool's answer, by its server and the connector that name stands for: two servers can be two accounts at one address. */
+    tool: (workspaceId: string, server: string, connector: string | null, tool: string, args: unknown) =>
+      [...queryKeys.appBridge.all, 'tool', workspaceId, server, connector, tool, args],
   },
   // One projection of a machine: the list. A detail entry would be a second
   // place for a status to disagree with itself, and every surface that shows a

@@ -46,7 +46,11 @@
   "access": {
     "label": "Data access",
     "title": "What this dashboard can read",
-    "hint": "Market data is always available. These are yours, so it reads them only while you allow it.",
+    "hint": "Market data is always available. It reads these only while you allow it.",
+    "connector": "{{name}} data",
+    "tool": "{{tool}} in {{name}} (may change things there)",
+    "paid": "Paid data from {{names}}",
+    "spent": "{{credits}} credits used in the last 24 hours",
     "scope": {
       "portfolio": "Portfolio",
       "threads": "Recent threads"

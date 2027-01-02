@@ -342,6 +342,7 @@ src.server.pack_api.connectors.Curation.allow_unclassified: field #6 bool = True
 src.server.pack_api.connectors.Curation.always_denied: field #2 frozenset[str] = frozenset()
 src.server.pack_api.connectors.Curation.oauth_scopes: field #5 Mapping[str, tuple[str, ...]] = ...
 src.server.pack_api.connectors.Curation.overlays: field #3 Mapping[str, Mapping[str, str]] = ...
+src.server.pack_api.connectors.Curation.reads: field #7 frozenset[str] = frozenset()
 src.server.pack_api.connectors.Curation.tools: field #1 Mapping[str, tuple[str, ...]] = ...
 src.server.pack_api.connectors.GovernedFrame: protocol
 src.server.pack_api.connectors.GovernedFrame.audit: implement method def (self, machine: str, status: int) -> None
@@ -351,6 +352,7 @@ src.server.pack_api.connectors.Group.allowed_bindings: field #7 frozenset[Bindin
 src.server.pack_api.connectors.Group.default_binding: field #6 Binding = 'computer'
 src.server.pack_api.connectors.Group.key: required field #1 str
 src.server.pack_api.connectors.Group.order: required field #2 int
+src.server.pack_api.connectors.Group.reads: field #8 bool = False
 src.server.pack_api.connectors.Group.requires: field #3 tuple[str, ...] = ()
 src.server.pack_api.connectors.Group.rule_gated: field #5 bool = False
 src.server.pack_api.connectors.Group.words: field #4 str = ''
@@ -497,6 +499,7 @@ src.server.pack_api.relay.RelayError.NOT_FOUND: member 'not_found'
 src.server.pack_api.relay.RelayError.ORG_CONNECTOR_UNAVAILABLE: member 'org_connector_unavailable'
 src.server.pack_api.relay.RelayError.ORG_SIGN_IN_REQUIRED: member 'org_sign_in_required'
 src.server.pack_api.relay.RelayError.ORG_UNREACHABLE: member 'org_unreachable'
+src.server.pack_api.relay.RelayError.PAGE_LIMIT: member 'page_limit'
 src.server.pack_api.relay.RelayError.POLICY_MISSING: member 'policy_missing'
 src.server.pack_api.relay.RelayError.POLICY_WITHHELD: member 'policy_withheld'
 src.server.pack_api.relay.RelayError.REFRESH_IN_PROGRESS: member 'refresh_in_progress'

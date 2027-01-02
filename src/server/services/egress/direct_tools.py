@@ -187,7 +187,7 @@ def admit_within_budget(
     return admitted, dropped
 
 
-def relay_http_client(**kwargs: Any) -> Any:
+def relay_http_client(*, refusals: list[str] | None = None, **kwargs: Any) -> Any:
     """The MCP client's HTTP client, carrying the order grant when there is one.
 
     The grant is per call and the session is per turn, so it cannot be a header
@@ -197,6 +197,9 @@ def relay_http_client(**kwargs: Any) -> Any:
 
     Built by the SDK's own factory: a bare ``AsyncClient`` would drop the read
     timeout to five seconds and cut every slow vendor call.
+
+    ``refusals`` collects the relay's own refusal codes (``X-Relay-Error``),
+    which the MCP client's errors do not carry.
     """
     from mcp.shared._httpx_utils import create_mcp_http_client
 
@@ -210,6 +213,13 @@ def relay_http_client(**kwargs: Any) -> Any:
     kwargs.pop("follow_redirects", None)
     client = create_mcp_http_client(**{k: v for k, v in kwargs.items() if v is not None})
     client.event_hooks.setdefault("request", []).append(attach_grant)
+    if refusals is not None:
+
+        async def note_refusal(response: Any) -> None:
+            if code := response.headers.get("x-relay-error"):
+                refusals.append(code)
+
+        client.event_hooks.setdefault("response", []).append(note_refusal)
     return client
 
 
@@ -247,7 +257,12 @@ async def answer_vendor_elicitation(
     return ElicitResult(action="decline")
 
 
-def _relay_transport(url: str, headers: dict[str, str], check_results: bool = True) -> Any:
+def _relay_transport(
+    url: str,
+    headers: dict[str, str],
+    check_results: bool = True,
+    refusals: list[str] | None = None,
+) -> Any:
     """fastmcp's HTTP transport, reading a streamed reply up to the relay's own
     cap. The SDK's default ends the session at 1 MiB, which a connector's page
     or a large result passes, and fastmcp has no setting for it."""
@@ -264,7 +279,7 @@ def _relay_transport(url: str, headers: dict[str, str], check_results: bool = Tr
         ) -> AsyncIterator[Any]:
             options = transport_options or TransportOptions()
             async with (
-                relay_http_client(headers=dict(self.headers)) as http_client,
+                relay_http_client(headers=dict(self.headers), refusals=refusals) as http_client,
                 streamable_http_client(
                     self.url,
                     http_client=http_client,
@@ -279,7 +294,13 @@ def _relay_transport(url: str, headers: dict[str, str], check_results: bool = Tr
     return RelayTransport(url=url, headers=headers)
 
 
-def relay_mcp_client(grant_id: str, *, token: str, check_results: bool = True) -> Any:
+def relay_mcp_client(
+    grant_id: str,
+    *,
+    token: str,
+    check_results: bool = True,
+    refusals: list[str] | None = None,
+) -> Any:
     """One MCP client dialling the host's own relay on loopback for one grant.
 
     The only construction of it, because everything that makes a host-side call
@@ -291,7 +312,7 @@ def relay_mcp_client(grant_id: str, *, token: str, check_results: bool = True) -
     ``check_results`` holds a result to the tool's output schema, which a new
     session lists the server's tools for once the call has run. A caller that
     opens one per call leaves it off, or a call that worked is reported failed
-    when that listing fails.
+    when that listing fails. ``refusals`` is ``relay_http_client``'s.
     """
     from fastmcp import Client
 
@@ -300,6 +321,7 @@ def relay_mcp_client(grant_id: str, *, token: str, check_results: bool = True) -
             f"{SERVER_LOOPBACK_URL}/v1/egress/{grant_id}",
             {"Authorization": f"Bearer {token}"},
             check_results,
+            refusals,
         ),
         # Declared, not only answered: a vendor that confirms its own orders
         # refuses the call outright from a client that cannot be asked.

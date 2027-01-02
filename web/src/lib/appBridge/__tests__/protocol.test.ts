@@ -8,6 +8,12 @@ describe('parseAppMessage', () => {
       .toEqual({ type: 'hello', scopes: ['news'], doc: 'd1' });
   });
 
+  it("takes a connector's tool as a scope in its own spelling, and nothing shaped like a grant", () => {
+    const tool = 'mcp:Draw-Board/getBoards';
+    const hello = parseAppMessage({ la: 1, type: 'hello', scopes: [tool, 'mcp:draw', 'mcp:/x', 'mcp:draw/', 'mcp:draw/x@c1', 'mcp:draw/x!'] });
+    expect(hello).toMatchObject({ scopes: [tool] });
+  });
+
   it('reads scopes that are not a list as none', () => {
     expect(parseAppMessage({ la: 1, type: 'hello', scopes: 'news' })).toEqual({ type: 'hello', scopes: [], doc: null });
   });

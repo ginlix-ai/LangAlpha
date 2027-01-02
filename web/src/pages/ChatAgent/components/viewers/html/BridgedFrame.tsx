@@ -101,7 +101,7 @@ interface BridgedFrameProps {
    * file's `/a/` code, which keys what the owner let it read. `active` is the
    * bridge's: false while the frame is mounted out of sight.
    */
-  kit?: Pick<BridgeOptions, 'grantKey' | 'active'>;
+  kit?: Pick<BridgeOptions, 'grantKey' | 'active' | 'workspaceId'>;
   /** The longest a first load stays covered: past it the page shows as it draws, for one waiting on a slow script or image. Without it the cover waits for the load. */
   coverCapMs?: number;
 }
@@ -322,7 +322,7 @@ export function BridgedFrame({
       })}
       {kit && frame && !notice && (
         <div className="bridged-frame-kit">
-          <AppBridge frameRef={frameRef} src={frame.src} sandbox={frame.sandbox} loaded={loaded} grantKey={kit.grantKey} active={kit.active} subject="page" />
+          <AppBridge frameRef={frameRef} src={frame.src} sandbox={frame.sandbox} loaded={loaded} grantKey={kit.grantKey} workspaceId={kit.workspaceId} active={kit.active} subject="page" />
         </div>
       )}
       {frame && !notice && overlay && (

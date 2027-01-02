@@ -90,6 +90,11 @@ class MonidMeter:
     # what the user has left and the adapter is told it
     # (``X-Relay-Max-Cost-Micro-Usd``).
     ceiling_header = "X-Relay-Max-Cost-Micro-Usd"
+    page_tools = frozenset({_RUN})
+
+    def bounded(self, tool: str, arguments: Mapping[str, Any]) -> dict[str, Any]:
+        """As they are: every channel's card caps its price."""
+        return dict(arguments)
 
     def is_paid(self, tool: str) -> bool:
         # Every tool on this server spends the deployment's key; only

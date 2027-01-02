@@ -236,6 +236,7 @@ def _reply(payload: dict) -> bytes:
 
 def _call(arguments: dict) -> MeteredCall:
     prepared = MagicMock()
+    prepared.claims.page = None
     prepared.grant = {"user_id": USER, "server_name": "monid"}
     prepared.canonical = CanonicalRequest(
         body=b"",
@@ -273,7 +274,7 @@ async def test_a_reply_settles_at_its_reported_cost(result, credits, staged):
     ):
         await call.finish(200, complete=True)
 
-    settle.assert_awaited_once_with(USER, 9, credits=credits, job_ref=None, price=0.001)
+    settle.assert_awaited_once_with(USER, 9, credits=credits, job_ref=None, price=0.001, page_limit=None)
     assert stage.await_count == (1 if staged else 0)
     if staged:
         (source,) = stage.await_args.kwargs["sources"]

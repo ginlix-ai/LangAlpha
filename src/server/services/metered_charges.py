@@ -103,14 +103,31 @@ def _by_service(rows: Iterable[dict[str, Any]]) -> dict[str, tuple[int, Decimal]
     return out
 
 
+#: What a page's paid calls carry as their ``call_id``. The colon keeps it out
+#: of the alphabet a command's id is held to, so no sandbox can send one.
+PAGE_TAG_PREFIX = "page:"
+
+
 async def _charge(conn: Any, user_id: str, thread_id: str, workspace_id: str, rows: list) -> None:
     """Write the usage rows charging ``rows`` to a thread, on ``conn``: one
     per vendor, so a row's credits are one service's and a reader sums them
     by service without splitting a row. Its credits are exactly the sum of
-    its calls' stored credits; the unit count rides along for display."""
+    its calls' stored credits; the unit count rides along for display.
+
+    What a page spent is on rows of its own, marked ``by_page``: a usage row
+    needs a thread, but the thread's own totals leave those out."""
     from src.server.services.persistence.usage import persist_between_turns
 
-    for name, (units, credits) in _by_service(rows).items():
+    def by_page(row: dict[str, Any]) -> bool:
+        return (row.get("call_id") or "").startswith(PAGE_TAG_PREFIX)
+
+    charges = [
+        (name, units, credits, paged)
+        for paged in (False, True)
+        if (taken := [row for row in rows if by_page(row) is paged])
+        for name, (units, credits) in _by_service(taken).items()
+    ]
+    for name, units, credits, paged in charges:
         if units > 0:
             await persist_between_turns(
                 thread_id=thread_id,
@@ -119,6 +136,7 @@ async def _charge(conn: Any, user_id: str, thread_id: str, workspace_id: str, ro
                 verb=PAID_DATA_CALLS,
                 tool_usage={name: units},
                 infrastructure_credits=credits,
+                by_page=paged,
                 conn=conn,
             )
 
@@ -130,15 +148,19 @@ async def settle_call(
     credits: float | None,
     job_ref: str | None,
     price: float | None,
+    page_limit: float | None = None,
 ) -> None:
     """Settle a paid call and charge it to its thread in one transaction, at
-    ``price`` per vendor unit times the rate its hold stored. Raises on
+    ``price`` per vendor unit times the rate its hold stored, a page's never
+    past its ``page_limit``. Raises on
     failure, which leaves the hold to be taken as stale."""
     from src.server.database.metered_vendor_calls import settle, stamp_collected
     from src.server.database.pool import get_db_connection
 
     async with get_db_connection() as conn, conn.transaction():
-        row = await settle(conn, hold_id, credits=credits, job_ref=job_ref, price=price)
+        row = await settle(
+            conn, hold_id, credits=credits, job_ref=job_ref, price=price, page_limit=page_limit
+        )
         if row is not None and row["thread_workspace_id"]:
             await _charge(conn, user_id, row["thread_id"], row["thread_workspace_id"], [row])
             await stamp_collected(conn, [row["id"]])

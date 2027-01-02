@@ -89,7 +89,7 @@ function DashboardFrame({ dashboard, source, switcher, onSetAside }: DashboardFr
   // another, with grants of its own, and asks for itself.
   const [notNowFor, setNotNowFor] = useState<string | null>(null);
   const { url } = source;
-  const next: Layer | null = url ? { url, sandbox: source.sandbox, grantKey: source.grantKey } : null;
+  const next: Layer | null = url ? { url, sandbox: source.sandbox, grantKey: source.grantKey, workspaceId: source.workspaceId } : null;
   // The same address is the same frame, told whatever its source now says.
   const onScreen = next && front && front.url !== next.url ? front : next;
   const grantKey = onScreen?.grantKey ?? null;
@@ -133,6 +133,7 @@ function DashboardFrame({ dashboard, source, switcher, onSetAside }: DashboardFr
             {grantKey && asked && (
               <DashboardAccess
                 grantKey={grantKey}
+                workspaceId={onScreen?.workspaceId ?? null}
                 asked={asked}
                 // The bar does not ask for what was just taken back, and the
                 // frame starts over without what it may no longer read.
@@ -178,6 +179,7 @@ function DashboardFrame({ dashboard, source, switcher, onSetAside }: DashboardFr
               }}
               bridge={{
                 grantKey: layer.grantKey,
+                workspaceId: layer.workspaceId,
                 subject: page ? 'page' : 'app',
                 active: shown,
                 consent: {
@@ -221,6 +223,7 @@ interface Layer {
   url: string;
   sandbox: string;
   grantKey: string | null;
+  workspaceId: string | null;
 }
 
 interface FrameLayerProps {

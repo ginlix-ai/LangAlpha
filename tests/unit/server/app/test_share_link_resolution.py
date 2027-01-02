@@ -567,6 +567,7 @@ async def test_metadata_app_opens_for_the_owner_only():
     assert body == {
         "kind": "app",
         "title": "App on port 8080",
+        "workspace_id": WS_ID,
         # With the URL: the grant is keyed by the command this URL's app runs.
         "command_key": "c0ffee",
         "url": "https://preview.example.com/signed/dash.html?token=abc",

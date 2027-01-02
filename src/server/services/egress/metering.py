@@ -159,6 +159,15 @@ class Meter(Protocol):
 
     def refusal(self, tool: str, arguments: Mapping[str, Any]) -> RelayRejection | None: ...
 
+    #: The tools a page the agent wrote may call with nobody watching: one
+    #: call, one answer, at a cost known before it is sent.
+    page_tools: frozenset[str]
+
+    #: A page's arguments as they are sent, with a bound put on whatever would
+    #: otherwise be priced only by its reply. Raises ``RelayRejection`` for a
+    #: call nothing can bound.
+    def bounded(self, tool: str, arguments: Mapping[str, Any]) -> dict[str, Any]: ...
+
     #: What the call's ledger row names it, which is what a thread's usage and
     #: a command's report list it as: the tool, unless one tool fronts many.
     #: Never an argument as sent: a caller's own text must not land there.
@@ -468,6 +477,7 @@ class MeteredCall:
             credits=read.charge.credits if read.charge is not None else None,
             job_ref=read.job_ref,
             price=self.price,
+            page_limit=page.limit if (page := self.prepared.claims.page) else None,
         )
 
     async def finish(self, status: int | None, *, complete: bool) -> None:
@@ -648,7 +658,10 @@ async def admit(
         logger.error("[egress_meter] %s priced a %s call at %r", meter.vendor, tool, estimate)
         raise unavailable
     allowed = balance.allowed
-    call_id = outcomes.valid_call_id(header(headers, CALL_HEADER))
+    # A page's call belongs to no command and no thread: its tag goes on the
+    # ledger row alone, so nothing stages its reply as a turn's source.
+    page = prepared.claims.page
+    call_id = None if page else outcomes.valid_call_id(header(headers, CALL_HEADER))
     thread_id = await _thread_of(prepared.claims.computer_id, call_id)
     # The hold's id as soon as it is written, so a cancellation that lands
     # after its commit, before this returns a call to own it, can still free
@@ -659,7 +672,8 @@ async def admit(
             user_id=grant["user_id"],
             computer_id=prepared.claims.computer_id,
             workspace_id=prepared.claims.workspace_id,
-            call_id=call_id,
+            call_id=page.tag if page else call_id,
+            page_limit=page.limit if page else None,
             thread_id=thread_id,
             vendor=meter.vendor,
             tool=meter.listed_as(tool, arguments),
@@ -691,6 +705,10 @@ async def admit(
             raise unavailable from e
         raise
     verdict = reservation.verdict
+    if verdict == "page_limit":
+        raise RelayRejection(
+            402, RelayError.PAGE_LIMIT, "this page has reached its daily limit for paid data"
+        )
     if verdict == "charges_pending":
         raise RelayRejection(
             402, RelayError.CHARGES_PENDING, "earlier paid calls are not charged yet"

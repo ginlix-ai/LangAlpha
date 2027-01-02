@@ -66,7 +66,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import TYPE_CHECKING
 
-from src.packs.finance.brokerage_curation import CURATION, UNCURATED
+from src.packs.finance.brokerage_curation import CURATION, READS, UNCURATED
 from src.server.services.brokerage_tool_overlays import PARAM_OVERLAYS
 from src.server.services.brokerages import brokerage_by_name, brokerage_for_url
 from src.server.services.connector_families import (
@@ -141,6 +141,10 @@ class CapabilityGroup:
     # How a refusal names the group to a person, which the page shows as
     # sent; empty, the key is respelled.
     words: str = ""
+    # Every tool in it only reads, at every brokerage: what a page the agent
+    # wrote may call with nobody watching. A group with a single write in it
+    # is not one; ``brokerage_curation.READS`` names the reads in those.
+    reads: bool = False
 
     def __post_init__(self) -> None:
         # The clamp falls back to the default, so a default outside the
@@ -153,7 +157,7 @@ class CapabilityGroup:
 
 
 GROUPS: tuple[CapabilityGroup, ...] = (
-    CapabilityGroup(key="market_data", order=10, tone="neutral"),
+    CapabilityGroup(key="market_data", order=10, tone="neutral", reads=True),
     CapabilityGroup(key="watchlists", order=20, tone="neutral"),
     CapabilityGroup(key="scanners", order=30, tone="neutral"),
     CapabilityGroup(key="alerts", order=40, tone="neutral"),
@@ -161,7 +165,11 @@ GROUPS: tuple[CapabilityGroup, ...] = (
     # read and changed. Display state the user arranged, with no money in it.
     CapabilityGroup(key="charts", order=45, tone="neutral"),
     CapabilityGroup(
-        key="account", order=50, tone="caution", words="account and positions"
+        key="account",
+        order=50,
+        tone="caution",
+        words="account and positions",
+        reads=True,
     ),
     # Everyday money, which a broker that is also a bank serves beside the
     # investments. Its own switch, and off until chosen: someone sharing a
@@ -172,6 +180,7 @@ GROUPS: tuple[CapabilityGroup, ...] = (
         tone="caution",
         default_on=False,
         words="bank accounts and cards",
+        reads=True,
     ),
     CapabilityGroup(
         key="paper_trading", order=60, tone="neutral", rung=True, default_binding="direct"
@@ -369,6 +378,7 @@ FAMILY_GROUPS: tuple[Group, ...] = tuple(
         rule_gated=g.key in LIVE_ORDER_GROUPS,
         default_binding=g.default_binding,
         allowed_bindings=g.allowed_bindings,
+        reads=g.reads,
     )
     for g in GROUPS
 )
@@ -382,6 +392,7 @@ _CURATIONS: dict[str, Curation] = {
         always_denied=frozenset(UNCURATED.get(brokerage, ())),
         overlays=PARAM_OVERLAYS.get(brokerage, {}),
         actions=_ORDER_TOOLS.get(brokerage, {}),
+        reads=READS.get(brokerage, frozenset()),
     )
     for brokerage, tools in CURATION.items()
 }

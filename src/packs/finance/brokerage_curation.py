@@ -576,3 +576,34 @@ UNCURATED: dict[str, tuple[str, ...]] = {
         "place_event_instruction",
     ),
 }
+
+# The reads in a group that also writes, for a vendor that marks no tool as
+# read-only (moomoo, IBKR and Webull mark none, read 2027-01-01; Robinhood
+# marks its own). A page the agent wrote may call these with nobody watching,
+# so a tool goes in only when its name and description both say it reads.
+READS: dict[str, frozenset[str]] = {
+    "moomoo": frozenset({
+        "quote_user_security",
+        "quote_user_security_group",
+        "sim_trade_account_list",
+        "sim_trade_cash_info",
+        "sim_trade_history_order_list",
+        "sim_trade_position_list",
+    }),
+    "ibkr": frozenset({
+        "get_alert",
+        "get_alerts",
+        "get_order_instructions",
+        "get_saved_screener",
+        "list_saved_screeners",
+        "run_saved_screener",
+        "get_watchlist",
+        "get_watchlists",
+    }),
+    "webull": frozenset({
+        "get_pending_instruction",
+        "get_processed_instruction",
+        "get_watchlist_instruments",
+        "get_watchlists",
+    }),
+}

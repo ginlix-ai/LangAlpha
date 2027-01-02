@@ -6,6 +6,7 @@ import { catalog } from "./catalog.js";
 import type { Command } from "./command.js";
 import { computers } from "./computers.js";
 import { connect } from "./connect.js";
+import { dashboard } from "./dashboard.js";
 import { drive } from "./drive.js";
 import { groups } from "./groups.js";
 import { knowledge } from "./knowledge.js";
@@ -21,4 +22,4 @@ import { threads } from "./threads.js";
 import { vault } from "./vault.js";
 import { workspaces } from "./workspaces.js";
 
-export const COMMANDS: readonly Command[] = [...auth, connect, ...computers, ...workspaces, ...threads, ...automations, ...drive, ...driveMemo, ...knowledge, ...catalog, ...skills, ...vault, ...groups, ...message, ...charts, ...layouts, ...orders, ...tradingPlans, ...models, ...apps, ...adminCatalog];
+export const COMMANDS: readonly Command[] = [...auth, connect, ...computers, ...workspaces, ...threads, ...automations, ...drive, ...driveMemo, ...knowledge, ...catalog, ...skills, ...vault, ...groups, ...message, ...charts, ...layouts, ...orders, ...tradingPlans, ...models, ...apps, ...dashboard, ...adminCatalog];

@@ -43,6 +43,8 @@ export interface DashboardSource {
   title: string | null;
   /** What the user's grants to it are kept under; null keeps none (yet). */
   grantKey: string | null;
+  /** The workspace it is in, whose connectors it may read; null until known, and for a Drive file's page. */
+  workspaceId: string | null;
   /** Set once the read failed with no address to show; never while one stands. */
   away: Away | null;
   /** Ask again. For a page with no copy, that keeps one first. */
@@ -136,6 +138,7 @@ function useAppSource(app: AppDashboard | null): DashboardSource {
     // Grants follow the command the app is started with, named in the answer
     // that carries its URL, so none is read under a command the frame is not running.
     grantKey: data ? appGrantKey({ code, command_key: data.command_key }) : null,
+    workspaceId: data?.workspace_id ?? null,
     away,
     ...refresh,
   };
@@ -205,6 +208,7 @@ function usePageSource(page: PageDashboard | null): DashboardSource {
     sandbox: grant.data?.isolated ? ISOLATED_PAGE_SANDBOX : SERVED_HTML_SANDBOX,
     title: null,
     grantKey: page?.code ?? null,
+    workspaceId: record.data?.workspace_id ?? null,
     away,
     ...refresh,
   };

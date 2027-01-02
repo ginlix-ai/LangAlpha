@@ -539,6 +539,7 @@ _RELAY_ERROR_HINTS = {
     "credit_check_unavailable": "the user's credit balance could not be checked; retry shortly",
     "cost_exceeds_balance": "this call would cost more credits than the user has left; make a smaller call, or tell the user",
     "limit_required": "a crawl needs limit set to 100 pages or fewer; retry with a smaller limit",
+    "page_limit": "the page has spent what the user lets it spend on paid data in a day",
     "charges_pending": "the user's earlier paid calls are not charged yet, so new ones are paused until the command that made them returns or the next turn starts; stop calling paid tools in this run",
     "destination_blocked": "the relay refused to dial this server's address",
     "upstream_unreachable": "the relay could not reach the vendor's server",
@@ -566,6 +567,7 @@ _RELAY_REFUSED_BEFORE_SEND = frozenset({
     "credential_unavailable", "credential_missing", "server_unconfigured",
     "caller_unresolved", "terms_required", "credits_exhausted",
     "charges_pending", "cost_exceeds_balance", "limit_required",
+    "page_limit",
     "credit_check_unavailable", "destination_blocked", "limited_rate",
     "limited_concurrency",
 })

@@ -69,7 +69,7 @@ def server(monkeypatch):
         monkeypatch.setattr(mcp_apps, "EGRESS_RELAY_SECRET", "s" * 32)
         monkeypatch.setattr(mcp_apps, "active_relay_grants_for_computer", grants)
         monkeypatch.setattr(mcp_apps, "fetch_grant_for_relay", grant)
-        monkeypatch.setattr(mcp_apps, "relay_mcp_client", lambda grant_id, token, check_results: client)
+        monkeypatch.setattr(mcp_apps, "relay_mcp_client", lambda grant_id, **_: client)
         monkeypatch.setattr(mcp_apps, "connection_standing", stands)
         return client
 

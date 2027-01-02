@@ -23,10 +23,12 @@ from harness.core.mcp_sanitize import (
     sanitize_tool_name,
     sanitize_tool_markdown,
     unsalvageable_required_params,
+    wrapper_name,
 )
 
 from src.server.database.mcp_tool_schemas import get_tool_schemas, upsert_tool_schemas
 from src.server.database.org_keys import org_key
+from src.server.services.egress.naming import fold_tool_name
 from src.server.services.mcp_descriptions.jobs import enqueue_if_new
 from src.server.services.mcp_app_meta import app_uri
 from src.server.services.mcp_identity import bounded_identity
@@ -98,6 +100,16 @@ def mcp_discovery_fingerprint(server: MCPServerConfig) -> str:
 def ok_snapshot(row: dict[str, Any]) -> bool:
     """Acceptance predicate for consumers that may only serve real tools."""
     return row.get("status") == "ok"
+
+
+def tools_by_name(snapshot: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """A snapshot's tools by folded name, and by the name the agent's code calls
+    each (``resolve_id`` for ``resolve-id``): text the agent wrote may use
+    either. The server's own names win, so one always means itself."""
+    tools = list(reversed(snapshot.get("tools") or []))
+    return {
+        fold_tool_name(spell(t["name"])): t for spell in (wrapper_name, str) for t in tools
+    }
 
 
 class ToolSnapshotIndex:

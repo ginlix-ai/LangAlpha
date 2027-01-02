@@ -120,3 +120,68 @@ it('writes a compact number in the unit it rounds to', () => {
   const { compact } = page('', []).format;
   expect([999, 999_940, 999_999, -999_960_000, 1.5e12].map(compact)).toEqual(['999', '999.9K', '1M', '−1B', '1.5T']);
 });
+
+describe("a connector's tool", () => {
+  /** The page's own script in an app that answers each call from `answers`, in order. */
+  function reader(script, answers) {
+    const sent = [];
+    const app = { postMessage: (m) => { sent.push(m); setTimeout(() => answer(m)); } };
+    const { window: w } = new JSDOM(
+      `<!doctype html><html><head><meta name="la-scopes" content="News mcp:Draw/listBoards"><script>${KIT}</script></head><body><script>${script}</script></body></html>`,
+      {
+        url: 'https://page.example.com/index.html', runScripts: 'dangerously', pretendToBeVisual: true,
+        beforeParse: (win) => Object.defineProperty(win, 'parent', { value: app, configurable: true }),
+      },
+    );
+    open.push(w);
+    const send = (data) => {
+      const event = new w.Event('message');
+      Object.defineProperties(event, { source: { value: app }, origin: { value: 'https://app.example.com' }, data: { value: { la: 1, ...data } } });
+      w.dispatchEvent(event);
+    };
+    const answer = (m) => {
+      if (m.type === 'hello') send({ type: 'welcome', scopes: [], pending: [], locale: 'en-US' });
+      if (m.type === 'req' && answers.length) send({ type: 'res', id: m.id, ...answers.shift() });
+    };
+    return { w, sent, send };
+  }
+
+  it('is declared in its own spelling and read by its own call', async () => {
+    const { w, sent } = reader("la.mcp('Draw', 'listBoards', { n: 1 }).then(function (r) { window.got = r; });", [{ ok: true, data: { data: [1], asOf: 'x' } }]);
+    await vi.waitFor(() => expect(w.got).toEqual({ data: [1], asOf: 'x' }));
+    expect(sent.find((m) => m.type === 'hello').scopes).toEqual(['news', 'mcp:Draw/listBoards']);
+    expect(sent.find((m) => m.type === 'req')).toMatchObject({ method: 'mcp.call', params: { server: 'Draw', tool: 'listBoards', arguments: { n: 1 } } });
+  });
+
+  it('says how often it asks, which is how old paid data may get', async () => {
+    const { sent } = reader("la.mcp('Draw', 'listBoards', {}, function () {}, { every: 7200000 });", [{ ok: true, data: { data: 1, asOf: 'x' } }]);
+    await vi.waitFor(() => expect(sent.find((m) => m.type === 'req')).toMatchObject({ params: { every: 7200000 } }));
+  });
+
+  it('is read at once when the user allows it, and keeps its last answer through a failure', async () => {
+    const { w, send } = reader(
+      "window.seen = []; la.mcp('Draw', 'listBoards', {}, function (r, e) { seen.push([r && r.data, e && e.code]); });",
+      [{ ok: false, error: { code: 'scope', message: 'no' } }, { ok: true, data: { data: 1, asOf: 'x' } }, { ok: false, error: { code: 'reauth', message: 'no' } }],
+    );
+    await vi.waitFor(() => expect(w.seen).toEqual([[null, 'scope']]));
+    send({ type: 'grant', scopes: ['mcp:Draw/listBoards'] });
+    await vi.waitFor(() => expect(w.seen[1]).toEqual([1, null]));
+    send({ type: 'locale', locale: 'en-US' }); // every read is made again
+    await vi.waitFor(() => expect(w.seen[2]).toEqual([1, 'reauth']));
+  });
+
+  it('is read at once when the user allows it before the refusal arrives', async () => {
+    const answers = [];
+    const { w, sent, send } = reader(
+      "window.seen = []; la.mcp('Draw', 'listBoards', {}, function (r, e) { seen.push([r && r.data, e && e.code]); }, { every: 3600000 });",
+      answers,
+    );
+    const asked = () => sent.filter((m) => m.type === 'req');
+    await vi.waitFor(() => expect(asked()).toHaveLength(1));
+    send({ type: 'grant', scopes: ['mcp:Draw/listBoards'] });
+    answers.push({ ok: true, data: { data: 1, asOf: 'x' } });
+    send({ type: 'res', id: asked()[0].id, ok: false, error: { code: 'scope', message: 'no' } });
+    await vi.waitFor(() => expect(w.seen.at(-1)).toEqual([1, null]));
+    expect(asked()).toHaveLength(2);
+  });
+});

@@ -109,6 +109,10 @@ async def test_library_discovery_and_binding(library, monkeypatch):
         "publish_notes": (None, True),
     }
 
+    # What a page the agent wrote may call with nobody watching.
+    policy = families.curated(library.name)
+    assert [name for name in names if policy.reads(name)] == ["search_books", "read_notes"]
+
     groups = ["catalog", "notes"]
     plan = resolve_plan(library.name, groups, inputs_from_row(ROW), candidates=names)
     assert set(plan.by_tool) == {"search_books", "read_notes"}

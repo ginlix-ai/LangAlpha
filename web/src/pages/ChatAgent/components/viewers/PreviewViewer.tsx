@@ -30,7 +30,7 @@ interface PreviewViewerProps extends Pick<PreviewData, 'url' | 'port' | 'title' 
   /** Monotonic counter — when it changes, force iframe reload even if URL is the same. */
   reloadToken?: number;
   /** Given, the frame may read the owner's data through the kit, under its `/a/` code's grants. */
-  bridge?: Pick<BridgeOptions, 'grantKey' | 'active'>;
+  bridge?: Pick<BridgeOptions, 'grantKey' | 'active' | 'workspaceId'>;
 }
 
 export default function PreviewViewer({ url, port, title, path, workspaceId, loading: externalLoading, error: failure, onClose, onRefresh, isDragging, reloadToken, chrome = true, bridge }: PreviewViewerProps) {

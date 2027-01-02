@@ -266,6 +266,10 @@ async def test_paid_data_calls_read_apart_from_the_agents_tools(thread, patched_
             await _charge(conn, user_id, thread_id, ws_id,
                           [{"vendor": "firecrawl", "vendor_credits": units,
                             "credits": user_credits(meter, units)}])
+        # A page's is charged to the thread and counted in none of its totals.
+        await _charge(conn, user_id, thread_id, ws_id,
+                      [{"vendor": "firecrawl", "vendor_credits": 50, "call_id": "page:a",
+                        "credits": user_credits(meter, 50)}])
         for tool, job, status in [
             ("alexandria_library_read", None, "settled"),
             ("firecrawl_scrape", None, "settled"),

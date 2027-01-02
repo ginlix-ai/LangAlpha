@@ -8,7 +8,8 @@
  * throws.
  *
  * Kit components declare the scopes they need. Declare more for your own
- * la.get calls with <meta name="la-scopes" content="quotes news portfolio">.
+ * la.get calls with <meta name="la-scopes" content="quotes news portfolio">,
+ * and each connector tool la.mcp reads as mcp:<server>/<tool>.
  */
 (function () {
   'use strict';
@@ -17,6 +18,7 @@
   var HELLO_EVERY = 500;
   var GIVE_UP_AFTER = 10000;
   var REQUEST_TIMEOUT = 20000;
+  var TOOL_TIMEOUT = 150000; // a tool can wait its turn, and a paid one then take two minutes
 
   // [minimum, default] refresh period per method, in ms. The page caches
   // answers as well; the floor keeps a busy dashboard from hammering it.
@@ -30,7 +32,8 @@
     'earnings.calendar': [36e5, 36e5],
     'watchlists.list': [60e3, 3e5],
     'portfolio.holdings': [60e3, 3e5],
-    'threads.recent': [30e3, 60e3]
+    'threads.recent': [30e3, 60e3],
+    'mcp.call': [15e3, 60e3]
   };
 
   var TAG_SCOPES = {
@@ -171,7 +174,8 @@
     var metas = document.querySelectorAll('meta[name="la-scopes"]');
     for (var i = 0; i < metas.length; i++) {
       String(metas[i].getAttribute('content') || '').split(/[\s,]+/).forEach(function (s) {
-        if (s) out.push(s.toLowerCase());
+        // A connector's tool keeps its spelling: the vendor's names have capitals.
+        if (s) out.push(/^mcp:/i.test(s) ? 'mcp:' + s.slice(4) : s.toLowerCase());
       });
     }
     Object.keys(TAG_SCOPES).forEach(function (tag) {
@@ -247,6 +251,12 @@
     la.pending = uniq(la.pending.concat(lost)).filter(function (s) { return now.indexOf(s) < 0; });
     emit('la:grant', added);
     refreshAll('grant');
+    // A read refused until the user allowed it is made now, not at its next turn.
+    // One still waiting on its answer may be told of a refusal from before.
+    if (added.length) pollers.forEach(function (p) {
+      if (p.busy) p.allowed = true;
+      else if (p.err && p.err.code === 'scope') p.run();
+    });
   }
 
   function onLocale(m) {
@@ -295,7 +305,7 @@
         timer: setTimeout(function () {
           delete calls[id];
           reject(laError('failed', say('noAnswer', 'The app did not answer {{method}}', { method: msg.method })));
-        }, REQUEST_TIMEOUT),
+        }, msg.method === 'mcp.call' ? TOOL_TIMEOUT : REQUEST_TIMEOUT),
         res: function (m) {
           clearTimeout(calls[id] && calls[id].timer);
           delete calls[id];
@@ -327,6 +337,7 @@
     this.timer = 0;
     this.busy = false;
     this.missed = false;
+    this.allowed = false; // the user allowed something while it was busy
     this.has = false;
     this.data = null;
     this.err = null;
@@ -369,7 +380,8 @@
     this.busy = true;
     var self = this;
     var done = function (data, err) {
-      self.busy = false;
+      var again = self.allowed && !!err && err.code === 'scope';
+      self.busy = self.allowed = false;
       self.at = Date.now();
       if (!self.subs.size) return;
       self.has = true;
@@ -379,7 +391,7 @@
       // Refused as too many, it asks again once the page's allowance refills
       // (1s, 2s, 4s...), not a whole period later.
       self.backoff = err && err.code === 'rate' ? Math.min(self.backoff ? self.backoff * 2 : 1000, self.every) : 0;
-      if (self.subs.size) self.timer = setTimeout(function () { self.run(); }, self.backoff || self.every);
+      if (self.subs.size) self.timer = setTimeout(function () { self.run(); }, again ? 0 : self.backoff || self.every);
     };
     var p;
     try { p = Promise.resolve(this.fetcher()); } catch (e) { p = Promise.reject(e); }
@@ -440,6 +452,24 @@
       watches.set(key, p);
     }
     return p.add(callback, every);
+  };
+
+  /**
+   * A tool of one of the user's connectors, which only reads. Without a
+   * callback, one call: a promise of { data, asOf }. With one, called again on
+   * each refresh: callback(result, err), where result is the last good answer
+   * (null before the first) and err says why the newest read failed.
+   */
+  la.mcp = function (server, tool, args, callback, opts) {
+    var params = { server: server, tool: tool, arguments: args || {} };
+    if (typeof callback !== 'function') return la.get('mcp.call', params);
+    // How old paid data may get before it is bought again.
+    if (opts && Number(opts.every) > 0) params.every = Number(opts.every);
+    var last = null;
+    return la.watch('mcp.call', params, function (result, err) {
+      if (result) last = result;
+      callback(last, err);
+    }, opts);
   };
 
   la.source = function (url, callback, opts) {

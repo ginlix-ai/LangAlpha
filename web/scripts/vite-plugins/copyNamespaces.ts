@@ -34,6 +34,7 @@ import { entryChunks } from './entryChunks.ts';
 const NOT_KEYS = [
   /(["'`])setup:return\1/g, // lib/setupReturn
   /(["'`])mcp:connect-started\1/g, // Plugins/hooks/useConnectLanding
+  /`mcp:\$\{[\w$.]+\}[/@]\$\{/g, // lib/appBridge: a page's tool scopes and access items
   /(["'`])settings:modelMode\1/g, // Settings/panels/ModelsPanel
   /`dashboard:brief\.height\.\$\{/g, // Dashboard/components/AIDailyBriefCard
   /`dashboard:\$\{[\w$]+\}\.rows`/g, // Dashboard/widgets/definitions/_holdingsPrimitives
