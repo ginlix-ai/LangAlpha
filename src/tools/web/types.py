@@ -225,6 +225,16 @@ class SearchRequest:
 
 
 @dataclass(frozen=True)
+class Decision:
+    """How likely a yes is to a question, and the pages that say so: each a
+    title (its URL when it has none) and a URL. Never empty of sources, since
+    an answer from no page is a guess."""
+
+    likelihood: float
+    sources: Tuple[Tuple[str, str], ...]
+
+
+@dataclass(frozen=True)
 class SearchResponse:
     """One provider's answer to a SearchRequest.
 

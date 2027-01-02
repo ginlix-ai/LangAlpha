@@ -1,5 +1,5 @@
-"""Parallel provider: objective-guided web search (/v1/search) and
-batch extract (/v1/extract).
+"""Parallel provider: objective-guided web search (/v1/search), batch
+extract (/v1/extract), and web-grounded decisions (/v1/decisions).
 
 API docs: https://docs.parallel.ai — auth via ``x-api-key`` (PARALLEL_API_KEY).
 Search/extract return relevance-ranked markdown excerpts per URL. Search bills
@@ -28,6 +28,7 @@ from src.tools.web.providers._shared import (
     time_range_to_start_date,
 )
 from src.tools.web.types import (
+    Decision,
     FetchRequest,
     FetchResponse,
     FetchResult,
@@ -36,10 +37,13 @@ from src.tools.web.types import (
     SearchResult,
     WebError,
     WebErrorType,
+    WebToolError,
 )
 
 _BASE_URL = "https://api.parallel.ai"
 _TIMEOUT = 60.0
+# A decision answers in under a second.
+_DECIDE_TIMEOUT = 20.0
 
 # /v1/extract errors[].error_type → normalized taxonomy. HTTP-status-bearing
 # errors are refined by _refine_extract_error below.
@@ -70,10 +74,20 @@ class ParallelAPI:
             raise ValueError("PARALLEL_API_KEY not found in environment variables")
         self.headers = {"x-api-key": self.api_key, "Content-Type": "application/json"}
 
-    async def _post(self, path: str, payload: Dict[str, Any]) -> Dict[str, Any]:
+    async def _post(
+        self, path: str, payload: Dict[str, Any], *, timeout: float = _TIMEOUT
+    ) -> Dict[str, Any]:
         return await request_json(
             "POST", f"{_BASE_URL}{path}", provider="Parallel",
-            headers=self.headers, json_body=payload, timeout=_TIMEOUT,
+            headers=self.headers, json_body=payload, timeout=timeout,
+        )
+
+    async def decide(self, question: str, context: str) -> Dict[str, Any]:
+        """POST /v1/decisions: one question, answered as the likelihood of yes."""
+        return await self._post(
+            "/v1/decisions",
+            {"state": context, "questions": {"q": {"type": "noul", "instructions": question}}},
+            timeout=_DECIDE_TIMEOUT,
         )
 
     async def extract(
@@ -97,6 +111,35 @@ class ParallelAPI:
         if advanced:
             payload["advanced_settings"] = advanced
         return await self._post("/v1/extract", payload)
+
+
+class ParallelDecideAdapter:
+    """One web-grounded question over the Parallel decisions API."""
+
+    name = "parallel"
+
+    async def decide(self, question: str, *, context: str) -> Decision:
+        try:
+            api = ParallelAPI()
+        except ValueError as e:
+            raise WebToolError(missing_key_error(str(e)))
+        try:
+            data = await api.decide(question, context)
+            answer = (data.get("answers") or {}).get("q") or {}
+            likelihood = answer.get("noul")
+            sources = tuple(
+                (str(c.get("title") or c["url"]), str(c["url"]))
+                for c in data.get("citations") or () if c.get("url")
+            )
+        except httpx.HTTPError as e:
+            raise WebToolError(error_from_httpx(e))
+        except (ValueError, TypeError, AttributeError):
+            # Not JSON, or not the shape it documents. Raised as a provider's
+            # failure, so the check asks the checker instead.
+            raise WebToolError(WebError(type=WebErrorType.PROVIDER_ERROR, message="Parallel's answer could not be read"))
+        if not isinstance(likelihood, (int, float)) or not sources:
+            raise WebToolError(WebError(type=WebErrorType.EMPTY, message="Parallel gave no answer from the web"))
+        return Decision(likelihood=float(likelihood), sources=sources)
 
 
 class ParallelFetchAdapter:

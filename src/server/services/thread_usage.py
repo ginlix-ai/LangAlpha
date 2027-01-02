@@ -73,6 +73,7 @@ def shape_usage(
 #: By the end of the service name a row counts (``<provider>_<capability>``).
 _WEB_CALL_KINDS: dict[str, WebCallKind] = {
     "search": "search",
+    "decide": "search",
     "images": "images",
     "fetch": "pages",
     "crawl": "pages",

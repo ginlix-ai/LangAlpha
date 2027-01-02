@@ -233,6 +233,18 @@
             }
           ]
         },
+        "decide": {
+          "tracking_name": "ParallelDecideTool",
+          "default_level": "standard",
+          "levels": [
+            {
+              "name": "standard",
+              "display_name": "Standard",
+              "credits": 1,
+              "native_params": {}
+            }
+          ]
+        },
         "research": {
           "tracking_name": "ParallelResearchTool",
           "default_level": "standard",
