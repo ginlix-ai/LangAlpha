@@ -136,7 +136,12 @@ export function useAllModels(): UseAllModelsResult {
   const { models: modelsData, isLoading: modelsLoading, isError: modelsError } = useModels();
   const { preferences, isLoading: prefsLoading, isLoaded: prefsLoaded } = usePreferences();
   const { platform: rawPlatform, isLoading: platformLoading } = usePlatformModels();
-  const { providers: configuredProviders, byokEnabled: byokSwitch, isLoading: configuredLoading, unread: configuredUnread } = useConfiguredProviders();
+  const { providers: storedProviders, byokEnabled: byokSwitch, isLoading: configuredLoading, unread: configuredUnread } = useConfiguredProviders();
+  // Keep a disabled computer in Manage so it can be disconnected.
+  const configuredProviders = useMemo(
+    () => storedProviders.filter(p => p.state !== 'disconnected'),
+    [storedProviders],
+  );
   // The account's rules: the server runs no turn on the user's own keys or
   // sign-ins while a rule keeps them off, so none reaches or pays for a model
   // here either. A model a rule keeps a turn off is not offered to pick

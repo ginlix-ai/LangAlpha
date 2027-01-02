@@ -47,15 +47,16 @@ export const planTitle = (provider: SubscriptionProvider, planName: string | nul
 
 export type ConnectionState = 'connected' | 'needs_reauth' | 'disconnected';
 
+export async function switchToChatGPTServer(computerId: string, accountId: string | null | undefined) {
+  await api.delete('/api/v1/oauth/codex/relay', { params: { computer_id: computerId, account_id: accountId } });
+}
+
 export async function changeChatGPTComputer(
   computerId: string, method: 'codex' | 'official', action: 'prepare' | 'select' | 'logout' | 'remove',
-): Promise<{ command?: string; revoked?: boolean }> {
+  expectedAccount?: string,
+): Promise<{ machine_id?: string; command?: string; revoked?: boolean }> {
   const path = '/api/v1/oauth/codex/relay';
-  if (!computerId) {
-    await api.delete(path);
-    return {};
-  }
-  const { data } = await api.post(path, { computer_id: computerId, action, method });
+  const { data } = await api.post(path, { computer_id: computerId, action, method, expected_account: expectedAccount });
   return data;
 }
 

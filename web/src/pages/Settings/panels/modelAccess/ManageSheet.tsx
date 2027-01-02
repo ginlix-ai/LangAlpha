@@ -70,10 +70,10 @@ export function ManageSheet({
     );
   }
 
-  return (
-    <div className="flex flex-col gap-5">
+  const management = (
+    <div className={chatgpt ? 'flex grow flex-col gap-3' : 'flex flex-col gap-5'}>
       {subscription ? (
-        <SubscriptionSummary provider={subscription} />
+        <SubscriptionSummary provider={subscription} compact={chatgpt} />
       ) : option && editingKey ? (
         <KeySheet option={option} configured={configured} onSaved={() => setEditingKey(false)} onCancel={() => setEditingKey(false)} />
       ) : (
@@ -99,16 +99,17 @@ export function ManageSheet({
         </div>
       )}
 
-      {chatgpt && <ChatGPTComputer />}
-
       <section className="flex flex-col gap-2">
-        <h3 id={modelsHeadingId} className="text-sm font-medium" style={{ color: 'var(--color-text-primary)' }}>
+        <h3 id={modelsHeadingId} className={chatgpt ? 'sr-only' : 'text-sm font-medium'} style={{ color: 'var(--color-text-primary)' }}>
           {t('models:modelAccess.models.title')}
         </h3>
         <ModelPickerList picker={picker} labelledBy={modelsHeadingId} />
       </section>
 
-      <div className="flex flex-wrap items-center gap-2 border-t pt-4" style={{ borderColor: 'var(--color-border-muted)' }}>
+      <div
+        className={`flex flex-wrap items-center gap-2 border-t pt-3 ${chatgpt ? 'sticky bottom-0 mt-auto' : ''}`}
+        style={{ borderColor: 'var(--color-border-muted)', background: 'var(--color-shell-float, var(--color-bg-elevated))' }}
+      >
         {removable && (
           <Button type="button" variant="ghost" size="sm" tone="danger" onClick={onRemove} style={{ color: 'var(--color-loss)' }}>
             {subscription ? t('models:modelAccess.remove.disconnect') : t('models:modelAccess.remove.remove')}
@@ -139,4 +140,5 @@ export function ManageSheet({
       </div>
     </div>
   );
+  return chatgpt ? <ChatGPTComputer management={management} /> : management;
 }

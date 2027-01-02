@@ -1,5 +1,9 @@
 /* eslint-disable react-refresh/only-export-components -- dev-only list of rendered cases */
 import { lazy, Suspense, type ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
+import { ChatGPTComputer, SUBSCRIPTION_DIALOG_HEIGHT } from '@/pages/Settings/panels/modelAccess/ChatGPTComputer';
+import { DeviceConnect } from '@/components/modelAccess/DeviceConnect';
+import { ModalShell } from '@/components/ui/ModalShell';
 import '@/pages/ChatAgent/components/computerCards.css';
 import { ApiError } from '@/api/client';
 import { refusalSaying } from '@/pages/ChatAgent/utils/api/refusal';
@@ -105,7 +109,20 @@ const IMPORTED = ['filings', 'rates', 'notes', 'calendar', 'news_archive', 'brok
 /** `kind`: what the no-scroll rule takes it for. A `viewer` shows something to read and may scroll. */
 export interface DialogCase { id: string; kind: 'confirm' | 'form' | 'viewer'; render: () => ReactNode }
 
+function ChatGPTSetup() {
+  const { t } = useTranslation();
+  return (
+    <ModalShell labelId="chatgpt-title" title={t('setup:connectTitle', { provider: 'ChatGPT' })}
+      fixedHeight={SUBSCRIPTION_DIALOG_HEIGHT} onClose={nothing}>
+      <ChatGPTComputer onConnected={nothing}>
+        <DeviceConnect provider="codex-oauth" onConnected={nothing} onCancel={nothing} />
+      </ChatGPTComputer>
+    </ModalShell>
+  );
+}
+
 const CASES: Record<string, [DialogCase['kind'], () => ReactNode]> = {
+  'chatgpt-setup': ['form', () => <ChatGPTSetup />],
   // Computers
   'reconnect-ssh': ['form', () => <ReconnectDialog computer={failed({ start_failure: { code: 'auth_failed', message: LONG_REFUSAL, remedy: 'reconnect', at: NOW } })} thisMacIs={null} onClose={nothing} onSubmit={nothing} busy={false} error={null} onAddInstead={nothing} />],
   'reconnect-windows': ['form', () => <ReconnectDialog computer={windowsComputer()} thisMacIs={null} onClose={nothing} onSubmit={nothing} busy={false} error={null} />],

@@ -35,8 +35,9 @@ export function SubscriptionBefore({
   onAgreedChange,
 }: {
   provider: SubscriptionProvider;
-  agreed: boolean;
-  onAgreedChange: (agreed: boolean) => void;
+  agreed?: boolean;
+  /** Absent for machine sign-in, where the provider asks for consent. */
+  onAgreedChange?: (agreed: boolean) => void;
 }) {
   const { t } = useTranslation();
   const consentId = useId();
@@ -62,22 +63,26 @@ export function SubscriptionBefore({
         <FactRow label={t('models:modelAccess.before.time')}>{t(`${ns}.time`)}</FactRow>
       </div>
 
-      <p className="flex items-start gap-1.5 text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
-        <Shield aria-hidden="true" className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-        <span>{t('models:modelAccess.before.stored')}</span>
-      </p>
+      {onAgreedChange && (
+        <>
+          <p className="flex items-start gap-1.5 text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
+            <Shield aria-hidden="true" className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+            <span>{t('models:modelAccess.before.stored')}</span>
+          </p>
 
-      <CheckboxChoice
-        size="md"
-        checked={agreed}
-        onCheckedChange={onAgreedChange}
-        aria-labelledby={consentId}
-        className="items-start gap-2.5"
-      >
-        <span id={consentId} className="text-sm" style={{ color: 'var(--color-text-secondary)' }}>
-          {t(`${ns}.consent`)}
-        </span>
-      </CheckboxChoice>
+          <CheckboxChoice
+            size="md"
+            checked={!!agreed}
+            onCheckedChange={onAgreedChange}
+            aria-labelledby={consentId}
+            className="items-start gap-2.5"
+          >
+            <span id={consentId} className="text-sm" style={{ color: 'var(--color-text-secondary)' }}>
+              {t(`${ns}.consent`)}
+            </span>
+          </CheckboxChoice>
+        </>
+      )}
     </div>
   );
 }

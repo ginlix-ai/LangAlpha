@@ -1,7 +1,7 @@
 import { useCallback } from 'react';
 import { useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { queryKeys } from '@/lib/queryKeys';
-import { disconnectOAuth, isSubscriptionProvider, subscriptionKey } from '@/api/oauth';
+import { switchToChatGPTServer, disconnectOAuth, isSubscriptionProvider, subscriptionKey } from '@/api/oauth';
 import { deleteUserApiKey } from '@/api/model';
 import { useReadStoredPreferences } from './useStoredPreferences';
 import { useUpdatePreferences } from './useUpdatePreferences';
@@ -90,6 +90,11 @@ export function useRemoveAccess() {
 
   return useCallback(async (provider: ConfiguredProvider) => {
     const name = provider.provider;
+    if (provider.computer_id && name === 'codex-oauth') {
+      // The server sign-in and the user's saved models may still be in use.
+      await switchToChatGPTServer(provider.computer_id, provider.account_id);
+      return refreshAfterAccessChange(queryClient, name);
+    }
     if (isSubscriptionProvider(name)) await disconnectOAuth(name);
     else await deleteUserApiKey(name);
     await pruneReferences(name, configuredSet).finally(() => refreshAfterAccessChange(queryClient, name));

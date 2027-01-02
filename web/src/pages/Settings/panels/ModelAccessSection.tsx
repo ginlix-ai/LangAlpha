@@ -38,7 +38,7 @@ import { NO_FILTER, optionsOf, startingOption, type KeyFilter, type KeyOption, t
 import { AccessRow } from '@/components/modelAccess/AccessRow';
 import { KeyRow } from './modelAccess/AccessRows';
 import { KeySheet } from './modelAccess/KeySheet';
-import { ChatGPTComputer } from './modelAccess/ChatGPTComputer';
+import { ChatGPTComputer, SUBSCRIPTION_DIALOG_HEIGHT } from './modelAccess/ChatGPTComputer';
 import { ManageSheet } from './modelAccess/ManageSheet';
 import { DeviceConnect } from '@/components/modelAccess/DeviceConnect';
 import { ClaudeCodeSheet } from './modelAccess/ClaudeCodeSheet';
@@ -419,6 +419,10 @@ export function ModelAccessSection() {
           title={sheetTitle}
           onClose={closeSheet}
           width={sheetWidth(sheet, claudeCodeView === 'steps')}
+          // Keep the provider list, login and model selection on the same footprint.
+          fixedHeight={sheet.kind === 'pick-subscription' ||
+            ((sheet.kind === 'connect-subscription' || sheet.kind === 'manage') && sheet.provider === 'codex-oauth')
+            ? SUBSCRIPTION_DIALOG_HEIGHT : undefined}
           covered={!!removing || (!!removingToken && sheet.kind === 'claude-code') || choiceCovered}
         >
           {sheet.kind === 'pick-subscription' && (
