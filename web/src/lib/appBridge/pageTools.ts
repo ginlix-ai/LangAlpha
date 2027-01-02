@@ -16,8 +16,8 @@ import { isToolScope, type ErrorCode, type Scope } from './protocol';
 export interface ToolVerdict {
   server: string;
   tool: string;
-  /** `read` only reads; `ask` may do more, and is the user's to allow by name. */
-  access: 'read' | 'ask' | 'refused';
+  /** `open` is the platform's own data and needs no leave; `read` only reads; `ask` may do more, and is the user's to allow by name. */
+  access: 'open' | 'read' | 'ask' | 'refused';
   /** Which connector the name stands for now; null when none answers to it. */
   connector: string | null;
   /** The connector's name for a person. */
@@ -34,6 +34,8 @@ export type ToolVerdicts = ReadonlyMap<Scope, ToolVerdict>;
 const NONE: ToolVerdicts = new Map();
 /** How long an answer serves the same call again, from any frame in the tab. */
 const ANSWER_FRESH_MS = 15_000;
+/** The same for the platform's own data, which the platform pays the work of. */
+const DATA_FRESH_MS = 60_000;
 /** How long a verdict stands: a connector signed in to again is noticed within this. */
 const VERDICT_FRESH_MS = 60_000;
 
@@ -53,7 +55,7 @@ function splitScope(scope: Scope): { server: string; tool: string } {
 export const toolGrant = (scope: Scope, v: ToolVerdict): string => `${scope}@${v.connector ?? ''}${v.access === 'ask' ? '!' : ''}`;
 
 export const toolAllowed = (scope: Scope, v: ToolVerdict | undefined, granted: ReadonlySet<string>): boolean =>
-  !!v && v.access !== 'refused' && granted.has(toolGrant(scope, v));
+  !!v && (v.access === 'open' || (v.access !== 'refused' && granted.has(toolGrant(scope, v))));
 
 function verdictsQuery(workspaceId: string, scopes: readonly Scope[]) {
   const asked = [...scopes].sort();
@@ -85,11 +87,12 @@ export class ToolCallError extends Error {
   }
 }
 
-const SERVER_CODES: readonly ErrorCode[] = ['reauth', 'rate', 'refused', 'tool', 'failed'];
+const SERVER_CODES: readonly ErrorCode[] = ['reauth', 'rate', 'refused', 'tool', 'failed', 'unavailable'];
+const serverCode = (code: unknown): ErrorCode | undefined => SERVER_CODES.find((c) => c === code);
 
 function asToolError(error: unknown): unknown {
   const detail = apiErrorObject(error);
-  const code = SERVER_CODES.find((c) => c === detail?.code);
+  const code = serverCode(detail?.code);
   return code ? new ToolCallError(code, String(detail?.message ?? '')) : error;
 }
 
@@ -117,7 +120,7 @@ export async function callPageTool(
 ): Promise<{ data: unknown; asOf: string }> {
   const verdict = (await queryClient.fetchQuery(verdictsQuery(workspaceId, asked.filter(isToolScope)))).get(scope);
   if (!verdict || verdict.access === 'refused') {
-    throw new ToolCallError(verdict?.code === 'reauth' ? 'reauth' : 'refused', verdict?.reason ?? `${server} could not be checked`);
+    throw new ToolCallError(serverCode(verdict?.code) ?? 'refused', verdict?.reason ?? `${server} could not be checked`);
   }
   if (!toolAllowed(scope, verdict, granted)) throw new ToolCallError('scope', `The user has not allowed this page to use ${verdict.label}.`);
   const { connector } = verdict;
@@ -131,7 +134,7 @@ export async function callPageTool(
         );
         return { data: data.data, asOf: data.as_of };
       },
-      staleTime: ANSWER_FRESH_MS,
+      staleTime: verdict.access === 'open' ? DATA_FRESH_MS : ANSWER_FRESH_MS,
       retry: false,
     });
   } catch (error) {

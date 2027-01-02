@@ -7,7 +7,10 @@ from types import SimpleNamespace
 
 import pytest
 
+from harness.config.core import DATA_TOKEN_AUTH, MCPServerConfig
+from harness.core.mcp_registry import MCPServerConnector
 from src.server.services import mcp_page_reads as reads
+from src.server.services import page_builtins
 from src.server.services.egress.errors import RelayError
 from src.server.services.egress.relay_jwt import LANE_PAGE
 from src.server.services.egress.standing import Standing
@@ -179,8 +182,9 @@ async def test_a_connector_with_no_grant_yet_gets_one_and_is_asked_again(connect
         (RelayError.TOOL_BLOCKED, "refused"),
         (RuntimeError("gone"), "failed"),
         ({"isError": True, "content": [{"type": "text", "text": "bad account"}]}, "tool"),
-        # An error inside an answer that claims to have worked.
+        # An error inside an answer that claims to have worked, as our own servers say one.
         ({"content": [{"type": "text", "text": '{"error": "bad account"}'}]}, "tool"),
+        ({"structuredContent": {"error": "invalid", "detail": "bad account"}}, "tool"),
     ],
 )
 async def test_a_failure_reaches_the_page_as_its_cause(connector, answer, code):
@@ -196,3 +200,81 @@ async def test_a_failure_reaches_the_page_as_its_cause(connector, answer, code):
 async def test_a_number_a_browser_would_round_arrives_as_text(connector):
     connector({"find": True}, answers=[{"structuredContent": {"id": 2**60, "rows": [{"n": 7}], "ok": True}}])
     assert (await _read())["data"] == {"id": str(2**60), "rows": [{"n": 7}], "ok": True}
+
+
+def _server(**over):
+    fields = {"name": "prices", "transport": "http", "url": "https://data.example/mcp", "auth": DATA_TOKEN_AUTH}
+    return MCPServerConfig(**{**fields, **over})
+
+
+@pytest.fixture
+def builtin(monkeypatch):
+    """The deployment's server ``prices``, on or off, with these tools."""
+
+    def set_up(config, tools=(("quote", True),), result=None):
+        async def on(user_id, workspace_id, name):
+            return config
+
+        async def call(config, user_id, tool, arguments, *, max_bytes):
+            calls.append((user_id, tool, arguments))
+            return SimpleNamespace(model_dump=lambda **_: result)
+
+        async def snapshots(user_id):
+            return None
+
+        calls: list[tuple] = []
+        listed = [SimpleNamespace(name=n, read_only_hint=h) for n, h in tools]
+        monkeypatch.setattr(reads, "builtin_names", lambda: {"prices"})
+        monkeypatch.setattr(reads, "user_snapshots", snapshots)
+        monkeypatch.setattr(page_builtins, "builtin_for", on)
+        monkeypatch.setattr(page_builtins, "listed_tools", lambda name: listed or None)
+        monkeypatch.setattr(page_builtins, "call_builtin", call)
+        return calls
+
+    return set_up
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("config", "tools", "access", "code"),
+    [
+        (_server(), [("quote", True)], "open", None),
+        (_server(), [("quote", False)], "refused", "refused"),
+        (_server(), [], "refused", "failed"),
+        (None, [("quote", True)], "refused", "refused"),
+        # A program on the computer has no address to call.
+        (_server(transport="stdio", command="uv", url=None, auth=None), [("quote", True)], "refused", "unavailable"),
+    ],
+)
+async def test_what_a_page_reads_of_the_deployments_own_servers(builtin, config, tools, access, code):
+    builtin(config, tools)
+    (verdict,) = await reads.judge_tools("u", "ws-1", [("prices", "quote")])
+    assert (verdict.access, verdict.code) == (access, code)
+
+
+@pytest.mark.asyncio
+async def test_the_deployments_data_is_read_as_the_user_with_no_leave(builtin):
+    calls = builtin(_server(), result={"structuredContent": {"price": 1}})
+    answer = await reads.read_tool(
+        "u", WORKSPACE, server="prices", tool="quote", connector=connector_key("https://data.example/mcp"),
+        arguments={"symbol": "A"}, allowed_by_name=False,
+    )
+    assert (answer["data"], calls) == ({"price": 1}, [("u", "quote", {"symbol": "A"})])
+
+
+@pytest.mark.asyncio
+async def test_an_answer_too_large_for_a_page_is_refused_in_words(connector, monkeypatch):
+    monkeypatch.setattr(reads, "MAX_ANSWER_BYTES", 10)
+    connector({"find": True}, answers=[{"structuredContent": {"rows": "x" * 20}}])
+    with pytest.raises(reads.ReadFailed, match="too much for a page") as failed:
+        await _read()
+    assert failed.value.code == "tool"
+
+
+@pytest.mark.asyncio
+async def test_a_relayed_server_is_never_called_around_the_relay():
+    config = _server(auth=None, relay=True)
+    assert not page_builtins.callable_here(config)
+    with pytest.raises(ValueError, match="calls directly"):
+        async with MCPServerConnector(config).call_as({}, max_bytes=1):
+            pass

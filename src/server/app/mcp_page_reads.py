@@ -9,7 +9,6 @@ Endpoints (all require_workspace_owner):
 from __future__ import annotations
 
 import logging
-from dataclasses import asdict
 from typing import Any
 
 from fastapi import APIRouter, HTTPException
@@ -26,7 +25,7 @@ router = APIRouter(prefix="/api/v1/workspaces", tags=["MCP page reads"])
 #: The tools one page may say it reads.
 MAX_TOOLS = 50
 
-_STATUS = {"reauth": 409, "rate": 429, "refused": 403, "tool": 422, "failed": 502}
+_STATUS = {"reauth": 409, "rate": 429, "refused": 403, "tool": 422, "failed": 502, "unavailable": 404}
 
 
 class ToolName(BaseModel):
@@ -74,7 +73,13 @@ async def judge_page_tools(
         user_id, workspace_id, [(t.server, t.tool) for t in body.tools]
     )
     return ToolsAnswer(
-        tools=[ToolVerdict.model_validate(asdict(v)) for v in verdicts]
+        tools=[
+            ToolVerdict(
+                server=v.server, tool=v.tool, access=v.access, connector=v.connector,
+                label=v.label, reason=v.reason, code=v.code,
+            )
+            for v in verdicts
+        ]
     )
 
 

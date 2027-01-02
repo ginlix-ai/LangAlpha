@@ -23,7 +23,7 @@ export function accessItems(asked: readonly Scope[], verdicts: ToolVerdicts): Ac
       continue;
     }
     const verdict = verdicts.get(scope);
-    if (!verdict || verdict.access === 'refused') continue;
+    if (!verdict || verdict.access === 'refused' || verdict.access === 'open') continue;
     const grant = toolGrant(scope, verdict);
     if (verdict.access === 'ask') {
       named.push({ kind: 'tool', id: grant, grants: [grant], label: verdict.label, tool: verdict.tool });

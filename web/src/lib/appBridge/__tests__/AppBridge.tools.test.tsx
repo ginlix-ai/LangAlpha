@@ -106,6 +106,15 @@ describe("a page reading the user's connectors", () => {
     ]]);
   });
 
+  it("reads the platform's own data without asking", async () => {
+    verdicts = [verdict('listBoards', { access: 'open' })];
+    mount();
+    send({ type: 'hello', scopes: [LIST] });
+    ask('r1');
+    expect(await answered('r1')).toMatchObject({ ok: true });
+    expect(screen.queryByRole('region')).not.toBeInTheDocument();
+  });
+
   it('calls nothing the user has not allowed, the page did not declare, or the server refuses', async () => {
     verdicts = [verdict('listBoards'), verdict('place', { access: 'refused', code: 'refused', reason: 'only from the chat' })];
     mount();

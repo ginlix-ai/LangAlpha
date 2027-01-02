@@ -12,6 +12,7 @@ import os
 import random
 import re
 import sys
+from collections.abc import AsyncIterator, Mapping
 from pathlib import Path
 from types import TracebackType
 from typing import Any
@@ -487,6 +488,23 @@ class MCPServerConnector:
         client.event_hooks["request"].append(self._note_request)
         client.event_hooks["response"].append(self._note_response)
         return client
+
+    @contextlib.asynccontextmanager
+    async def call_as(self, caller: Mapping[str, str], *, max_bytes: int) -> AsyncIterator[Client]:
+        """One session of its own for a call this process makes on a person's
+        behalf, ``caller``'s headers naming them over the configured ones. For
+        a built-in http server computers dial themselves; a relayed one is
+        called through the relay, which holds its credential and its rules.
+        Use a connector made for the call: this one's state is discovery's."""
+        url = self._expand_url()
+        if self.config.transport != "http" or self.config.relay_bound or not url:
+            raise ValueError(f"MCP server {self.config.name!r} is not one this process calls directly")
+        headers = {**(_configured_headers(self.config) or {}), **caller}
+        async with self._http_client(headers=headers) as http_client:
+            async with Client(
+                streamable_http_client(url, http_client=http_client, max_sse_event_size=max_bytes)
+            ) as client:
+                yield client
 
     def _dial_transport(self) -> httpx2.AsyncBaseTransport:
         return httpx2.AsyncHTTPTransport()
