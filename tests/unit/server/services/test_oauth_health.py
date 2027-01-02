@@ -356,6 +356,7 @@ def test_status_disconnected():
         "connected": False,
         "state": "disconnected",
         "relay_enabled": False,
+        "relay_revision": None,
         "relay_method": None,
         "computer_id": None,
         "account_id": None,
