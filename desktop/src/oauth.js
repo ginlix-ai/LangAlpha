@@ -752,5 +752,5 @@ function registerIpc() {
 
 module.exports = {
   isAuthorizeUrl, begin, beginMcp, bindMcp, cancelMcp, startCallbackServer, stopCallbackServer,
-  isProviderNavigation, registerIpc, MCP_CALLBACK_PATH,
+  isProviderNavigation, donePage, registerIpc, MCP_CALLBACK_PATH,
 }

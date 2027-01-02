@@ -764,6 +764,7 @@ function registerIpc() {
   pdf.registerIpc()
 
   registerRemoteControlIpc(remoteControl)
+  require('./chatgptLogin').registerIpc(remoteControl)
   require('./finder').registerFinder(remoteControl, () => mainWindow, glance.isMenubar)
 
   settings.registerIpc((event) => appSenderWindow(event))

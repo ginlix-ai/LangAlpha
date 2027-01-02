@@ -220,6 +220,16 @@ function createWindowsRemoteControl({
     return status()
   }
 
+  // A menu can keep its last reading while WSL is busy. Starting a login
+  // needs a live helper and its Linux user from the same observation.
+  async function loginPlace(fingerprint) {
+    if (working) return null
+    const found = await lookAt(server, { page: false })
+    const current = toStatus(found.service, found.state, () => true)
+    return !working && current.paired && current.helper === 'connected' && current.fingerprint === fingerprint
+      ? found.place : null
+  }
+
   function recovery() {
     if (failed) return 'failed'
     return goneSince !== null && now() - goneSince < timing.comeback ? 'restarting' : null
@@ -524,6 +534,7 @@ function createWindowsRemoteControl({
   return {
     dir: root,
     pc: true,
+    loginPlace,
     status,
     look,
     enable,
