@@ -371,6 +371,12 @@ test.describe('activity live zone', () => {
   });
 
   test('tracks a reasoning disclosure without a second trailing height animation', async ({ page }) => {
+    // A row that writes its own height while its content folds reaches the
+    // transcript's observer a pass late, and the browser reports each frame.
+    await page.addInitScript(() => {
+      window.resizeLoops = 0;
+      window.addEventListener('error', (e) => { if (/^ResizeObserver loop/.test(e.message)) window.resizeLoops += 1; });
+    });
     await openThread(page, { layout: 'rows' });
     await configureSSE({ method: 'POST', path: `/api/v1/threads/${TH}/messages`, events: [
       sseEvents.messageChunk('start', 'reasoning_signal'),
@@ -413,6 +419,7 @@ test.describe('activity live zone', () => {
     expect(tail.length).toBeGreaterThan(5);
     expect(Math.max(...tail) - Math.min(...tail)).toBeLessThan(0.5);
     await expect(thought).toHaveAttribute('aria-expanded', 'false');
+    expect(await page.evaluate(() => window.resizeLoops)).toBe(0);
   });
 
 
