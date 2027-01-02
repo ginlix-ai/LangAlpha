@@ -680,9 +680,11 @@ async def test_stalled_stream_counts_as_cut_and_terminates_the_runner(monkeypatc
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("revision", [None, "b" * 32])
+@pytest.mark.parametrize(
+    "observed", [{}, {"expected_revision": None}, {"expected_revision": "b" * 32}]
+)
 async def test_late_desktop_approval_preserves_the_newer_route(
-    monkeypatch, active_connection, selection, revision
+    monkeypatch, active_connection, selection, observed
 ):
     current, _ = active_connection
     # Another tab chose a computer, or switched away and back to the same one.
@@ -694,8 +696,8 @@ async def test_late_desktop_approval_preserves_the_newer_route(
             Change(
                 computer_id=uuid4(),
                 action="select",
-                expected_revision=revision,
                 expected_account=selection.account_id,
+                **observed,
             ),
         )
     assert exc.value.error["code"] == "connection_changed"
@@ -757,6 +759,7 @@ async def test_desktop_select_requires_the_approved_account(
             Change(
                 computer_id=selection.computer_id,
                 action="select",
+                expected_revision="a" * 32,
                 expected_account=selection.account_id,
             ),
         )
@@ -857,7 +860,10 @@ async def test_a_slow_dial_cannot_overwrite_a_newer_route(
     store = AsyncMock()
     monkeypatch.setattr(relay, "_store", store)
     old = asyncio.create_task(
-        relay.manage("user", Change(computer_id=uuid4(), action="select"))
+        relay.manage(
+            "user",
+            Change(computer_id=uuid4(), action="select", expected_revision="a" * 32),
+        )
     )
     await asyncio.wait_for(started.wait(), 2)
     current.return_value = new_route

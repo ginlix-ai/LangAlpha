@@ -289,11 +289,6 @@ async def _require_revision(user_id: str, expected: str | None, conn=None):
 
 
 async def manage(user_id: str, change: Change) -> dict:
-    # Compare with the choice seen before browser approval, even if the user
-    # switched away and back. Older clients can only guard the SSH dial.
-    previous = change.expected_revision
-    if change.action == "select" and "expected_revision" not in change.model_fields_set:
-        _, previous = await get_oauth_snapshot(user_id, CODEX_PROVIDER)
     cleanup = change.action in ("logout", "remove")
     async with channel(user_id, change.computer_id, cleanup=cleanup) as (
         link,
@@ -320,12 +315,12 @@ async def manage(user_id: str, change: Change) -> dict:
                 patch = {KEY: None} if change.action == "remove" else {}
                 await _store(user_id, patch, conn)
         else:
-            # Skip stale approvals before contacting the provider. No pool
-            # connection is held during the potentially slow model list read.
-            await _require_revision(user_id, previous)
+            # A missing revision can match only the initial state. Never adopt
+            # a newer choice on behalf of an approval that was already in flight.
+            await _require_revision(user_id, change.expected_revision)
             data = await check(link, computer, change.method)
             async with connection_change(user_id, _RELAY_LOCK) as conn:
-                await _require_revision(user_id, previous, conn)
+                await _require_revision(user_id, change.expected_revision, conn)
                 if (
                     change.expected_account
                     and change.expected_account != data.account_id
