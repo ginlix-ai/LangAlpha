@@ -35,6 +35,7 @@ from src.server.services.persistence.resolve import FileBytesUnavailable
 from src.server.services.persistence.transfer import (
     DEFERRED_LEDGER,
     DEFERRED_MARKER,
+    PACK_CUTOFF,
 )
 from src.server.services.persistence.runtime_call import TransferRuntimeError
 
@@ -97,15 +98,14 @@ def sync_lock():
         yield
 
 
+def _each(items):
+    """Every path a placement op is asked for, a chunk's members one by one."""
+    return [m for i in items for m in (i["members"] if i.get("kind") == "pack" else [i])]
+
+
 def _place_everything(_sandbox, items, **_kw):
     """What the runtime answers when every staged file verifies."""
-    out = {}
-    for i in items:
-        if i.get("kind") == "pack":
-            out.update({m["path"]: {"status": "ok"} for m in i["members"]})
-        else:
-            out[i["path"]] = {"status": "ok"}
-    return out
+    return {i["path"]: {"status": "ok"} for i in _each(items)}
 
 
 @pytest.fixture(autouse=True)
@@ -116,6 +116,10 @@ def no_runtime():
         new=AsyncMock(side_effect=_place_everything),
     ) as pull:
         yield pull
+
+
+# Past what goes up together with others, so it is staged by itself.
+LARGE = "x" * (PACK_CUTOFF + 1)
 
 
 def _file(path: str, text: str = "hello") -> dict:
@@ -176,13 +180,15 @@ async def test_a_restore_never_asks_for_rows_under_the_drive(mock_get, no_runtim
 @pytest.mark.asyncio
 @patch("src.server.services.persistence.restore.get_files_for_workspace", new_callable=AsyncMock)
 async def test_relayed_files_are_staged_then_placed_by_the_runtime(mock_get, no_runtime):
-    """Nothing is uploaded to its final path. Each file goes to a scan-excluded
-    staging name, and one runtime op verifies it against the manifest, moves it
-    into place and stamps it, carrying the directory items so their modes land
-    after the last file. A truncated upload can then never be mistaken for the
+    """Nothing is uploaded to its final path. Small files go together, as one
+    chunk under a scan-excluded staging name, a large one alone, and one runtime
+    op verifies each against the manifest, moves it into place and stamps it,
+    carrying the directory items so their modes land after the last file. A truncated upload can then never be mistaken for the
     file's next content."""
     mock_get.return_value = [
         _file("a/one.txt", "one"),
+        _file("empty.txt", ""),
+        _file("large.txt", LARGE),
         _file("two.txt", "two"),
         {"file_path": "a", "kind": "dir", "permissions": "0555"},
     ]
@@ -192,11 +198,9 @@ async def test_relayed_files_are_staged_then_placed_by_the_runtime(mock_get, no_
 
     uploads = {c.args[0]: c.args[1] for c in sandbox.aupload_file_bytes.await_args_list}
     staged = {p: b for p, b in uploads.items() if not p.endswith(".file_sync_marker")}
-    assert set(staged.values()) == {b"one", b"two"}
-    assert all(p.startswith(f"{LAYOUT.workspace}/.wsfiles-relay-") for p in staged)
+    assert sorted(staged.values()) == [b"onetwo", LARGE.encode()]
     # No final path was ever written directly.
-    assert f"{LAYOUT.workspace}/a/one.txt" not in uploads
-    assert f"{LAYOUT.workspace}/two.txt" not in uploads
+    assert all(p.startswith(f"{LAYOUT.workspace}/.wsfiles-relay-") for p in staged)
 
     structure, placement = [c.args[1] for c in no_runtime.await_args_list]
     assert [i["path"] for i in structure] == ["a"]
@@ -204,14 +208,37 @@ async def test_relayed_files_are_staged_then_placed_by_the_runtime(mock_get, no_
         "defer_dir_modes": True,
         "layout": LAYOUT,
     }
-    by_path = {i["path"]: i for i in placement}
-    assert set(by_path) == {"a/one.txt", "two.txt", "a"}
-    one = by_path["a/one.txt"]
-    staged_one = f"{LAYOUT.workspace}/{one['file']}"
-    assert staged_one in staged and staged[staged_one] == b"one"
-    assert one["sha256"] == hashlib.sha256(b"one").hexdigest() and one["size"] == 3
-    assert by_path["a"]["kind"] == "dir" and by_path["a"]["mode"] == 0o555
-    assert result == {"restored": 3, "errors": 0}
+    chunk, alone, folder = placement
+    for item in (chunk, alone):
+        sent = staged[f"{LAYOUT.workspace}/{item['file']}"]
+        assert item["sha256"] == hashlib.sha256(sent).hexdigest() and item["size"] == len(sent)
+    assert alone["path"] == "large.txt"
+    assert {
+        m["path"]: (b"onetwo"[m["offset"] : m["offset"] + m["size"]], m["sha256"])
+        for m in chunk["members"]
+    } == {
+        path: (text, hashlib.sha256(text).hexdigest())
+        for path, text in (("a/one.txt", b"one"), ("empty.txt", b""), ("two.txt", b"two"))
+    }
+    assert folder["path"] == "a" and folder["kind"] == "dir" and folder["mode"] == 0o555
+    assert result == {"restored": 5, "errors": 0}
+
+
+@pytest.mark.asyncio
+async def test_small_files_fill_chunks_up_to_the_cap(no_runtime):
+    """A chunk is held in this process whole, so a workspace of many small
+    files goes in several."""
+    sandbox = _mock_sandbox()
+    with patch("src.server.services.persistence.restore.PACK_MAX_BYTES", 10):
+        result = await restore._transfer_rows(
+            "ws-1",
+            sandbox,
+            [_file(f"f{i}.txt", "1234") for i in range(5)],
+            user_id="user-1",
+            layout=LAYOUT,
+        )
+    assert sorted(len(c.args[1]) for c in sandbox.aupload_file_bytes.await_args_list) == [4, 8, 8]
+    assert result == {"restored": 5, "errors": 0}
 
 
 @pytest.mark.asyncio
@@ -281,7 +308,7 @@ async def test_bytes_that_miss_their_own_hash_are_placed_but_named(
     with caplog.at_level(logging.WARNING):
         result = await restore.restore_to_sandbox("ws-1", _mock_sandbox(), layout=LAYOUT)
 
-    item = no_runtime.await_args_list[0].args[1][0]
+    (item,) = _each(no_runtime.await_args_list[0].args[1])
     assert item["sha256"] == hashlib.sha256(b"hello").hexdigest()
     assert "does not reproduce" in caplog.text or "do not reproduce" in caplog.text
     assert result == {"restored": 1, "errors": 0}
@@ -356,7 +383,8 @@ async def test_directory_modes_are_still_applied_when_every_file_fails_to_stage(
 async def test_a_staged_file_the_runtime_rejects_is_an_error_and_keeps_the_flag(mock_get, no_runtime, restore_flag):
     mock_get.return_value = [_file("a.txt", "aaa"), _file("b.txt", "bbb")]
     no_runtime.side_effect = lambda sb, items, **kw: {
-        i["path"]: {"status": "mismatch" if i["path"] == "a.txt" else "ok", "error": "got bytes=1"} for i in items
+        i["path"]: {"status": "mismatch" if i["path"] == "a.txt" else "ok", "error": "got bytes=1"}
+        for i in _each(items)
     }
 
     result = await restore.restore_to_sandbox("ws-1", _mock_sandbox(), layout=LAYOUT)
@@ -395,7 +423,7 @@ async def test_a_file_its_computer_can_never_be_given_is_left_out_and_ends_the_r
 async def test_a_transfer_reports_which_paths_it_placed(no_runtime):
     """The deferred pass lists them in its ledger even when a sibling fails."""
     no_runtime.side_effect = lambda sb, items, **kw: {
-        i["path"]: {"status": "mismatch" if i["path"] == "a.txt" else "ok"} for i in items
+        i["path"]: {"status": "mismatch" if i["path"] == "a.txt" else "ok"} for i in _each(items)
     }
     placed: set[str] = set()
 
@@ -438,7 +466,7 @@ async def test_restore_isolates_per_file_failures(mock_get, restore_flag):
     visible to another worker. The marker only claims "this sandbox has
     been populated"; withholding it makes the next start retry.
     """
-    mock_get.return_value = [_file(f"f_{i}.txt") for i in range(5)]
+    mock_get.return_value = [_file(f"f_{i}.txt", LARGE) for i in range(5)]
     sandbox = _mock_sandbox()
 
     call_count = {"n": 0}
@@ -513,7 +541,7 @@ async def test_the_notes_of_threads_that_keep_their_scratchpad_come_in_the_first
     ):
         result = await restore.restore_to_sandbox("ws-1", _mock_sandbox(), layout=LAYOUT)
 
-    placed = {i["path"]: i for c in no_runtime.await_args_list for i in c.args[1]}
+    placed = {i["path"]: i for c in no_runtime.await_args_list for i in _each(c.args[1])}
     assert set(placed) == {"a.txt", note, shared}
     assert not any(item["keep_existing"] for item in placed.values())
     assert result == {"restored": 3, "errors": 0}
@@ -587,7 +615,7 @@ async def test_skills_the_shared_tier_serves_are_left_out(mock_get, no_runtime, 
 
     result = await restore.restore_to_sandbox("ws-1", sandbox, layout=LAYOUT)
 
-    placed = {i["path"] for c in no_runtime.await_args_list for i in c.args[1]}
+    placed = {i["path"] for c in no_runtime.await_args_list for i in _each(c.args[1])}
     assert placed == {
         ".agents/skills/skills-lock.json",
         ".agents/skills/mine/SKILL.md",
@@ -617,6 +645,8 @@ async def test_without_a_ledger_the_delivered_names_are_left_out(
     )
     if unreadable == "oversized":
         ledger_row["file_size"] = restore._LEDGER_MAX_BYTES + 1
+    else:
+        ledger_row.update(content_text=None, blob_sha256=ledger_row["content_hash"])
     mock_get.return_value = [
         ledger_row,
         _file(".agents/skills/docx/SKILL.md"),
@@ -635,7 +665,7 @@ async def test_without_a_ledger_the_delivered_names_are_left_out(
             "ws-1", _mock_sandbox(_synced("docx", "team-voice")), layout=LAYOUT
         )
 
-    placed = {i["path"] for c in no_runtime.await_args_list for i in c.args[1]}
+    placed = {i["path"] for c in no_runtime.await_args_list for i in _each(c.args[1])}
     assert placed - {".agents/skills/skills-lock.json"} == {
         ".agents/skills/mine/SKILL.md"
     }
@@ -661,7 +691,7 @@ async def test_an_unledgered_name_the_sync_did_not_deliver_is_kept(
 
     await restore.restore_to_sandbox("ws-1", sandbox, layout=LAYOUT)
 
-    placed = {i["path"] for c in no_runtime.await_args_list for i in c.args[1]}
+    placed = {i["path"] for c in no_runtime.await_args_list for i in _each(c.args[1])}
     assert placed == {
         ".agents/skills/broken-archive/SKILL.md",
         ".agents/skills/pdf/SKILL.md",
@@ -687,7 +717,7 @@ async def test_an_unledgered_name_the_workspace_switched_off_is_kept(
         "ws-1", _mock_sandbox(_synced("docx", "pdf")), layout=LAYOUT
     )
 
-    placed = {i["path"] for c in no_runtime.await_args_list for i in c.args[1]}
+    placed = {i["path"] for c in no_runtime.await_args_list for i in _each(c.args[1])}
     assert placed == {".agents/skills/docx/SKILL.md"}
     assert served.disable_calls == [("ws-1", "conn")]
 
@@ -744,7 +774,7 @@ async def test_with_no_record_of_the_sync_unledgered_copies_are_restored(
 
     await restore.restore_to_sandbox("ws-1", _mock_sandbox(manifest), layout=LAYOUT)
 
-    placed = {i["path"] for c in no_runtime.await_args_list for i in c.args[1]}
+    placed = {i["path"] for c in no_runtime.await_args_list for i in _each(c.args[1])}
     assert placed == {
         ".agents/skills/skills-lock.json",
         ".agents/skills/docx/SKILL.md",
@@ -766,6 +796,8 @@ async def test_a_skill_the_workspace_owns_is_never_left_out(
         ".agents/skills/skills-lock.json",
         json.dumps({"version": 1, "skills": {"team-voice": entry, "docx": entry}}),
     )
+    if ledger == "unfetchable":
+        ledger_row.update(content_text=None, blob_sha256=ledger_row["content_hash"])
     mock_get.return_value = [
         ledger_row,
         _file(".agents/skills/team-voice/SKILL.md"),
@@ -783,7 +815,7 @@ async def test_a_skill_the_workspace_owns_is_never_left_out(
             "ws-1", _mock_sandbox(_synced("docx", "team-voice")), layout=LAYOUT
         )
 
-    placed = {i["path"] for c in no_runtime.await_args_list for i in c.args[1]}
+    placed = {i["path"] for c in no_runtime.await_args_list for i in _each(c.args[1])}
     assert placed - {".agents/skills/skills-lock.json"} == {
         ".agents/skills/team-voice/SKILL.md"
     }
@@ -834,7 +866,7 @@ async def test_maybe_restore_counts_structural_rows_as_files_to_restore(mock_get
 async def test_restore_caps_concurrency_at_semaphore_size(mock_get):
     """Worker pool semaphore caps concurrent uploads at 16. With 40
     files each taking a tick, peak in-flight must never exceed 16."""
-    mock_get.return_value = [_file(f"f_{i}.txt") for i in range(40)]
+    mock_get.return_value = [_file(f"f_{i}.txt", LARGE) for i in range(40)]
     sandbox = _mock_sandbox()
 
     inflight = 0

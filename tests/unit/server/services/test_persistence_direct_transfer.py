@@ -522,15 +522,19 @@ async def test_restore_pulls_pointer_rows_and_structure_in_one_runtime_call(rest
         p for p in uploads if p.startswith(f"{LAYOUT.workspace}/.wsfiles-relay-")
     ]
     placement = restore_db["pull"].await_args_list[1].args[1]
-    old = restore._pull_item(_row("old.txt", text="inline"), url=None)
+    member = restore._pack_member_item(_row("old.txt", text="inline"))
     # Size and digest describe the bytes relayed, not the row: this fixture's
     # own file_size is stale, the shape a row written before file_size came
     # from the content itself is in.
-    old.update({
+    digest, size = hashlib.sha256(b"inline").hexdigest(), len(b"inline")
+    member.update({"sha256": digest, "size": size})
+    old = {
+        "kind": "pack",
         "file": staged.removeprefix(f"{LAYOUT.workspace}/"),
-        "sha256": hashlib.sha256(b"inline").hexdigest(),
-        "size": len(b"inline"),
-    })
+        "sha256": digest,
+        "size": size,
+        "members": [member],
+    }
     assert placement == [old, restore._pull_item(_row("d", kind="dir", perms="0755"), url=None)]
     assert result == {"restored": 4, "errors": 0}
     assert [c.args for c in restore_db["flag"].await_args_list] == [(WS, True), (WS, False)]
