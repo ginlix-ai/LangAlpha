@@ -91,12 +91,15 @@ from src.server.ports.workspace_status_pubsub import (
     publish_workspace_binding_change,
 )
 
+from src.server.services.persistence.transfer import folders_at_once
 from src.server.services.computer_manager._providers import host_outage_of
 from src.server.services.computer_manager._sync_turn import sync_turn
 from src.server.services.computer_manager._types import (
     _MACHINE_DECISION_LOCK_TIMEOUT_MS,
+    RESTORES_AT_ONCE,
     ComputerBinding,
 )
+from src.server.utils.bounded import AT_ONCE, gather_bounded
 
 logger = logging.getLogger(__name__)
 
@@ -1075,16 +1078,9 @@ class MachineLifecycleMixin:
                 await self._settle_folders(
                     computer_id, runtime, root=computer.get("root_dir"), ignore_busy=True
                 )
-                for workspace_id in await get_live_workspace_ids_for_computer(computer_id):
-                    project_binding = await self.resolve_binding(workspace_id)
-                    restored_projects.append(project_binding)
-                    await self._ensure_workspace_dirs(
-                        workspace_id, session.sandbox, project_binding.dir_name,
-                    )
-                    await self._restore_files(
-                        project_binding, session.sandbox,
-                        expected_sandbox_id=previous_ref, strict=True,
-                    )
+                restored_projects = await self._restore_every_folder(
+                    computer_id, session.sandbox, expected_sandbox_id=previous_ref
+                )
 
             secret_version: int | None = None
             if not reconnected:
@@ -1161,7 +1157,7 @@ class MachineLifecycleMixin:
             # project nobody opens on this sandbox keeps the flag and none of
             # its deletions ever prune. A failure leaves the flag up, which
             # is the safe side; it is no reason to unwind a bound machine.
-            for project_binding in restored_projects:
+            async def settle_restored(project_binding: ComputerBinding) -> None:
                 try:
                     await self._maybe_restore_files(
                         project_binding, session.sandbox, urgent=False
@@ -1171,6 +1167,13 @@ class MachineLifecycleMixin:
                         f"Could not settle the restore flag for "
                         f"{project_binding.workspace_id} after binding: {e}"
                     )
+
+            # One whose marker is not found is laid again in full.
+            await gather_bounded(
+                settle_restored,
+                restored_projects,
+                at_once=folders_at_once(session.sandbox, AT_ONCE),
+            )
             if reconnected:
                 self._on_session_attached(computer_id, session, resumed=True)
             self._record_sync(computer_id)
@@ -1211,6 +1214,34 @@ class MachineLifecycleMixin:
             else:
                 await self._clear_session(computer_id, evict_session=session)
             raise
+
+    async def _restore_every_folder(
+        self, computer_id: str, sandbox: Any, *, expected_sandbox_id: Any
+    ) -> list[ComputerBinding]:
+        """Lay every workspace's files on a sandbox just built, a few at a
+        time where they can be. The first that fails ends the rest before it
+        raises, since the sandbox goes with the start."""
+        gate = asyncio.Semaphore(folders_at_once(sandbox, RESTORES_AT_ONCE))
+
+        async def restore(workspace_id: str) -> ComputerBinding:
+            async with gate:
+                binding = await self.resolve_binding(workspace_id)
+                await self._ensure_workspace_dirs(workspace_id, sandbox, binding.dir_name)
+                await self._restore_files(
+                    binding, sandbox, expected_sandbox_id=expected_sandbox_id, strict=True
+                )
+                return binding
+
+        try:
+            async with asyncio.TaskGroup() as group:
+                tasks = [
+                    group.create_task(restore(workspace_id))
+                    for workspace_id in await get_live_workspace_ids_for_computer(computer_id)
+                ]
+        except BaseExceptionGroup as failed:
+            # Callers tell a lost sandbox or guard from other failures by type.
+            raise failed.exceptions[0] from None
+        return [task.result() for task in tasks]
 
     @staticmethod
     async def _publish_build_stage(computer_id: str, stage: str) -> None:

@@ -44,6 +44,9 @@ def builtin_without(registry: Any, hidden: frozenset[str] = frozenset()) -> Any:
 # own on-disk marker.
 _PROJECTS_ATTACHED_CAP = 4096
 _WORKSPACE_TOOL_VIEWS_CAP = 64
+# Folders filled at once on a sandbox just built: it is one small machine, and
+# may already be busy with the turn that had it built.
+RESTORES_AT_ONCE = 3
 # How long a warm session keeps the servers it resolved before it looks at them
 # again, which is what finds a tool list due (``mcp_discovery.relist_due``).
 _RESOLVE_AFTER_S = 24 * 60 * 60

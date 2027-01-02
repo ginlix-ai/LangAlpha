@@ -48,18 +48,19 @@ def _mark(boot_id=BOOT, offset_ns=OFFSET):
     return mark
 
 
-def _sweep(*projects):
+def _sweep(*projects, git_roots=False):
     # The server's own exclusion spec, so parity is with what ships.
     spec = exclusion_spec(None)
     spec["root"] = "/"
+    spec["git_roots"] = git_roots
     spec["projects"] = [
         {"key": key, "root": str(root), "mark": mark} for key, root, mark in projects
     ]
     return rt.sweep(spec)
 
 
-def _verdict(root, mark):
-    out = _sweep(("p", root, mark))
+def _verdict(root, mark, **kw):
+    out = _sweep(("p", root, mark), **kw)
     for bucket in ("changed", "unchanged", "missing"):
         if out[bucket] == ["p"]:
             return bucket
@@ -172,7 +173,9 @@ def test_slew_within_the_tolerance_or_a_step_forward_is_walked(project, drift):
     """NTP slew stays under the tolerance, and a step forward only makes
     later change times newer, which the walk already catches."""
     mark = _mark()
-    out = _sweep(("p", project, {**mark, "offset_ns": OFFSET - drift}))
+    # Well after the last edit: one within the slew of the mark is in doubt.
+    mark = {**mark, "ns": mark["ns"] + rt._CLOCK_STEP_NS, "offset_ns": OFFSET - drift}
+    out = _sweep(("p", project, mark))
     assert out["unchanged"] == ["p"] and out["visited"] == 5
 
 
@@ -347,6 +350,37 @@ def test_any_other_unreadable_entry_marks_the_project_changed(project, monkeypat
     mark = _mark()
     _failing_stat(monkeypatch, "deep", errno.EACCES)
     assert _verdict(project, mark) == "changed"
+
+
+def test_an_edit_after_a_small_step_back_is_changed(project, monkeypatch):
+    """A step under the tolerance is let through, and dates the edit before
+    the mark; only an edit inside the step is in doubt."""
+    mark = _mark()
+    step = 500_000_000
+    (project / "sub/a.txt").write_bytes(b"after the step")
+    mark["ns"] += step
+    assert _verdict(project, mark) == "unchanged"
+    monkeypatch.setattr(rt, "_clock_offset_ns", lambda: OFFSET - step)
+    assert _verdict(project, mark) == "changed"
+
+
+def test_a_file_deleted_at_the_top_of_a_git_folder_is_found_when_asked(project):
+    """``git merge --quit`` leaves no other trace, and a turn's sweep lets it
+    pass so that a ``git status`` does not resync the project."""
+    _write(project, ".git/HEAD")
+    _write(project, ".git/MERGE_HEAD")
+    mark = _mark()
+    assert _verdict(project, mark, git_roots=True) == "unchanged"
+    (project / ".git/MERGE_HEAD").unlink()
+    assert _verdict(project, mark) == "unchanged"
+    assert _verdict(project, mark, git_roots=True) == "changed"
+
+
+def test_a_root_that_is_a_link_is_always_changed(project, tmp_path):
+    """Nothing the sweep can stat shows that a link it leads to moved."""
+    link = tmp_path / "link"
+    link.symlink_to(project)
+    assert _verdict(link, _mark()) == "changed"
 
 
 # --- scan provides the mark's raw material ------------------------------

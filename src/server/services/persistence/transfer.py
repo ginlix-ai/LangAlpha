@@ -20,6 +20,7 @@ from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field, replace
 from typing import Any
+from weakref import WeakKeyDictionary
 
 from harness.core.paths import (
     BACKUP_EXCLUDE_DIRS,
@@ -39,7 +40,7 @@ from src.server.services.persistence.runtime_call import (
     runtime_digest,
 )
 from src.server.utils.pg_sanitize import utf8_encodable
-from src.utils.storage import get_blob_transfer_mode
+from src.utils.storage import get_blob_transfer_mode, is_storage_enabled
 
 logger = logging.getLogger(__name__)
 
@@ -244,6 +245,13 @@ def transfer_mode(sandbox: Any) -> str:
     return get_blob_transfer_mode(_provider(sandbox))
 
 
+def folders_at_once(sandbox: Any, most: int) -> int:
+    """How many of a computer's folders to back up or restore side by side:
+    ``most`` where it trades files with the store itself, else one: relayed
+    or kept inline, each folder's bytes pass through this process."""
+    return most if is_storage_enabled() and transfer_mode(sandbox) == "direct" else 1
+
+
 def never_laid(sandbox: Any, sizes: Mapping[str, int | None]) -> set[str]:
     """Those of the backed-up files, by path and size, that no restore can lay
     on this kind of computer."""
@@ -358,6 +366,20 @@ class ByteBudget:
     async def _wake(self) -> None:
         async with self._cv:
             self._cv.notify_all()
+
+
+# By the sandbox object, so an entry goes with the session that held it.
+_COMPUTER_BUDGETS: WeakKeyDictionary[Any, dict[str, ByteBudget]] = WeakKeyDictionary()
+
+
+def computer_budget(sandbox: Any, use: str, max_bytes: int, max_files: int) -> ByteBudget:
+    """One budget for every backup or restore running on a computer, so that
+    several side by side hold no more than one alone could. ``use`` names what
+    it bounds."""
+    budgets = _COMPUTER_BUDGETS.setdefault(sandbox, {})
+    if use not in budgets:
+        budgets[use] = ByteBudget(max_bytes, max_files)
+    return budgets[use]
 
 
 # Whole files a request path holds in this process at once (an upload's body,
@@ -759,14 +781,19 @@ class SweepTarget:
     mark: ScanMark | None
 
 
-async def sweep_projects(sandbox: Any, targets: list[SweepTarget]) -> SweepResult:
+async def sweep_projects(
+    sandbox: Any, targets: list[SweepTarget], *, git_roots: bool = False
+) -> SweepResult:
     """Which of ``targets`` changed since their marks, in one exec.
 
     List the likeliest-changed first: the walk of a changed project stops at
     its first newer entry. The walk honours the backup's own exclusions, so an
-    entry the scan would skip never makes a project look changed.
+    entry the scan would skip never makes a project look changed. ``git_roots``
+    also finds a file deleted at the top of a git folder, which a turn's sweep
+    lets pass until the next change there.
     """
     spec = exclusion_spec(None)
+    spec["git_roots"] = git_roots
     spec["projects"] = [
         {
             "key": t.key,
@@ -779,7 +806,9 @@ async def sweep_projects(sandbox: Any, targets: list[SweepTarget]) -> SweepResul
         }
         for t in targets
     ]
-    out = await run_transfer_op(sandbox, "sweep", spec, timeout_s=SWEEP_TIMEOUT_S)
+    out = await run_transfer_op(
+        sandbox, "sweep", spec, timeout_s=SWEEP_TIMEOUT_S, reports=("git_roots",)
+    )
     if "changed" not in out:
         raise TransferRuntimeError(f"sweep returned no result: {out.get('error')}")
     return SweepResult(

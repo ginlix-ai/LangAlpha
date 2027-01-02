@@ -729,7 +729,7 @@ async def _sync_locked(
     if needs_bytes:
         if blobs_on:
             persisted, unsaved = await _persist_blobs(
-                user_id, workspace_id, sandbox, needs_bytes, layout=layout
+                user_id, workspace_id, sandbox, needs_bytes, layout=layout, conn=conn
             )
             rows.extend(persisted)
             result.unsaved.extend(unsaved)
@@ -767,6 +767,7 @@ async def _sync_locked(
             # left, they would rewrite the pack set on every pass it is held.
             withheld=withheld | kept_rows,
             layout=layout,
+            conn=conn,
         )
         rows.extend(packed)
         result.unsaved.extend(unsaved)

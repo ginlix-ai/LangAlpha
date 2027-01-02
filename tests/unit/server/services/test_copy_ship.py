@@ -91,10 +91,10 @@ def store(bucket, monkeypatch):
         checksum = base64.b64encode(bytes.fromhex(sha256_hex)).decode()
         return f"{bucket.base}/{key}", {"x-amz-checksum-sha256": checksum}
 
-    async def known(user_id, shas):
+    async def known(user_id, shas, *, conn=None):
         return {s for s in shas if s in registered}
 
-    async def register(user_id, entries):
+    async def register(user_id, entries, *, conn=None):
         registered.update(sha for sha, _ in entries)
 
     monkeypatch.setattr("src.utils.storage.BLOB_TRANSFER_MODE", "auto")

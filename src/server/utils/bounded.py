@@ -15,11 +15,15 @@ AT_ONCE = 4
 
 
 async def gather_bounded(
-    fn: Callable[[T], Awaitable[R]], items: Iterable[T], *, return_exceptions: bool = False
+    fn: Callable[[T], Awaitable[R]],
+    items: Iterable[T],
+    *,
+    at_once: int = AT_ONCE,
+    return_exceptions: bool = False,
 ) -> list[R]:
-    """``fn`` of each item, in their order, :data:`AT_ONCE` at a time;
+    """``fn`` of each item, in their order, ``at_once`` at a time;
     exceptions as ``asyncio.gather`` raises or returns them."""
-    room = asyncio.Semaphore(AT_ONCE)
+    room = asyncio.Semaphore(at_once)
     raised = False
 
     async def one(item: T) -> R:

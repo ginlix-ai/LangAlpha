@@ -74,14 +74,12 @@ from src.server.contracts.computer_errors import WorkspaceNotFound
 from src.server.services.computer_manager._types import (
     ComputerBinding,
     _PROJECTS_ATTACHED_CAP,
+    RESTORES_AT_ONCE,
     _SEEDED_AGENT_MD,
 )
 
 logger = logging.getLogger(__name__)
 
-# Sibling folders one restore pass fills at once: a recreated sandbox is one
-# small machine, already busy with the turn that recreated it.
-_SIBLING_RESTORES_AT_ONCE = 3
 # How long removing a computer waits on a machine its owner brought. The
 # session path retries an unanswering machine for minutes, and nothing is
 # billed while it waits, so the removal stops waiting first.
@@ -1211,7 +1209,7 @@ class ProvisioningMixin:
             )
             return
         sandbox_id = self._session_sandbox_id(session)
-        gate = asyncio.Semaphore(_SIBLING_RESTORES_AT_ONCE)
+        gate = asyncio.Semaphore(RESTORES_AT_ONCE)
 
         async def restore(sibling_id: str) -> None:
             async with gate:

@@ -659,8 +659,13 @@ def sweep(spec: dict[str, Any]) -> dict[str, Any]:
     parent directory's, any write or chmod moves the file's, and nothing a
     program can call sets it back. A missing mark, one from another boot, or
     one the wall clock has since stepped back past, is changed without a walk.
+
+    ``git_roots`` counts a git folder's own change time too, for a pass with no
+    later one behind it: a file deleted there (``MERGE_HEAD``) shows nowhere
+    else, and the cost is a project synced for a ``git status``.
     """
     excluded = _Exclusions(spec)
+    git_roots = bool(spec.get("git_roots"))
     boot_id = _boot_id()
     offset_ns = _clock_offset_ns()
     changed: list[str] = []
@@ -687,7 +692,7 @@ def sweep(spec: dict[str, Any]) -> dict[str, Any]:
                     # git deleted shows. A submodule's git folder sits under
                     # ``modules/`` at a depth its name sets, and is known by
                     # its ``HEAD``.
-                    git_root = kind == "dir" and (
+                    git_root = not git_roots and kind == "dir" and (
                         child.name in excluded.whole
                         or (excluded.in_whole(rel) and os.path.isfile(f"{child.path}/HEAD"))
                     )
@@ -718,7 +723,7 @@ def sweep(spec: dict[str, Any]) -> dict[str, Any]:
         mark = project.get("mark") or {}
         mark_ns = mark.get("ns")
         try:
-            root_ctime = os.stat(root, follow_symlinks=False).st_ctime_ns
+            root_ctime = os.stat(root).st_ctime_ns
         except FileNotFoundError:
             missing.append(key)
             continue
@@ -727,7 +732,10 @@ def sweep(spec: dict[str, Any]) -> dict[str, Any]:
             continue
         mark_offset = mark.get("offset_ns")
         if (
-            not isinstance(mark_ns, int)
+            # The scan follows a link, and no time here shows where it, or a
+            # link it leads to, pointed at the mark.
+            os.path.islink(root)
+            or not isinstance(mark_ns, int)
             or not boot_id
             or mark.get("boot_id") != boot_id
             or not isinstance(mark_offset, int)
@@ -735,6 +743,9 @@ def sweep(spec: dict[str, Any]) -> dict[str, Any]:
         ):
             changed.append(key)
             continue
+        # A smaller step back is let through above, and a change made since
+        # carries a time that much too old.
+        mark_ns -= max(0, mark_offset - offset_ns)
         try:
             dirty = root_ctime >= mark_ns or newer(root, "", mark_ns)
         except OSError:
@@ -746,6 +757,7 @@ def sweep(spec: dict[str, Any]) -> dict[str, Any]:
         "unchanged": unchanged,
         "missing": missing,
         "visited": visited,
+        "git_roots": git_roots,
         "walk_ms": int((time.monotonic() - started) * 1000),
         "boot_id": boot_id,
     }

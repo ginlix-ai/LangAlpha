@@ -223,7 +223,11 @@ def root_dir_script(path: str, *, computers: str, computer_id: str | None) -> st
         '  [ -z "$(find "$w" -prune \\( -perm -0020 -o -perm -0002 \\) 2>/dev/null)" ] || exit 14\n'
         '  for x in "$w"/* "$w"/.[!.]* "$w"/..?*; do\n'
         '    [ -d "$x" ] && [ ! -L "$x" ] || continue\n'
-        '    if [ -O "$x" ]; then chmod go-w "$x" 2>/dev/null\n'
+        # Only one that others may write: a chmod that changes nothing still
+        # moves the folder's change time, and the next backup would scan every
+        # workspace again.
+        '    if [ -O "$x" ]; then find "$x" -prune \\( -perm -0020 -o -perm -0002 \\) '
+        "-exec chmod go-w {} + 2>/dev/null\n"
         '    elif [ -z "$(find "$x" -prune -user 0 2>/dev/null)" ]; then exit 13; fi\n'
         "  done\n"
         # Once nothing above refuses the folder: a mark left on one refused

@@ -636,6 +636,27 @@ async def mark_files_backed_up(workspace_id: str, *, conn) -> None:
         )
 
 
+async def mark_unchanged_backed_up(workspace_ids: List[str]) -> List[str]:
+    """Move the backup time of workspaces found unchanged since a complete
+    backup, as a pass over each would have. Returns those moved: one whose last
+    backup failed, or that a restore still owes files, needs the pass itself."""
+    if not workspace_ids:
+        return []
+    async with get_db_connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+        await cur.execute(
+            """
+            UPDATE workspaces
+            SET files_backed_up_at = NOW()
+            WHERE workspace_id = ANY(%s::uuid[])
+              AND files_backup_failed_at IS NULL
+              AND files_restore_incomplete_at IS NULL
+            RETURNING workspace_id
+            """,
+            (workspace_ids,),
+        )
+        return [str(row["workspace_id"]) for row in await cur.fetchall()]
+
+
 async def record_files_backup_failure(workspace_id: str, code: BackupFailure) -> None:
     """Note that a backup of the workspace failed with ``code``.
 

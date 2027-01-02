@@ -2351,11 +2351,10 @@ class SessionLifecycleMixin:
             if binding.files_backup and back_up:
                 backup_started = time.monotonic()
                 async with asyncio.timeout(_STOP_BACKUP_DEADLINE_S):
-                    folder_count = await self._backup_machine_files_to_db(
-                        computer_id,
+                    folder_count = await self._backup_at_stop(
+                        binding,
                         workspace_id=workspace_id,
                         expected_sandbox_id=durable_sandbox_id,
-                        routine=True,
                     )
                 backup_ms = round((time.monotonic() - backup_started) * 1000)
                 logger.info(

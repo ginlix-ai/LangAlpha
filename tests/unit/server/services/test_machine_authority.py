@@ -1483,3 +1483,63 @@ class TestArchiveClaim(_Base):
             await manager._archive_machine(COMPUTER_ID)
         manager._reconcile_provider_stop.assert_awaited_once()
         manager._settle_machine_stop.assert_not_awaited()
+
+
+class TestRestoreEveryFolder(_Base):
+    """A start that builds a new sandbox lays every workspace's files on it."""
+
+    def _restoring(self, restore):
+        manager = self._manager()
+        manager.resolve_binding = AsyncMock(side_effect=lambda ws: _binding(ws))
+        manager._ensure_workspace_dirs = AsyncMock()
+        manager._restore_files = AsyncMock(side_effect=restore)
+        return manager
+
+    async def _run(self, manager, workspaces):
+        with (
+            patch(
+                f"{_MACHINES}.get_live_workspace_ids_for_computer",
+                AsyncMock(return_value=workspaces),
+            ),
+            patch(f"{_MACHINES}.folders_at_once", side_effect=lambda _sandbox, most: most),
+        ):
+            return await manager._restore_every_folder(
+                COMPUTER_ID, MagicMock(), expected_sandbox_id="sandbox-abc"
+            )
+
+    @pytest.mark.asyncio
+    async def test_folders_are_restored_a_few_at_a_time(self):
+        under_way = peak = 0
+
+        async def restore(*_args, **_kwargs):
+            nonlocal under_way, peak
+            under_way += 1
+            peak = max(peak, under_way)
+            await asyncio.sleep(0.01)
+            under_way -= 1
+
+        workspaces = [f"ws-{i}" for i in range(7)]
+        restored = await self._run(self._restoring(restore), workspaces)
+
+        assert [b.workspace_id for b in restored] == workspaces
+        assert peak == 3
+
+    @pytest.mark.asyncio
+    async def test_the_first_failure_keeps_its_type_and_ends_the_rest(self):
+        ended = []
+
+        async def restore(binding, *_args, **_kwargs):
+            if binding.workspace_id == "ws-1":
+                raise SandboxTransientError("sandbox went away")
+            try:
+                await asyncio.sleep(30)
+            finally:
+                ended.append(binding.workspace_id)
+
+        manager = self._restoring(restore)
+        with pytest.raises(SandboxTransientError, match="went away"):
+            await self._run(manager, [f"ws-{i}" for i in range(6)])
+
+        # The slot the failure freed may have let one more begin.
+        assert {"ws-0", "ws-2"} <= set(ended) <= {"ws-0", "ws-2", "ws-3"}
+        assert manager._restore_files.await_count == len(ended) + 1
