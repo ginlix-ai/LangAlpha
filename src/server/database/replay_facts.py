@@ -82,7 +82,7 @@ async def append_lane_images(
     The archive's records are fenced to the turn, so they come from exactly
     these runs, and replay reads a run's facts only through the turn that
     launched it. ``thread_id`` is there for the ``(thread_id, task_id)``
-    index, as ``parent_run_id`` has none of its own.
+    index.
     """
     if not images:
         return False
