@@ -6,12 +6,26 @@ import { useRefreshAvailableModels } from '@/hooks/useProviderModels';
 import { deferred, renderHookWithProviders, renderWithProviders } from '@/test/utils';
 
 const h = vi.hoisted(() => ({
-  status: { computer_id: '', relay_enabled: true, connected: true },
+  status: { account_id: 'member', computer_id: '', relay_enabled: true, connected: true },
+  local: false,
+  signIn: vi.fn(),
+  cancel: vi.fn(),
   get: vi.fn(),
   post: vi.fn(),
   remove: vi.fn(),
 }));
+vi.mock('@/lib/desktop', async importOriginal => ({
+  ...await importOriginal<typeof import('@/lib/desktop')>(),
+  desktop: { signInChatGPT: h.signIn, cancelChatGPTSignIn: h.cancel },
+}));
+vi.mock('@/pages/ChatAgent/hooks/useRemoteControl', () => ({
+  useThisMac: () => ({
+    of: () => h.local ? { trouble: null } : null,
+    status: { fingerprint: 'here', helper: 'connected' },
+  }),
+}));
 vi.mock('@/api/client', () => ({ api: { get: h.get, post: h.post, delete: h.remove } }));
+vi.mock('@/hooks/useAllModels', () => ({ useAllModels: () => ({ rawModels: {}, metadata: {} }) }));
 vi.mock('@/hooks/useConfiguredProviders', () => ({ useOAuthStatus: () => ({ data: h.status }) }));
 vi.mock('@/pages/ChatAgent/hooks/useComputers', () => ({
   useComputers: () => ({ data: { computers: [
@@ -24,7 +38,8 @@ import { ChatGPTComputer } from '../ChatGPTComputer';
 
 beforeEach(() => {
   vi.clearAllMocks();
-  h.status = { computer_id: '', relay_enabled: true, connected: true };
+  h.local = false;
+  h.status = { account_id: 'member', computer_id: '', relay_enabled: true, connected: true };
 });
 async function pick(name: RegExp, description?: string) {
   const user = userEvent.setup();
@@ -50,12 +65,12 @@ it('keeps the current route until the chosen SSH computer confirms a sign-in', a
 });
 
 it('lets the user leave an unavailable machine without needing a connection to it', async () => {
-  h.status = { computer_id: 'gone', relay_enabled: false, connected: true };
+  h.status = { account_id: 'member', computer_id: 'gone', relay_enabled: false, connected: true };
   renderWithProviders(<ChatGPTComputer />);
   expect(screen.getByText(/ChatGPT requests are paused/)).toBeInTheDocument();
   await pick(/server/);
   click('Use server');
-  await waitFor(() => expect(h.remove).toHaveBeenCalledWith('/api/v1/oauth/codex/relay'));
+  await waitFor(() => expect(h.remove).toHaveBeenCalledWith('/api/v1/oauth/codex/relay', { params: { computer_id: 'gone', account_id: 'member' } }));
   expect(h.post).not.toHaveBeenCalled();
 });
 
@@ -128,5 +143,70 @@ it('allows sign-out after permission is withdrawn without offering a new connect
   h.post.mockResolvedValueOnce({ data: { revoked: true } });
   click('Confirm sign out');
   await waitFor(() => expect(close).toHaveBeenCalledOnce());
-  expect(h.post).toHaveBeenCalledWith('/api/v1/oauth/codex/relay', { computer_id: 'vm', action: 'remove', method: 'official' });
+  expect(h.post).toHaveBeenCalledWith('/api/v1/oauth/codex/relay', { computer_id: 'vm', action: 'remove', method: 'official', expected_account: 'member' });
+});
+
+it('opens the paired desktop and selects only the identity that completed sign-in', async () => {
+  h.local = true;
+  const connected = vi.fn();
+  renderWithProviders(<ChatGPTComputer onConnected={connected} />);
+  await pick(/Linux VM/, 'Official ChatGPT');
+  h.post.mockResolvedValueOnce({ data: { machine_id: 'local', command: 'sh login' } }).mockResolvedValueOnce({ data: {} });
+  const approval = deferred<string>();
+  h.signIn.mockReturnValueOnce(approval.promise);
+  click('Sign in with ChatGPT');
+  await waitFor(() => expect(h.signIn).toHaveBeenCalledWith(
+    { machine: 'local', fingerprint: 'here', method: 'official' }, expect.any(Function)));
+  expect(screen.queryByText('sh login')).toBeNull();
+  expect(h.post).toHaveBeenCalledTimes(1);
+  approval.resolve('approved');
+  await waitFor(() => expect(connected).toHaveBeenCalledOnce());
+  expect(h.post).toHaveBeenLastCalledWith('/api/v1/oauth/codex/relay',
+    { computer_id: 'vm', action: 'select', method: 'official', expected_account: 'approved' });
+});
+
+it('cancels the local device approval and ignores a late answer', async () => {
+  h.local = true;
+  renderWithProviders(<ChatGPTComputer />);
+  await pick(/Linux VM/, 'Codex OAuth');
+  h.post.mockResolvedValueOnce({ data: { machine_id: 'local' } });
+  const approval = deferred<string>();
+  h.signIn.mockImplementationOnce((_, show) => { show('TEST-ONLY'); return approval.promise; });
+  click('Sign in with ChatGPT');
+  await screen.findByText('TEST-ONLY');
+  click('Cancel');
+  expect(h.cancel).toHaveBeenCalledOnce();
+  approval.resolve('late');
+  await approval.promise;
+  expect(screen.queryByText('TEST-ONLY')).toBeNull();
+  expect(h.post).toHaveBeenCalledTimes(1);
+});
+
+it('keeps manual setup reachable on a desktop paired to an older server', async () => {
+  h.local = true;
+  renderWithProviders(<ChatGPTComputer />);
+  await pick(/Linux VM/, 'Official ChatGPT');
+  h.post.mockResolvedValueOnce({ data: { command: 'sh login' } });
+  click('Sign in with ChatGPT');
+  await screen.findByText('sh login');
+  expect(h.signIn).not.toHaveBeenCalled();
+});
+
+it('keeps the current route and explains how to switch Codex accounts', async () => {
+  h.local = true;
+  renderWithProviders(<ChatGPTComputer />);
+  await pick(/Linux VM/, 'Codex OAuth');
+  h.post.mockResolvedValueOnce({ data: { machine_id: 'local' } });
+  h.signIn.mockResolvedValueOnce({ error: 'account_changed' });
+  click('Sign in with ChatGPT');
+  expect(await screen.findByText(/another Codex account/)).toHaveAttribute('role', 'status');
+  expect(h.post).toHaveBeenCalledTimes(1);
+});
+
+it('directs the user back to setup if the runner is missing', async () => {
+  renderWithProviders(<ChatGPTComputer />);
+  await pick(/Linux VM/, 'Official ChatGPT');
+  h.post.mockRejectedValueOnce({ response: { data: { error: { code: 'relay_setup_failed' } } } });
+  click('Use computer');
+  expect(await screen.findByText(/set up ChatGPT there again/)).toHaveAttribute('role', 'status');
 });

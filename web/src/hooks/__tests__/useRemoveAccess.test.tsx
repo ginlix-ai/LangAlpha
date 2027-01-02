@@ -12,6 +12,7 @@ import { queryKeys } from '@/lib/queryKeys';
 const h = vi.hoisted(() => ({
   mutateAsync: vi.fn(async (_payload: unknown) => ({})),
   deleteUserApiKey: vi.fn(async (_provider: string) => ({})),
+  changeComputer: vi.fn(),
   disconnectOAuth: vi.fn(async (_provider: string) => undefined),
   preferences: null as Record<string, unknown> | null,
   manifest: {} as Record<string, { provider: string }>,
@@ -24,6 +25,7 @@ vi.mock('@/api/model', () => ({ deleteUserApiKey: h.deleteUserApiKey }));
 vi.mock('@/api/oauth', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/oauth')>()),
   disconnectOAuth: h.disconnectOAuth,
+  switchToChatGPTServer: h.changeComputer,
 }));
 vi.mock('@/hooks/useModels', () => ({
   useModels: () => ({
@@ -251,4 +253,11 @@ describe('usePruneReplacedRegions', () => {
 
     expect(h.mutateAsync).not.toHaveBeenCalled();
   });
+});
+
+it('leaves a ChatGPT computer without deleting the server login or pruning its models', async () => {
+  await remove({ provider: 'codex-oauth', display_name: 'ChatGPT', access_type: 'oauth', computer_id: 'vm', account_id: 'member' });
+  expect(h.changeComputer).toHaveBeenCalledWith('vm', 'member');
+  expect(h.disconnectOAuth).not.toHaveBeenCalled();
+  expect(h.mutateAsync).not.toHaveBeenCalled();
 });

@@ -158,6 +158,21 @@ test('on a tall window a dialog stands near the middle', async ({ page }) => {
   }
 });
 
+test('chatgpt-setup keeps the dialog and connection field still across routes', async ({ page }) => {
+  await page.setViewportSize({ width: LAPTOP.width, height: LAPTOP.height });
+  await page.goto('/dialogs-preview.html?case=chatgpt-setup');
+  const panel = dialog(page);
+  const connection = panel.locator('button[aria-haspopup=listbox]');
+  await expect(connection).toBeVisible();
+  await expectStill(page, { panel, connection }, async () => {
+    for (const index of [2, 1, 0]) {
+      await connection.click();
+      await page.getByRole('option').nth(index).click();
+      await expectFits(panel, { whole: true });
+    }
+  });
+});
+
 test('opening a fold in a form leaves its button where it was', async ({ page }) => {
   await page.goto('/dialogs-preview.html?case=mcp-server-add');
   const fold = page.getByTestId('mcp-advanced-toggle');

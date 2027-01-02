@@ -145,6 +145,17 @@ describe('where it stands', () => {
     assert.equal((await it.remote.look()).recovery, null)
   })
 
+  test('login needs the live Linux environment matching this pairing', async () => {
+    const it = aPc({ state: CONNECTED })
+    it.setUp()
+    assert.ok((await it.remote.loginPlace('SHA256:abc')).login)
+    assert.equal(await it.remote.loginPlace('SHA256:other'), null)
+    it.running = []
+    assert.equal(await it.remote.loginPlace('SHA256:abc'), null)
+    it.busy = true
+    await assert.rejects(it.remote.loginPlace('SHA256:abc'), /did not list/)
+  })
+
   test('a PC too busy to answer stays as it was last seen', async () => {
     const it = aPc({ state: CONNECTED })
     it.setUp({ server: `${SERVER}:443/` })
