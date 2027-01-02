@@ -19,9 +19,10 @@ from src.config.product import get_product
 from src.llms.codex_wire import CODEX_PROVIDER
 from src.server.database.computer import get_computer
 from src.server.database.oauth_tokens import (
-    connection_change,
     get_oauth_connection,
     get_oauth_snapshot,
+    invalidate_oauth_active_cache,
+    try_relay_change,
     update_relay_plan,
 )
 from src.server.database.user import (
@@ -38,8 +39,6 @@ from src.server.services.ssh_computers import (
 )
 
 KEY = "chatgpt_relay"
-# A slow computer cannot hold up an independent server device approval.
-_RELAY_LOCK = CODEX_PROVIDER + ":relay"
 
 
 class Selection(Target):
@@ -77,8 +76,19 @@ async def selected(
 async def _changed(user_id: str):
     from src.server.services.oauth_health import connection_changed
 
+    await invalidate_oauth_active_cache(user_id)
     await invalidate_user_prefs_cache(user_id)
     await connection_changed(user_id)
+
+
+@asynccontextmanager
+async def _writer(user_id: str, *, logout: bool = False):
+    async with try_relay_change(user_id, logout=logout) as conn:
+        if conn is None:
+            raise OAuthRefusal(
+                409, "connection_busy", "The active ChatGPT connection is changing."
+            )
+        yield conn
 
 
 async def _store(user_id: str, patch: dict, conn):
@@ -94,7 +104,7 @@ async def _store(user_id: str, patch: dict, conn):
 async def use_server(
     user_id: str, computer_id: UUID, account_id: str, expected_revision: str | None
 ):
-    async with connection_change(user_id, _RELAY_LOCK) as conn:
+    async with _writer(user_id) as conn:
         route = await _require_revision(user_id, expected_revision, conn)
         if (
             not route
@@ -262,6 +272,9 @@ async def _logout(user_id, change, link, computer, conn):
             "computer_in_use",
             "Switch connections before signing out of the active account.",
         )
+    # A lost reply cannot tell us whether the computer deleted its login.
+    # Commit the revision first, leaving the route intact until confirmation.
+    await _store(user_id, {}, conn)
     result = await _run(
         link,
         command(computer, change.method, "logout", change.expected_account or ""),
@@ -279,7 +292,7 @@ async def _logout(user_id, change, link, computer, conn):
     return {"revoked": not result.stderr}
 
 
-async def _require_revision(user_id: str, expected: str | None, conn=None):
+async def _require_revision(user_id: str, expected: str | None, conn):
     row, revision = await get_oauth_snapshot(user_id, CODEX_PROVIDER, conn=conn)
     if revision != expected:
         raise OAuthRefusal(
@@ -308,18 +321,17 @@ async def manage(user_id: str, change: Change) -> dict:
             }
 
         if cleanup:
-            # A remote logout is destructive. Keep it serialized with the
-            # decision to use this sign-in, including on another worker.
-            async with connection_change(user_id, _RELAY_LOCK) as conn:
+            async with _writer(user_id, logout=True) as conn:
                 result = await _logout(user_id, change, link, computer, conn)
-                patch = {KEY: None} if change.action == "remove" else {}
-                await _store(user_id, patch, conn)
+                if change.action == "remove":
+                    await _store(user_id, {KEY: None}, conn)
         else:
-            # A missing revision can match only the initial state. Never adopt
-            # a newer choice on behalf of an approval that was already in flight.
-            await _require_revision(user_id, change.expected_revision)
+            # A selection that sees the new revision during logout must not
+            # check the old login. Release the lock before the slow model read.
+            async with _writer(user_id) as conn:
+                await _require_revision(user_id, change.expected_revision, conn)
             data = await check(link, computer, change.method)
-            async with connection_change(user_id, _RELAY_LOCK) as conn:
+            async with _writer(user_id) as conn:
                 await _require_revision(user_id, change.expected_revision, conn)
                 if (
                     change.expected_account

@@ -50,15 +50,13 @@ export function useChatGPTConnection() {
     mutationFn: changeChatGPTComputer,
     // Never queue a sign-in or a route change to run after reconnecting.
     networkMode: 'always',
-    onSuccess: (_, { action }) => {
-      // Signing out on an inactive computer only advances the revision.
+    onSettled: (_, err, { action }) => {
+      // Logout advances the revision even when the computer's reply is lost.
+      if (readOAuthError(err)?.code === 'connection_changed' || action === 'remove') return refresh();
       if (action === 'logout') {
         return client.invalidateQueries({ queryKey: queryKeys.oauth.status('codex'), exact: true });
       }
-      if (action === 'select' || action === 'server' || action === 'remove') return refresh();
-    },
-    onError: (err) => {
-      if (readOAuthError(err)?.code === 'connection_changed') return refresh();
+      if (!err && (action === 'select' || action === 'server')) return refresh();
     },
   });
 }

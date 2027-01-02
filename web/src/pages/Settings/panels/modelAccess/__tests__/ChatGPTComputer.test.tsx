@@ -1,3 +1,4 @@
+import type { OAuthStatus } from '@/api/oauth';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -6,7 +7,7 @@ import { useRefreshAvailableModels } from '@/hooks/useProviderModels';
 import { deferred, renderHookWithProviders, renderWithProviders } from '@/test/utils';
 
 const h = vi.hoisted(() => ({
-  status: { account_id: 'member', computer_id: '', relay_enabled: true, connected: true },
+  status: { account_id: 'member', computer_id: '', relay_enabled: true, connected: true } as Partial<OAuthStatus>,
   local: false,
   signIn: vi.fn(),
   cancel: vi.fn(),
@@ -290,8 +291,25 @@ it('asks again if the active connection changed and came back before confirmatio
   const { rerender } = renderWithProviders(<ChatGPTComputer removalOnly />);
   click('Sign out on computer');
   expect(screen.getByRole('button', { name: 'Confirm sign out' })).toBeInTheDocument();
-  Object.assign(h.status, { relay_revision: 'second' });
+  h.status = { ...h.status, relay_revision: 'second' };
   rerender(<ChatGPTComputer removalOnly />);
   expect(screen.getByRole('button', { name: 'Sign out on computer' })).toBeInTheDocument();
   expect(h.post).not.toHaveBeenCalled();
+});
+
+it('keeps the error but requires fresh confirmation after losing the sign-out reply', async () => {
+  h.status = { ...h.status, computer_id: 'vm', relay_revision: 'first' };
+  const { rerender } = renderWithProviders(<ChatGPTComputer removalOnly />);
+  click('Sign out on computer');
+  h.post.mockRejectedValueOnce(new Error('reply lost'));
+  click('Confirm sign out');
+  await screen.findByText(/Could not reach the computer/);
+  h.status = { ...h.status, relay_revision: 'second' };
+  rerender(<ChatGPTComputer removalOnly />);
+  expect(screen.getByText(/Could not reach the computer/)).toBeInTheDocument();
+  click('Sign out on computer');
+  h.post.mockResolvedValueOnce({ data: { revoked: true } });
+  click('Confirm sign out');
+  await waitFor(() => expect(h.post).toHaveBeenLastCalledWith('/api/v1/oauth/codex/relay',
+    expect.objectContaining({ expected_revision: 'second' })));
 });

@@ -21,6 +21,7 @@ from src.llms.codex_wire import CODEX_PROVIDER
 from src.server.database.encrypted_columns import PGP_SYM_OPTIONS
 from src.server.database.pool import get_db_connection
 from src.config.encryption import get_encryption_key
+from src.server.database.session_lock import try_own_session_lock
 from src.server.database.sql_fences import advisory_key
 
 logger = logging.getLogger(__name__)
@@ -72,6 +73,20 @@ async def connection_change(user_id: str, provider: str):
         )
         yield conn
     await invalidate_oauth_active_cache(user_id)
+
+
+@asynccontextmanager
+async def try_relay_change(user_id: str, *, logout: bool = False):
+    """Logout commits its revision before SSH, keeping the same lock across
+    commits. Other operations must not queue pooled connections behind SSH."""
+    key = advisory_key("OAUTH", user_id, CODEX_PROVIDER + ":relay")
+    if logout:
+        async with try_own_session_lock(key) as conn:
+            yield conn
+        return
+    async with get_db_connection() as conn, conn.transaction():
+        cur = await conn.execute("SELECT pg_try_advisory_xact_lock(%s)", (key,))
+        yield conn if (await cur.fetchone())[0] else None
 
 
 @asynccontextmanager

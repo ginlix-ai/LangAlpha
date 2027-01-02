@@ -73,7 +73,11 @@ it('reads local Codex usage and clears it when the same machine uses official si
   expect(oauth.getSubscriptionUsage).toHaveBeenCalledTimes(1);
 });
 
-it('reads the new revision after signing out of an inactive computer', async () => {
+it.each([
+  ['logout', false],
+  ['logout', true],
+  ['remove', true],
+] as const)('refreshes the revision after %s (lost reply %s)', async (action, lost) => {
   const status = signedIn('a');
   oauth.getOAuthStatus.mockResolvedValue({ ...status, relay_revision: 'first' });
   const { result, queryClient } = renderHookWithProviders(() => useOAuthStatus('codex-oauth'));
@@ -81,7 +85,10 @@ it('reads the new revision after signing out of an inactive computer', async () 
   const change = renderHookWithProviders(useChatGPTConnection, { queryClient });
   oauth.getOAuthStatus.mockResolvedValue({ ...status, relay_revision: 'second' });
   await act(async () => {
-    await change.result.current.mutateAsync({ action: 'logout', computerId: 'vm', method: 'official' });
+    if (lost) oauth.changeChatGPTComputer.mockRejectedValueOnce(new Error('lost reply'));
+    const request = change.result.current.mutateAsync({ action, computerId: 'vm', method: 'official' });
+    if (lost) await expect(request).rejects.toThrow('lost reply');
+    else await request;
   });
   await waitFor(() => expect(result.current.data?.relay_revision).toBe('second'));
 });

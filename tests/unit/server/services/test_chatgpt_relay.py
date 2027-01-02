@@ -6,7 +6,7 @@ import time
 from contextlib import asynccontextmanager, nullcontext
 from io import BytesIO
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, call
 from uuid import uuid4
 
 import httpx2
@@ -249,8 +249,10 @@ def active_connection(monkeypatch, selection):
         return stored, stored.get("revision") if stored else None
 
     row["revision"] = "a" * 32
+    monkeypatch.setattr(oauth, "connection_change", lambda *_: nullcontext(conn))
+    monkeypatch.setattr(relay, "try_relay_change", lambda *_, **kw: nullcontext(conn))
+    monkeypatch.setattr(relay, "invalidate_oauth_active_cache", AsyncMock())
     for module in (oauth, relay):
-        monkeypatch.setattr(module, "connection_change", lambda *_: nullcontext(conn))
         monkeypatch.setattr(module, "get_oauth_connection", current)
         monkeypatch.setattr(module, "get_oauth_snapshot", snapshot)
     monkeypatch.setattr(
@@ -553,14 +555,14 @@ async def test_switch_invalidates_preferences_after_committing(
     events = []
 
     @asynccontextmanager
-    async def changing(*args):
+    async def changing(*args, **kwargs):
         yield "connection"
         events.append("commit")
 
     async def invalidate(user):
         events.append("invalidate")
 
-    monkeypatch.setattr(relay, "connection_change", changing)
+    monkeypatch.setattr(relay, "try_relay_change", changing)
     monkeypatch.setattr(relay, "invalidate_user_prefs_cache", invalidate)
     monkeypatch.setattr(relay, "_store", AsyncMock())
     monkeypatch.setattr(
@@ -649,7 +651,10 @@ async def test_restricted_user_can_remove_only_the_confirmed_connection(
     store.assert_not_called()
     assert await oauth.change_chatgpt_computer("user", change) == {"revoked": True}
     assert current.await_args.kwargs["conn"] is conn
-    store.assert_awaited_once_with("user", {relay.KEY: None}, conn)
+    assert store.await_args_list == [
+        call("user", {}, conn),
+        call("user", {relay.KEY: None}, conn),
+    ]
     changed.assert_awaited_once_with("user")
 
 
@@ -686,7 +691,7 @@ async def test_stalled_stream_counts_as_cut_and_terminates_the_runner(monkeypatc
 async def test_late_desktop_approval_preserves_the_newer_route(
     monkeypatch, active_connection, selection, observed
 ):
-    current, _ = active_connection
+    current, conn = active_connection
     # Another tab chose a computer, or switched away and back to the same one.
     check = AsyncMock()
     monkeypatch.setattr(relay, "check", check)
@@ -701,7 +706,7 @@ async def test_late_desktop_approval_preserves_the_newer_route(
             ),
         )
     assert exc.value.error["code"] == "connection_changed"
-    assert current.await_args.kwargs["conn"] is None
+    assert current.await_args.kwargs["conn"] is conn
     check.assert_not_awaited()
 
 
@@ -713,7 +718,7 @@ async def test_slow_check_releases_pool_and_cannot_commit_after_logout(
     locked = False
 
     @asynccontextmanager
-    async def writer(*args):
+    async def writer(*args, **kwargs):
         nonlocal locked
         assert not locked
         locked = True
@@ -728,7 +733,7 @@ async def test_slow_check_releases_pool_and_cannot_commit_after_logout(
         current.return_value["revision"] = "b" * 32
         return relay.Account(account_id=selection.account_id, models=[])
 
-    monkeypatch.setattr(relay, "connection_change", writer)
+    monkeypatch.setattr(relay, "try_relay_change", writer)
     monkeypatch.setattr(relay, "check", check)
     store = AsyncMock()
     monkeypatch.setattr(relay, "_store", store)
@@ -878,7 +883,13 @@ async def test_a_slow_dial_cannot_overwrite_a_newer_route(
 async def test_lost_channel_never_confirms_a_change(
     monkeypatch, active_connection, selection, action
 ):
-    run = AsyncMock(return_value=SimpleNamespace(exit_code=None))
+    _, conn = active_connection
+    async def lost_reply(*args, **kwargs):
+        if action != "prepare":
+            store.assert_awaited_once_with("user", {}, conn)
+        return SimpleNamespace(exit_code=None)
+
+    run = AsyncMock(side_effect=lost_reply)
     monkeypatch.setattr(relay, "_run", run)
     monkeypatch.setattr(relay, "setup", lambda *_: ("folder", "script"))
     store = AsyncMock()
@@ -897,7 +908,25 @@ async def test_lost_channel_never_confirms_a_change(
     run.assert_awaited_once()
     if action != "prepare":
         assert run.await_args.kwargs["long"]
-    store.assert_not_called()
+        store.assert_awaited_once_with("user", {}, conn)
+    else:
+        store.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_selection_cannot_probe_an_account_during_logout(
+    monkeypatch, active_connection
+):
+    monkeypatch.setattr(relay, "try_relay_change", lambda *_, **kw: nullcontext(None))
+    check = AsyncMock()
+    monkeypatch.setattr(relay, "check", check)
+    with pytest.raises(relay.OAuthRefusal) as exc:
+        await relay.manage(
+            "user",
+            Change(computer_id=uuid4(), action="select", expected_revision="a" * 32),
+        )
+    assert exc.value.status_code == 409
+    check.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -946,9 +975,9 @@ async def test_returning_to_server_without_a_login_keeps_the_revision(monkeypatc
 
 @pytest.mark.asyncio
 async def test_server_sign_in_is_independent_of_choosing_a_computer(active_connection):
-    current, _ = active_connection
+    current, conn = active_connection
     current.return_value = {"account_id": "server"}
-    assert await relay._require_revision("user", None) == {"account_id": "server"}
+    assert await relay._require_revision("user", None, conn) == {"account_id": "server"}
 
 
 @pytest.mark.asyncio

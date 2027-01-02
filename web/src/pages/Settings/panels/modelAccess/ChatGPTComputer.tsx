@@ -33,8 +33,8 @@ export function ChatGPTComputer({ children, management, onConnected, removalOnly
   const active = status.computer_id ?? '';
   const route = active && status.relay_method === 'codex' ? 'codex:' + active : active;
   // A server sign-in refreshes its own account before DeviceConnect finishes.
-  // Keep it mounted. A restricted sign-out must confirm the exact revision.
-  const key = active ? JSON.stringify([route, status.account_id, removalOnly && status.relay_revision]) : 'server';
+  // Keep it mounted.
+  const key = active ? JSON.stringify([route, status.account_id]) : 'server';
   return (
     <Location key={key} active={route} status={status}
       management={management} removalOnly={removalOnly} onConnected={onConnected}
@@ -60,7 +60,11 @@ function Location({ active, status, children, management, onConnected, removalOn
   const activeId = status.computer_id ?? '';
   const [command, setCommand] = useState('');
   const [notice, setNotice] = useState('');
-  const [confirm, setConfirm] = useState(false);
+  // Refreshing after a lost logout reply must reset consent but keep the error.
+  const [confirmedRevision, setConfirmedRevision] = useState<string | null>();
+  const revision = status.relay_revision ?? null;
+  const confirm = confirmedRevision === revision;
+  const setConfirm = (value: boolean) => setConfirmedRevision(value ? revision : undefined);
   const here = useThisMac({ enabled: !!desktop?.signInChatGPT && !!target && !removalOnly, poll: false });
   const computer = computers.find(c => c.computer_id === computerId);
   const fingerprint = computer && here.of(computer) && here.status?.helper === 'connected'
