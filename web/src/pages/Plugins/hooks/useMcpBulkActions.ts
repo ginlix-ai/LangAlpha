@@ -13,6 +13,7 @@ import type { BulkScopeSpec } from '../components/BulkScopeMenu';
 import { scopeLocked } from '../utils/scopeOff';
 import type { ScopeWorkspace } from '../utils/reach';
 import type { BulkRunOptions } from '../components/useBulkSelection';
+import { leavesGoogleAccess } from '../googleAccess';
 import { buildBulkActions, type BulkActions } from '../utils/bulkActions';
 import { connectorState } from '../utils/connectorState';
 import { isEffectivelyEnabled, isPluginOwned, isPluginSuppressed } from '../utils/provenance';
@@ -93,7 +94,13 @@ export function useMcpBulkActions({
       remove: {
         verb: 'remove',
         labelKey: 'plugins:bulk.remove',
-        confirmKey: 'plugins:bulk.confirmRemoveConnectors',
+        confirm: (removable) =>
+          t(
+            removable.some((row) => row.tier === 'catalog' && leavesGoogleAccess(row.server))
+              ? 'plugins:bulk.confirmRemoveConnectorsGoogle'
+              : 'plugins:bulk.confirmRemoveConnectors',
+            { count: removable.length },
+          ),
         eligible: (row) => row.tier === 'catalog' && !isPluginOwned(row.server),
         run: (row) => deleteMcpCatalogServer(row.server.name),
       },

@@ -226,6 +226,8 @@ async def test_connecting_with_live_orders_is_refused_and_without_is_not():
 
     with (
         patch("src.server.services.account.require_policy", new_callable=AsyncMock, return_value=NO_TRADING),
+        patch.object(connect, "encryption_configured", return_value=True),
+        patch.object(connect, "get_connection", AsyncMock(return_value=None)),
         patch.object(connect, "oauth_http_client", side_effect=RuntimeError("dialled")),
     ):
         with pytest.raises(HTTPException) as refused:

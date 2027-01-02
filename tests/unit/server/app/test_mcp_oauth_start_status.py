@@ -76,6 +76,7 @@ async def test_a_registration_the_server_refused_is_unprocessable_not_a_crash(
     async def _client():
         yield object()
 
+    monkeypatch.setattr(connect, "get_connection", AsyncMock(return_value=None))
     monkeypatch.setattr(
         connect,
         "get_catalog_server",
@@ -131,6 +132,8 @@ async def test_a_blocked_discovery_hop_is_unprocessable_and_keeps_the_query_out(
             )
         return httpx2.Response(404)
 
+    monkeypatch.setattr(connect, "get_connection", AsyncMock(return_value=None))
+    monkeypatch.setattr(connect, "encryption_configured", lambda: True)
     monkeypatch.setattr(
         connect,
         "get_catalog_server",
